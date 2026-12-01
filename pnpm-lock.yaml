@@ -46,6 +46,12 @@ importers:
         specifier: ^3.1.1
         version: 3.3.14(typescript@5.9.3)
 
+  packages/contracts:
+    devDependencies:
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   packages/plugin-ui-sdk:
     devDependencies:
       typescript:

@@ -1,17 +1,22 @@
 [package]
 name = "fuckclassroom-desktop"
-version = "0.1.0"
+version = "0.3.0-alpha.1"
 edition = "2021"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+glob = "0.3"
 rand = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = ["unstable"] }
-tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "time"] }
+subtle = "2"
+tauri = { version = "2", features = ["unstable", "tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -19,11 +24,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_JobObjects",
+    "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+tauri = { version = "2", features = ["linux-ksni"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

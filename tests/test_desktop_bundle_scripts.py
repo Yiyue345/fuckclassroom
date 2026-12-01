@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+import base64
+import csv
+from email import message_from_string
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+import zipfile
+
+from scripts import prepare_desktop_runtime as prepare
+from scripts import verify_clean_windows_bundle as verify
+
+
+def make_package(root: Path) -> Path:
+    package = root / "fuckclassroom"
+    (package / "__pycache__").mkdir(parents=True)
+    (package / "__init__.py").write_text('__version__ = "v1.02-Beta_03+Win_001"\n', encoding="utf-8")
+    (package / "desktop_runtime.py").write_text("def main():\n    pass\n", encoding="utf-8")
+    (package / "__pycache__" / "cached.pyc").write_bytes(b"ignored")
+    (package / "cached.pyo").write_bytes(b"ignored")
+    (package / "template.html").write_text("<p>data file</p>", encoding="utf-8")
+    return package
+
+
+class AppWheelTests(unittest.TestCase):
+    def test_valid_deterministic_wheel_and_record(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            package = make_package(root)
+            wheelhouse = root / "wheelhouse"
+            wheelhouse.mkdir()
+            stale = wheelhouse / "fuckclassroom-0.1-py3-none-any.whl"
+            stale.touch()
+            wheel = prepare.build_app_wheel(package, wheelhouse)
+            self.assertEqual(wheel.name, "fuckclassroom-1.2b3+win.1-py3-none-any.whl")
+            self.assertEqual(list(wheelhouse.iterdir()), [wheel])
+            dist = "fuckclassroom-1.2b3+win.1.dist-info"
+            record = f"{dist}/RECORD"
+            with zipfile.ZipFile(wheel) as archive:
+                self.assertIsNone(archive.testzip())
+                self.assertIn("fuckclassroom/desktop_runtime.py", archive.namelist())
+                self.assertIn("fuckclassroom/template.html", archive.namelist())
+                self.assertFalse(any("__pycache__" in name or name.endswith((".pyc", ".pyo"))
+                                     for name in archive.namelist()))
+                metadata = message_from_string(archive.read(f"{dist}/METADATA").decode())
+                self.assertEqual(metadata["Metadata-Version"], "2.1")
+                self.assertEqual(metadata["Name"], "fuckclassroom")
+                self.assertEqual(metadata["Version"], "1.2b3+win.1")
+                wheel_metadata = message_from_string(archive.read(f"{dist}/WHEEL").decode())
+                self.assertEqual(wheel_metadata["Wheel-Version"], "1.0")
+                self.assertEqual(wheel_metadata["Root-Is-Purelib"], "true")
+                self.assertEqual(wheel_metadata["Tag"], "py3-none-any")
+                self.assertEqual(archive.read(f"{dist}/top_level.txt"), b"fuckclassroom\n")
+                rows = list(csv.reader(archive.read(record).decode().splitlines()))
+                self.assertCountEqual([row[0] for row in rows], archive.namelist())
+                for name, digest, size in rows:
+                    if name == record:
+                        self.assertEqual((digest, size), ("", ""))
+                    else:
+                        data = archive.read(name)
+                        expected = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+                        self.assertEqual((digest, size), (f"sha256={expected}", str(len(data))))
+            original = wheel.read_bytes()
+            (package / "desktop_runtime.py").touch()
+            self.assertEqual(prepare.build_app_wheel(package, wheelhouse).read_bytes(), original)
+
+
+class StagedRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.runtime = self.root / "runtime"
+        self.python = self.runtime / "python/python.exe"
+        self.uv = self.runtime / "uv/uv.exe"
+        for executable in (self.python, self.uv):
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b"mock executable")
+        self.wheelhouse = self.runtime / "wheelhouse"
+        self.wheel = prepare.build_app_wheel(make_package(self.root), self.wheelhouse)
+        self.requirements = self.runtime / "requirements-core.txt"
+        self.requirements.write_bytes(b"fastapi>=0.115\n")
+        version = "Python 3.12.10"
+        self.manifest = {
+            **prepare.RUNTIME_PATHS,
+            "stamp": prepare.runtime_stamp("1.2b3+win.1", self.requirements, self.wheel, self.uv, version),
+            "app_wheel": self.wheel.name,
+        }
+        self.manifest_path = self.runtime / "manifest.json"
+        self.manifest_path.write_text(json.dumps(self.manifest), encoding="utf-8")
+        self.enterContext(patch.object(prepare, "python_version", return_value=version))
+        self.probe = self.enterContext(patch.object(prepare, "probe_wheelhouse"))
+
+    def test_valid_layout_checks_wheelhouse_with_staged_interpreter(self):
+        self.assertEqual(prepare.verify_staged_runtime(self.runtime), self.manifest)
+        self.probe.assert_called_once_with(self.uv, self.python, self.wheelhouse, self.requirements, self.wheel)
+
+    def test_missing_manifest(self):
+        self.manifest_path.unlink()
+        with self.assertRaisesRegex(FileNotFoundError, r"manifest\.json"):
+            prepare.verify_staged_runtime(self.runtime)
+
+    def test_missing_app_wheel(self):
+        self.wheel.unlink()
+        with self.assertRaisesRegex(FileNotFoundError, r"fuckclassroom-.*\.whl"):
+            prepare.verify_staged_runtime(self.runtime)
+
+    def test_missing_python(self):
+        self.python.unlink()
+        with self.assertRaisesRegex(FileNotFoundError, r"python\.exe"):
+            prepare.verify_staged_runtime(self.runtime)
+
+    def test_edited_requirements_invalidate_stamp(self):
+        self.requirements.write_bytes(b"fastapi>=2.0\n")
+        with self.assertRaisesRegex(ValueError, "stamp mismatch"):
+            prepare.verify_staged_runtime(self.runtime)
+
+
+class CleanBundleTests(unittest.TestCase):
+    def test_environment_whitelists_only_windows_vars_and_bundle_settings(self):
+        app_root = Path("test-app")
+        env = verify.build_clean_environment(app_root, {
+            "SystemRoot": r"C:\Windows",
+            "TEMP": r"C:\Temp",
+            "Path": r"C:\Python312;C:\tools\uv;C:\Program Files\nodejs;C:\Windows",
+            "PYTHONHOME": r"C:\Python312",
+            "pythonPath": r"C:\Dev",
+            "PYTHONUTF8": "1",
+            "VIRTUAL_ENV": r"C:\.venv",
+            "UV_CACHE_DIR": r"C:\uv-cache",
+            "FC_PYTHON_EXE": r"C:\Python312\python.exe",
+            "FC_UV_BIN": r"C:\tools\uv\uv.exe",
+            "CONDA_PREFIX": r"C:\conda",
+            "FC_APP_ROOT": "previous-app",
+            "FC_RUNTIME_MODE": "workspace",
+        })
+        self.assertEqual(env, {
+            "SYSTEMROOT": r"C:\Windows",
+            "TEMP": r"C:\Temp",
+            "PATH": r"C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem",
+            "FC_APP_ROOT": str(app_root),
+            "FC_RUNTIME_MODE": "bundled",
+        })
+
+    def test_venv_tree_tracks_base_python_outside_app_root(self):
+        venv = verify.Process(20, 10, r"\\?\c:\temp\fc\app\environments\core\Scripts\python.exe")
+        base = verify.Process(30, 20, r"C:\temp\fc\installed\resources\runtime\python\python.exe")
+        unrelated = verify.Process(40, 10, r"C:\temp\fc\app-other\python.exe")
+        processes = [base, venv, unrelated]
+        under_app = verify.processes_under(processes, Path(r"C:\temp\fc\app"))
+        self.assertEqual(under_app, [venv])
+        self.assertCountEqual(verify.process_tree(processes, {venv.pid}), [venv, base])
+        self.assertEqual(verify.process_tree([base, unrelated], {venv.pid}), [base])
+
+    def test_startup_log_requires_uvicorn_completion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            logs = Path(temp)
+            log = logs / "startup-1.log"
+            log.write_text("startup log created\n", encoding="utf-8")
+            self.assertIsNone(verify.completed_startup_log(logs))
+            log.write_text("INFO uvicorn.error Application startup complete.\n", encoding="utf-8")
+            self.assertEqual(verify.completed_startup_log(logs), log)
+
+    def test_crash_fails_if_base_python_survives(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            core = root / "environments/core"
+            core.mkdir(parents=True)
+            (core / ".fc-runtime-stamp.json").write_text('{"stamp": "stamp"}', encoding="utf-8")
+            logs = root / "logs"
+            logs.mkdir()
+            (logs / "startup-1.log").write_text("Application startup complete.\n", encoding="utf-8")
+            desktop = Mock(pid=10)
+            desktop.poll.return_value = None
+            launcher = verify.Process(20, 10, str(core / "Scripts/python.exe"))
+            base = verify.Process(30, 20, r"C:\other\bundled-runtime\python\python.exe")
+            api = Mock()
+            api.snapshot.side_effect = [[launcher, base], [base]]
+            report = {"checks": {}}
+            with patch.object(verify, "CRASH_TIMEOUT", 0):
+                with self.assertRaisesRegex(TimeoutError, "survived the desktop crash"):
+                    verify.verify_launch(api, desktop, root, "stamp", 1, report)
+            api.terminate_main.assert_called_once_with(desktop.pid)
+            self.assertEqual(report["remaining_processes"], [{"pid": base.pid, "image": base.image}])
+
+
+if __name__ == "__main__":
+    unittest.main()

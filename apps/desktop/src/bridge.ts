@@ -1,6 +1,110 @@
 import type { PluginConfig, ThemeConfig } from '@fuckclassroom/plugin-ui-sdk'
 
-export type SidecarConfig = { baseUrl: string; sessionToken: string; sessionId: string }
+export type SidecarConfig = {
+  baseUrl: string
+  sessionToken: string
+  sessionId: string
+}
+
+export type BootstrapPhase =
+  | 'checking_runtime'
+  | 'provisioning_env'
+  | 'starting_sidecar'
+  | 'ready'
+  | 'failed'
+
+export type BootstrapStatus = {
+  phase: BootstrapPhase
+  progress: number
+  message: string
+  detail: string | null
+  runtimeMode: 'dev' | 'bundled' | string
+  appRoot: string
+  logsDir: string
+  dataDir: string
+  pythonExecutable: string | null
+  uvPath: string | null
+  sidecar: SidecarConfig | null
+  error: string | null
+}
+
+export type TrayBehavior = {
+  minimizeToTrayOnClose: boolean
+}
+
+export type ManagedDirKind = 'data' | 'logs' | 'plugins' | 'models'
+
+export type HealthResponse = {
+  ok: boolean
+  session_id: string
+  runtime_generation: number
+  pid?: number
+  uptime_seconds?: number
+  mode?: string
+}
+
+export type RuntimeInfo = {
+  app_version: string
+  python_version: string
+  python_executable: string
+  installer_mode: string
+  uv_path: string | null
+  paths: {
+    data_dir: string
+    plugins_dir: string
+    models_dir: string
+    logs_dir: string
+    uv_cache_dir: string
+  }
+  runtime_generation: number
+  reloading: boolean
+  last_reload_error: string
+  plugins_summary: {
+    total: number
+    enabled: number
+    external: number
+  }
+  tasks_summary: {
+    running: number
+    succeeded: number
+    failed: number
+    cancelled: number
+  }
+}
+
+export type TaskLogEntry = {
+  timestamp: string
+  level: 'debug' | 'info' | 'warning' | 'error' | string
+  message: string
+}
+
+export type TaskRecord = {
+  id: string
+  title: string
+  status: 'running' | 'succeeded' | 'failed' | 'cancelled' | string
+  progress: number
+  message: string
+  result_url: string | null
+  error: string | null
+  created_at: string
+  updated_at: string
+  auto_open_result?: boolean
+  detail_progress?: number | null
+  detail_message?: string | null
+  cancel_requested?: boolean
+  cancelled_at?: string | null
+  notify_on_complete?: boolean
+  logs: TaskLogEntry[]
+}
+
+export type DemoTaskOptions = {
+  title?: string
+  steps?: number
+  step_delay_ms?: number
+  should_fail?: boolean
+  notify?: boolean
+}
+
 export type MicroSlot = { id: string; slot: string; label: string; rpc_method: 'tasks.demo' }
 export type Bootstrap = {
   manifest: {
@@ -14,6 +118,7 @@ export type Bootstrap = {
   scoped_plugin_token: string
   view_id: string
 }
+
 export type MediaAsset = {
   url: string
   asset_id: 'demo-wav' | 'demo-hls'
@@ -22,16 +127,276 @@ export type MediaAsset = {
   duration: number
   size?: number
 }
+
 export type EventEnvelope = {
   schema_version: 1
   session_id: string
   sequence: number
-  source: 'task_manager' | 'plugin_runtime'
+  source: 'task_manager' | 'plugin_runtime' | 'host'
   runtime_generation: number
   type: string
   task_id: string | null
   timestamp: string
   payload: Record<string, unknown>
+}
+
+/* Phase 2: Plugins & Marketplace */
+
+export type PluginDependencyStatus = {
+  label: string
+  requirement: string
+  import_name: string
+  installed: boolean
+  version: string
+  optional: boolean
+  skipped: boolean
+}
+
+export type PluginStatusRow = {
+  id: string
+  name: string
+  description: string
+  version: string
+  requires: string[]
+  dependents: string[]
+  missing_plugin_dependencies: string[]
+  plugin_dependency_issue: boolean
+  builtin: boolean
+  source_label: string
+  execution: string
+  isolated: boolean
+  route_prefix: string
+  rpc_api_version: number
+  rpc_permissions: string[]
+  current_enabled: boolean
+  desired_enabled: boolean
+  restart_required: boolean
+  locked: boolean
+  dependencies: PluginDependencyStatus[]
+  missing_required_dependencies: PluginDependencyStatus[]
+  missing_optional_dependencies: PluginDependencyStatus[]
+  dependency_issue: boolean
+  compatible: boolean
+  compatibility_state: string
+  compatibility_label: string
+  compatibility_severity: string
+  compatibility_message: string
+  plugin_api_compatible: boolean
+  rpc_api_compatible: boolean
+  app_version_satisfied: boolean
+  api_version: number
+  current_api_version: number
+  current_rpc_api_version: number
+  app_requires: string
+  app_version: string
+}
+
+export type PluginReloadStatus = {
+  reloading?: boolean
+  last_error?: string
+  [key: string]: unknown
+}
+
+export type PluginsOverview = {
+  status_rows: PluginStatusRow[]
+  selection_source: 'argument' | 'environment' | 'state' | 'default' | string
+  mutable: boolean
+  api_version: number
+  app_version: string
+  hot_reload_available: boolean
+  reload_status: PluginReloadStatus
+  restart_required: boolean
+}
+
+export type PluginEnabledResponse = PluginsOverview & {
+  ok: boolean
+  plugin_id: string
+  desired_enabled: string[]
+  reloading: boolean
+}
+
+export type PluginTaskStartResponse = {
+  ok: boolean
+  task: TaskRecord
+  already_running: boolean
+}
+
+export type PluginDeleteResponse = {
+  ok: boolean
+  plugin_id: string
+  reloading: boolean
+  cleanup_warning: string | null
+}
+
+export type RegistryPluginRow = {
+  id: string
+  name: string
+  summary: string
+  publisher: string
+  official: boolean
+  status: string
+  installed_version: string
+  target_version: string
+  action: 'install' | 'update' | 'installed' | 'unavailable' | string
+  update_blocked: boolean
+  compatibility_state: string
+  compatibility_label: string
+  compatibility_message: string
+  compatibility_severity: 'info' | 'warning' | 'error' | string
+  app_version_satisfied: boolean
+  channel: string
+  released_at: string
+  changelog_url: string
+  signed: boolean
+  required_plugins: string[]
+  missing_plugin_dependencies: string[]
+}
+
+export type RegistryCatalogResponse = {
+  registry_url: string
+  include_beta: boolean
+  plugins: RegistryPluginRow[]
+  install_tasks: Record<string, TaskRecord>
+}
+
+export type RegistryPreferencesResponse = {
+  include_beta: boolean
+}
+
+/* Phase 2: Level 1 Declarative Settings */
+
+export type SettingFieldType =
+  | 'text'
+  | 'password'
+  | 'number'
+  | 'select'
+  | 'boolean'
+  | 'string_list'
+  | 'read_only'
+
+export type SettingFieldSchema = {
+  name: string
+  label: string
+  type: SettingFieldType | string
+  description: string
+  plugin_id: string
+  options?: string[]
+  min?: number
+  max?: number
+  secret?: boolean
+  has_value?: boolean
+  read_only?: boolean
+}
+
+export type SettingsSectionSchema = {
+  id: string
+  title: string
+  description: string
+  fields: SettingFieldSchema[]
+}
+
+export type SettingsSnapshot = {
+  values: Record<string, unknown>
+  schema: SettingsSectionSchema[]
+}
+
+export type SettingsSaveResponse = {
+  values: Record<string, unknown>
+  reloading: boolean
+}
+
+/* Phase 2: Accounts & Auth Challenge */
+
+export type WebVpnState =
+  | 'unknown'
+  | 'authenticated'
+  | 'expired'
+  | 'login_required'
+  | 'verification_required'
+  | 'unreachable'
+  | 'recovering'
+  | 'failed'
+  | 'logged_out'
+  | string
+
+export type WebVpnSessionStatus = {
+  state: WebVpnState
+  reason: string
+  checked_at: string | null
+  retry_after: number
+}
+
+export type ClassroomSessionStatus = {
+  is_logged_in: boolean
+  saved_at?: string | null
+  message: string
+}
+
+export type SelectionSessionStatus = {
+  is_saved: boolean
+  is_valid: boolean
+  saved_at?: string | null
+  checked_at?: string | null
+  message: string
+}
+
+export type AttendanceSessionStatus = {
+  is_saved: boolean
+  is_valid: boolean
+  account?: string
+  login_method?: string
+  message: string
+}
+
+export type PluginSessionStatus = {
+  state?: WebVpnState
+  reason?: string
+  is_logged_in?: boolean
+  is_saved?: boolean
+  is_valid?: boolean
+  account?: string
+  login_method?: string
+  saved_at?: string | null
+  checked_at?: string | null
+  retry_after?: number
+  message?: string
+}
+
+export type AuthChallenge = {
+  id: string
+  system: string
+  status: 'waiting' | 'sending' | 'verifying' | 'cancelled' | string
+  message: string
+  mobile: string
+  error: string
+  code_time: number
+  retry_after: number
+}
+
+export type AccountsSnapshot = {
+  has_credentials: boolean
+  can_clear_credentials: boolean
+  username: string
+  credential_status: string
+  sessions: {
+    classroom: ClassroomSessionStatus | null
+    selection: SelectionSessionStatus | null
+    webvpn: WebVpnSessionStatus
+    plugins: Record<string, PluginSessionStatus | null>
+  }
+  active_challenge: AuthChallenge | null
+}
+
+export type CredentialsMutationResponse = {
+  ok: boolean
+  has_credentials: boolean
+  can_clear_credentials: boolean
+  username: string
+  credential_status: string
+}
+
+export type AuthChallengeResponse = {
+  challenge: AuthChallenge | null
 }
 
 export const HELLO_PLUGIN = 'hello-desktop'
@@ -51,8 +416,12 @@ export async function hostRequest<T>(config: SidecarConfig, path: string, init?:
   headers.set('Authorization', `Bearer ${config.sessionToken}`)
   if (init?.body) headers.set('Content-Type', 'application/json')
   const response = await fetch(url, {
-    ...init, headers, cache: 'no-store', credentials: 'omit', redirect: 'error',
-    signal: init?.signal ?? AbortSignal.timeout(4000),
+    ...init,
+    headers,
+    cache: 'no-store',
+    credentials: 'omit',
+    redirect: 'error',
+    signal: init?.signal ?? AbortSignal.timeout(6000),
   })
   if (!response.ok) {
     const data: { detail?: unknown } = await response.json().catch(() => ({}))

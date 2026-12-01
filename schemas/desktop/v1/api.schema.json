@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Yiyue345/fuckclassroom/schemas/desktop/v1/api.schema.json",
+  "title": "Desktop API v1",
+  "description": "Select the definition for the HTTP response, request body, or Tauri IPC value being validated.",
+  "$defs": {
+    "HealthResponse": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "runtime_generation": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "uptime_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mode": {
+          "type": "string"
+        }
+      },
+      "required": ["ok", "session_id", "runtime_generation"]
+    },
+    "RuntimeInfoResponse": {
+      "type": "object",
+      "properties": {
+        "app_version": {
+          "type": "string"
+        },
+        "python_version": {
+          "type": "string"
+        },
+        "python_executable": {
+          "type": "string"
+        },
+        "installer_mode": {
+          "type": "string"
+        },
+        "uv_path": {
+          "type": ["string", "null"]
+        },
+        "paths": {
+          "type": "object",
+          "properties": {
+            "data_dir": {
+              "type": "string"
+            },
+            "plugins_dir": {
+              "type": "string"
+            },
+            "models_dir": {
+              "type": "string"
+            },
+            "logs_dir": {
+              "type": "string"
+            },
+            "uv_cache_dir": {
+              "type": "string"
+            }
+          },
+          "required": ["data_dir", "plugins_dir", "models_dir", "logs_dir", "uv_cache_dir"]
+        },
+        "runtime_generation": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reloading": {
+          "type": "boolean"
+        },
+        "last_reload_error": {
+          "type": "string"
+        },
+        "plugins_summary": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "enabled": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "external": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": ["total", "enabled", "external"]
+        },
+        "tasks_summary": {
+          "type": "object",
+          "properties": {
+            "running": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "succeeded": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cancelled": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": ["running", "succeeded", "failed", "cancelled"]
+        }
+      },
+      "required": [
+        "app_version",
+        "python_version",
+        "python_executable",
+        "installer_mode",
+        "uv_path",
+        "paths",
+        "runtime_generation",
+        "reloading",
+        "last_reload_error",
+        "plugins_summary",
+        "tasks_summary"
+      ]
+    },
+    "TaskRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "progress": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "message": {
+          "type": "string"
+        },
+        "result_url": {
+          "type": ["string", "null"]
+        },
+        "error": {
+          "type": ["string", "null"]
+        },
+        "created_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?![\\s\\S])",
+          "description": "Local time as emitted by TaskManager, without a time-zone offset."
+        },
+        "updated_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?![\\s\\S])",
+          "description": "Local time as emitted by TaskManager, without a time-zone offset."
+        },
+        "auto_open_result": {
+          "type": "boolean"
+        },
+        "detail_progress": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "detail_message": {
+          "type": ["string", "null"]
+        },
+        "cancel_requested": {
+          "type": "boolean"
+        },
+        "cancelled_at": {
+          "type": ["string", "null"]
+        },
+        "notify_on_complete": {
+          "type": "boolean"
+        },
+        "logs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskLogEntry"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "status",
+        "progress",
+        "message",
+        "result_url",
+        "error",
+        "created_at",
+        "updated_at",
+        "logs"
+      ]
+    },
+    "TaskLogEntry": {
+      "type": "object",
+      "properties": {
+        "timestamp": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?![\\s\\S])",
+          "description": "Local time as emitted by TaskManager, without a time-zone offset."
+        },
+        "level": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": ["timestamp", "level", "message"]
+    },
+    "TaskListResponse": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskRecord"
+          }
+        }
+      },
+      "required": ["tasks"]
+    },
+    "TaskCancelResponse": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "task": {
+          "$ref": "#/$defs/TaskRecord"
+        }
+      },
+      "required": ["ok", "task"]
+    },
+    "RuntimeReloadResponse": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "runtime_generation": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reloading": {
+          "const": true
+        }
+      },
+      "required": ["ok", "runtime_generation", "reloading"]
+    },
+    "DemoTaskRequest": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "step_delay_ms": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 2000
+            },
+            "should_fail": {
+              "type": "boolean"
+            },
+            "notify": {
+              "type": "boolean"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "TrayBehavior": {
+      "type": "object",
+      "properties": {
+        "minimizeToTrayOnClose": {
+          "type": "boolean"
+        }
+      },
+      "required": ["minimizeToTrayOnClose"]
+    },
+    "SidecarConfig": {
+      "type": "object",
+      "properties": {
+        "baseUrl": {
+          "type": "string"
+        },
+        "sessionToken": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": ["baseUrl", "sessionToken", "sessionId"]
+    }
+  }
+}

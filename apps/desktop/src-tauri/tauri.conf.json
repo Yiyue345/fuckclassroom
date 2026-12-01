@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "FuckClassroom Phase 0 Lab",
-  "version": "0.1.0",
-  "identifier": "app.fuckclassroom.desktop.phase0",
+  "productName": "FuckClassroom",
+  "version": "0.3.0-alpha.1",
+  "identifier": "app.fuckclassroom.desktop",
   "build": {
     "beforeDevCommand": "corepack pnpm dev",
     "devUrl": "http://127.0.0.1:5173",
@@ -14,11 +14,11 @@
     "windows": [
       {
         "label": "main",
-        "title": "FuckClassroom 桌面端 · Phase 0 实验台",
-        "width": 1240,
-        "height": 820,
-        "minWidth": 380,
-        "minHeight": 520
+        "title": "FuckClassroom",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 900,
+        "minHeight": 620
       }
     ],
     "security": {

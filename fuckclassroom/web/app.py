@@ -3,10 +3,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from ..core.config import PROJECT_ROOT, AppConfig
 from ..core.plugins import PluginRuntime
@@ -42,9 +44,12 @@ def create_app(
     plugin_update_callback: Callable[[str, Callable[[], object]], object] | None = None,
     reload_status: Callable[[], dict[str, object]] | None = None,
     shared_task_manager: TaskManager | None = None,
+    headless: bool = False,
 ) -> FastAPI:
     app_config = config or AppConfig()
     plugin_manager = PluginManager(app_config)
+    if app_config.plugins_dir_override is not None:
+        plugin_manager.plugin_dir = app_config.plugins_dir
     plugin_registry = build_plugin_registry(
         enabled_plugins,
         config=app_config,
@@ -74,9 +79,15 @@ def create_app(
         data_dir=app_config.data_dir,
     )
 
-    templates = Jinja2Templates(
-        directory=plugin_registry.template_directories(PROJECT_ROOT / "templates")
-    )
+    template_dirs = plugin_registry.template_directories(PROJECT_ROOT / "templates")
+    if headless:
+        template_dirs = [directory for directory in template_dirs if Path(directory).is_dir()]
+    if headless and not template_dirs:
+        # Legacy routers still need the service when only API assets ship.
+        env = Environment(loader=FileSystemLoader([]), autoescape=select_autoescape())
+        templates = Jinja2Templates(env=env)
+    else:
+        templates = Jinja2Templates(directory=template_dirs)
     plugin_runtime.services.add("templates", templates)
     plugin_runtime.initialize_routes()
     services = plugin_runtime.services
@@ -113,7 +124,9 @@ def create_app(
     app.state.plugin_manager = plugin_manager
     app.state.plugin_rpc = plugin_rpc
 
-    app.mount("/static", StaticFiles(directory=str(PROJECT_ROOT / "static")), name="static")
+    static_dir = PROJECT_ROOT / "static"
+    if not headless or static_dir.is_dir():
+        app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     for mount in plugin_registry.static_mounts:
         app.mount(mount.path, StaticFiles(directory=str(mount.directory)), name=mount.name)
 

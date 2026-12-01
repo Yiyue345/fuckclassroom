@@ -1,13 +1,17 @@
 use crate::{
     event_hub::{EventEnvelope, EventHub},
-    sidecar::{Sidecar, SidecarConfig},
+    runtime_bootstrap::{BootstrapStatus, RuntimePlan},
+    sidecar::{SidecarConfig, SidecarManager},
+    AppBehavior,
 };
 use serde::Serialize;
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 use tauri::{
     ipc::Channel, webview::NewWindowResponse, AppHandle, LogicalPosition, LogicalSize, Manager,
     Rect, State, Url, Webview, WebviewBuilder, WebviewUrl,
 };
+
+use tauri_plugin_notification::NotificationExt;
 
 const CHILD: &str = "plugin-sandbox-hello";
 
@@ -22,10 +26,10 @@ fn require_main(webview: &Webview) -> Result<(), String> {
 #[tauri::command]
 pub fn get_sidecar_config(
     webview: Webview,
-    sidecar: State<'_, Sidecar>,
+    sidecar: State<'_, Arc<SidecarManager>>,
 ) -> Result<SidecarConfig, String> {
     require_main(&webview)?;
-    Ok(sidecar.config.clone())
+    sidecar.config()
 }
 
 #[derive(Serialize)]
@@ -115,7 +119,7 @@ fn plugin_url(url: &str, base_url: &str) -> Result<Url, String> {
 pub async fn mount_plugin_child_webview(
     app: AppHandle,
     webview: Webview,
-    sidecar: State<'_, Sidecar>,
+    sidecar: State<'_, Arc<SidecarManager>>,
     url: String,
     x: f64,
     y: f64,
@@ -123,7 +127,7 @@ pub async fn mount_plugin_child_webview(
     height: f64,
 ) -> Result<(), String> {
     require_main(&webview)?;
-    let url = plugin_url(&url, &sidecar.config.base_url)?;
+    let url = plugin_url(&url, &sidecar.config()?.base_url)?;
     let rect = bounds(x, y, width, height)?;
     if app.get_webview(CHILD).is_some() {
         return Err("Close the existing plugin WebView before mounting another".into());
@@ -180,5 +184,113 @@ pub fn unmount_plugin_child_webview(app: AppHandle, webview: Webview) -> Result<
     if let Some(child) = app.get_webview(CHILD) {
         child.close().map_err(|error| error.to_string())?;
     }
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayBehavior {
+    minimize_to_tray_on_close: bool,
+}
+
+#[derive(Serialize)]
+pub struct OkResponse {
+    ok: bool,
+}
+
+#[tauri::command]
+pub fn get_bootstrap_status(
+    webview: Webview,
+    sidecar: State<'_, Arc<SidecarManager>>,
+) -> Result<BootstrapStatus, String> {
+    require_main(&webview)?;
+    Ok(sidecar.status())
+}
+
+#[tauri::command]
+pub fn restart_sidecar(
+    app: AppHandle,
+    webview: Webview,
+    sidecar: State<'_, Arc<SidecarManager>>,
+) -> Result<BootstrapStatus, String> {
+    require_main(&webview)?;
+    Ok(sidecar.inner().restart_async(app))
+}
+
+#[tauri::command]
+pub fn get_tray_behavior(
+    webview: Webview,
+    behavior: State<'_, AppBehavior>,
+) -> Result<TrayBehavior, String> {
+    require_main(&webview)?;
+    Ok(TrayBehavior {
+        minimize_to_tray_on_close: behavior.minimize_to_tray_on_close.load(Ordering::Relaxed),
+    })
+}
+
+#[tauri::command]
+pub fn set_tray_behavior(
+    webview: Webview,
+    behavior: State<'_, AppBehavior>,
+    minimize_to_tray_on_close: bool,
+) -> Result<TrayBehavior, String> {
+    require_main(&webview)?;
+    behavior.minimize_to_tray_on_close.store(minimize_to_tray_on_close, Ordering::Relaxed);
+    Ok(TrayBehavior { minimize_to_tray_on_close })
+}
+
+#[tauri::command]
+pub fn send_test_notification(
+    app: AppHandle,
+    webview: Webview,
+    title: Option<String>,
+    body: Option<String>,
+) -> Result<OkResponse, String> {
+    require_main(&webview)?;
+    app.notification()
+        .builder()
+        .title(title.unwrap_or_else(|| "FuckClassroom".into()))
+        .body(body.unwrap_or_else(|| "桌面通知测试".into()))
+        .show()
+        .map_err(|error| error.to_string())?;
+    Ok(OkResponse { ok: true })
+}
+
+#[tauri::command]
+pub async fn open_managed_dir(
+    app: AppHandle,
+    webview: Webview,
+    kind: String,
+) -> Result<OkResponse, String> {
+    require_main(&webview)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let plan = RuntimePlan::resolve(&app).map_err(|error| error.to_string())?;
+        let path = plan.paths.openable(&kind).ok_or("Unknown managed directory")?;
+        std::fs::create_dir_all(path).map_err(|error| error.to_string())?;
+
+        #[cfg(windows)]
+        let explorer = "explorer.exe";
+        #[cfg(target_os = "macos")]
+        let explorer = "open";
+        #[cfg(all(not(windows), not(target_os = "macos")))]
+        let explorer = "xdg-open";
+
+        let mut child = std::process::Command::new(explorer)
+            .arg(path)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = child.wait();
+        });
+        Ok(OkResponse { ok: true })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle, webview: Webview) -> Result<(), String> {
+    require_main(&webview)?;
+    crate::quit(&app);
     Ok(())
 }

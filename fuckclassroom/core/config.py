@@ -17,6 +17,28 @@ class AppConfig:
     auth_dir_name: str = "auth"
     login_timeout_seconds: int = 600
     browser_headless: bool = False
+    plugins_dir_override: Path | None = None
+    models_dir_override: Path | None = None
+    logs_dir_override: Path | None = None
+    uv_cache_dir_override: Path | None = None
+
+    @classmethod
+    def from_env(cls) -> "AppConfig":
+        def optional_path(name: str) -> Path | None:
+            value = os.getenv(name)
+            return Path(value) if value else None
+
+        return cls(
+            data_dir=(
+                optional_path("FC_DATA_DIR")
+                or optional_path("FUCKCLASSROOM_DATA_DIR")
+                or PROJECT_ROOT / "data"
+            ),
+            plugins_dir_override=optional_path("FC_PLUGINS_DIR"),
+            models_dir_override=optional_path("FC_MODELS_DIR"),
+            logs_dir_override=optional_path("FC_LOGS_DIR"),
+            uv_cache_dir_override=optional_path("FC_UV_CACHE_DIR"),
+        )
 
     @property
     def auth_dir(self) -> Path:
@@ -47,12 +69,24 @@ class AppConfig:
         return self.data_dir / "cache"
 
     @property
+    def plugins_dir(self) -> Path:
+        return self.plugins_dir_override or self.data_dir / "plugins"
+
+    @property
+    def models_dir(self) -> Path:
+        return self.models_dir_override or self.data_dir / "models"
+
+    @property
     def logs_dir(self) -> Path:
-        return self.data_dir / "logs"
+        return self.logs_dir_override or self.data_dir / "logs"
+
+    @property
+    def uv_cache_dir(self) -> Path:
+        return self.uv_cache_dir_override or self.cache_dir / "uv"
 
     @property
     def asr_models_dir(self) -> Path:
-        return self.data_dir / "models" / "faster-whisper"
+        return self.models_dir / "faster-whisper"
 
     @property
     def ai_base_url(self) -> str:

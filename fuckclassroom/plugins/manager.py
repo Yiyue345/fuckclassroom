@@ -28,6 +28,7 @@ from packaging.version import InvalidVersion, Version
 from .. import __version__ as APP_VERSION
 from ..core.config import PROJECT_ROOT, AppConfig
 from ..core.plugins import PLUGIN_API_VERSION, PluginSpec
+from .installer import PackageInstallerStrategy
 from .rpc import PLUGIN_RPC_API_VERSION
 
 
@@ -120,7 +121,7 @@ class PluginManager:
         self.config = config
         self._dependency_probe_cache: dict[str, tuple[float, bool]] = {}
         self._dependency_probe_cache_lock = threading.Lock()
-        self.plugin_dir = config.data_dir / "plugins"
+        self.plugin_dir = config.plugins_dir
         self.state_path = config.data_dir / "plugin_state.json"
         self._runtime_override: frozenset[str] | None = None
 
@@ -667,12 +668,14 @@ class PluginManager:
             item for item in pending
             if item.optional and (item.install_target or item.requirement)
         ]
+        installer = PackageInstallerStrategy(self.config)
         installed_now: list[DependencySpec] = []
 
         if required:
             self._run_install_command(
-                [sys.executable, "-m", "pip", "install",
-                 *(item.install_target or item.requirement for item in required)],
+                installer.build_install_command(
+                    [item.install_target or item.requirement for item in required]
+                ),
                 progress, 5, 60, "正在安装必需依赖",
             )
             installed_now.extend(required)
@@ -683,7 +686,7 @@ class PluginManager:
             target = dependency.install_target or dependency.requirement
             try:
                 self._run_install_command(
-                    [sys.executable, "-m", "pip", "install", target],
+                    installer.build_install_command([target]),
                     progress,
                     optional_start + index * optional_span,
                     min(80, optional_start + (index + 1) * optional_span),
@@ -739,15 +742,24 @@ class PluginManager:
         end_percent: int,
         message: str,
     ) -> None:
+        is_uv_install = command[1:4] == ["pip", "install", "--python"]
         if progress:
             progress(start_percent, message)
             logger = getattr(progress, "log", None)
             if callable(logger):
-                logger("$ " + " ".join(command), "info")
+                logged_command = command.copy()
+                if is_uv_install:
+                    for index, option in enumerate(command[:-1]):
+                        if option in ("--index-url", "--find-links"):
+                            logged_command[index + 1] = "<redacted>"
+                logger("$ " + " ".join(logged_command), "info")
         try:
+            self.config.data_dir.mkdir(parents=True, exist_ok=True)
+            if is_uv_install:
+                self.config.uv_cache_dir.mkdir(parents=True, exist_ok=True)
             process = subprocess.Popen(
                 command,
-                cwd=str(PROJECT_ROOT),
+                cwd=str(self.config.data_dir),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,

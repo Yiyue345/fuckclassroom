@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 class _Generation:
     app: FastAPI
     lifespan: Any
+    plugins_summary: dict[str, int]
     active_requests: int = 0
     drained: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -38,9 +39,13 @@ class ReloadableApplication:
         app_factory: Callable[[Callable[[], object], Callable[[], dict[str, object]]], FastAPI],
         *,
         plugin_dir: Path | None = None,
+        on_reloaded: Callable[[int, str], None] | None = None,
     ) -> None:
         self._app_factory = app_factory
         self._current: _Generation | None = None
+        self._generation: int = 1
+        self._on_reloaded = on_reloaded
+        self.shared_task_manager: TaskManager
         self._request_gate: asyncio.Event | None = None
         self._reload_task: asyncio.Task[None] | None = None
         self._startup_lock: asyncio.Lock | None = None
@@ -64,9 +69,18 @@ class ReloadableApplication:
 
     async def _start_generation(self) -> _Generation:
         app = self._app_factory(self.request_reload, self.runtime_status)
+        manager = getattr(app.state, "plugin_manager", None)
+        registry = getattr(app.state, "plugin_registry", None)
+        describe_plugins = getattr(manager, "descriptors", None)
+        descriptors = describe_plugins() if describe_plugins is not None else ()
+        plugins_summary = {
+            "total": len(descriptors),
+            "enabled": len(registry.plugin_ids) if registry is not None else 0,
+            "external": sum(not descriptor.builtin for descriptor in descriptors),
+        }
         lifespan = app.router.lifespan_context(app)
         await lifespan.__aenter__()
-        return _Generation(app=app, lifespan=lifespan)
+        return _Generation(app=app, lifespan=lifespan, plugins_summary=plugins_summary)
 
     async def _stop_generation(self, generation: _Generation) -> None:
         try:
@@ -222,6 +236,7 @@ class ReloadableApplication:
                 descriptor = await asyncio.to_thread(installer)
                 candidate = await self._start_generation()
                 self._current = candidate
+                self._generation += 1
                 self._last_reload_error = ""
                 return descriptor
             except BaseException as exc:
@@ -237,6 +252,7 @@ class ReloadableApplication:
                     if rollback_error is None:
                         try:
                             self._current = await self._start_generation()
+                            self._generation += 1
                         except Exception as restart_exc:
                             rollback_error = restart_exc
                     if rollback_error is not None:
@@ -249,16 +265,20 @@ class ReloadableApplication:
                     raise RuntimeError(self._last_reload_error) from exc
                 # Inactive updates never stopped the Runtime. A drain timeout
                 # likewise leaves the previous generation intact.
+                self._last_reload_error = f"{type(exc).__name__}: {exc}"
                 raise
             finally:
-                self._updating_plugin = False
-                if gate_closed and not self._shutting_down:
-                    gate.set()
-                if backup.exists() and self._current is not None:
-                    await asyncio.to_thread(shutil.rmtree, backup, ignore_errors=True)
-                if self._deferred_reload and not self._shutting_down:
-                    self._deferred_reload = False
-                    self._schedule_reload()
+                try:
+                    if backup.exists() and self._current is not None:
+                        await asyncio.to_thread(shutil.rmtree, backup, ignore_errors=True)
+                finally:
+                    self._updating_plugin = False
+                    if gate_closed and not self._shutting_down:
+                        gate.set()
+                    self._notify_reloaded()
+                    if self._deferred_reload and not self._shutting_down:
+                        self._deferred_reload = False
+                        self._schedule_reload()
 
     async def _tracked_plugin_update(
         self, plugin_id: str, installer: Callable[[], Any],
@@ -295,6 +315,30 @@ class ReloadableApplication:
             "last_error": self._last_reload_error,
         }
 
+    @property
+    def runtime_generation(self) -> int:
+        return self._generation
+
+    def runtime_summary(self) -> dict[str, object]:
+        current = self._current
+        plugins_summary = (
+            current.plugins_summary.copy()
+            if current is not None
+            else {"total": 0, "enabled": 0, "external": 0}
+        )
+        return {
+            "runtime_generation": self._generation,
+            **self.runtime_status(),
+            "plugins_summary": plugins_summary,
+        }
+
+    def _notify_reloaded(self) -> None:
+        if self._on_reloaded is not None:
+            try:
+                self._on_reloaded(self._generation, self._last_reload_error)
+            except Exception:
+                logger.exception("Runtime 热重载回调执行失败")
+
     async def _reload(self) -> None:
         gate, _ = self._primitives()
         old = self._current
@@ -306,9 +350,11 @@ class ReloadableApplication:
             logger.exception("插件配置热重载失败")
             if not self._shutting_down:
                 gate.set()
+            self._notify_reloaded()
             return
 
         self._current = candidate
+        self._generation += 1
         self._last_reload_error = ""
 
         if old is not None:
@@ -316,6 +362,7 @@ class ReloadableApplication:
             await self._stop_generation(old)
         if not self._shutting_down:
             gate.set()
+        self._notify_reloaded()
 
     async def _serve(self, scope, receive, send) -> None:
         await self._ensure_started()
@@ -382,10 +429,14 @@ class ReloadableApplication:
 def create_reloadable_app(
     config: AppConfig | None = None,
     enabled_plugins: Iterable[str] | None = None,
+    *,
+    headless: bool = False,
+    on_reloaded: Callable[[int, str], None] | None = None,
+    shared_task_manager: TaskManager | None = None,
 ) -> ReloadableApplication:
     app_config = config or AppConfig()
     enabled = None if enabled_plugins is None else tuple(enabled_plugins)
-    shared_task_manager = TaskManager()
+    task_manager = shared_task_manager if shared_task_manager is not None else TaskManager()
 
     shell: ReloadableApplication
 
@@ -398,12 +449,14 @@ def create_reloadable_app(
             reload_wait_callback=shell.reload_updated_plugin_from_worker,
             plugin_update_callback=shell.update_plugin_from_worker,
             reload_status=reload_status,
-            shared_task_manager=shared_task_manager,
+            shared_task_manager=task_manager,
+            headless=headless,
         )
 
     shell = ReloadableApplication(
-        factory, plugin_dir=app_config.data_dir / "plugins",
+        factory, plugin_dir=app_config.plugins_dir, on_reloaded=on_reloaded,
     )
+    shell.shared_task_manager = task_manager
     return shell
 
 

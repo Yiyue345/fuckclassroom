@@ -1,6 +1,13 @@
 fn main() {
     const COMMANDS: &[&str] = &[
         "get_sidecar_config",
+        "get_bootstrap_status",
+        "restart_sidecar",
+        "get_tray_behavior",
+        "set_tray_behavior",
+        "send_test_notification",
+        "open_managed_dir",
+        "quit_app",
         "privileged_host_probe",
         "subscribe_event_channel",
         "get_event_snapshot",
@@ -13,5 +20,5 @@ fn main() {
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
     )
-    .expect("failed to build the desktop lab");
+    .expect("failed to build the desktop host");
 }

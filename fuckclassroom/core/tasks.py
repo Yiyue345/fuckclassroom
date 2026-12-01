@@ -4,6 +4,8 @@ import logging
 import threading
 import traceback
 import uuid
+from collections import deque
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Callable
@@ -37,6 +39,7 @@ class TaskState:
     cancel_requested: bool = False
     cancelled_at: str | None = None
     logs: list[TaskLogEntry] = field(default_factory=list)
+    notify_on_complete: bool = False
 
 
 _TASK_REGISTRY_LOCK = threading.Lock()
@@ -44,7 +47,12 @@ _TASK_OWNERS: dict[str, "TaskManager"] = {}
 _MAX_LOG_ENTRIES = 800
 _MAX_LOG_MESSAGE_LENGTH = 8000
 _MAX_RETAINED_FINISHED_TASKS = 100
-_TERMINAL_TASK_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
+_TERMINAL_TASK_EVENTS = {
+    "succeeded": "task.completed",
+    "failed": "task.failed",
+    "cancelled": "task.cancelled",
+}
+_TERMINAL_TASK_STATUSES = frozenset(_TERMINAL_TASK_EVENTS)
 _TASK_LOGGER = logging.getLogger("fuckclassroom.tasks")
 _TASK_LOGGER.setLevel(logging.DEBUG)
 _TASK_LOG_LEVELS = {
@@ -135,39 +143,80 @@ class TaskManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._tasks: dict[str, TaskState] = {}
+        self._listeners: list[Callable[[dict[str, object]], None]] = []
+        self._pending_events: deque[dict[str, object]] = deque()
+        self._emitting_events = False
         self.named_tasks = NamedTaskCoordinator(self)
         self._terminal_counts: dict[str, int] = {
             status: 0 for status in _TERMINAL_TASK_STATUSES
         }
 
+    def add_listener(
+        self, listener: Callable[[dict[str, object]], None],
+    ) -> Callable[[], None]:
+        with self._lock:
+            if listener not in self._listeners:
+                self._listeners.append(listener)
+        return lambda: self.remove_listener(listener)
+
+    def remove_listener(self, listener: Callable[[dict[str, object]], None]) -> None:
+        with self._lock:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+    def _queue_event_locked(
+        self, event_type: str, state: TaskState, payload: dict[str, object] | None = None,
+    ) -> None:
+        if not self._listeners:
+            return
+        if payload is None:
+            payload = {
+                "title": state.title,
+                "status": state.status,
+                "progress": state.progress,
+                "message": state.message,
+                "detail_progress": state.detail_progress,
+                "detail_message": state.detail_message,
+                "result_url": state.result_url,
+                "error": state.error,
+                "cancel_requested": state.cancel_requested,
+                "created_at": state.created_at,
+                "updated_at": state.updated_at,
+                "auto_open_result": state.auto_open_result,
+                "notify": state.notify_on_complete,
+            }
+        self._pending_events.append({"type": event_type, "task_id": state.id, "payload": payload})
+
+    def _emit_events(self) -> None:
+        # A single dispatcher preserves mutation order even when a listener
+        # re-enters the manager or workers report from different threads.
+        with self._lock:
+            if self._emitting_events or not self._pending_events:
+                return
+            self._emitting_events = True
+        while True:
+            with self._lock:
+                if not self._pending_events:
+                    self._emitting_events = False
+                    return
+                event = self._pending_events.popleft()
+                listeners = tuple(self._listeners)
+            for listener in listeners:
+                try:
+                    listener(deepcopy(event))
+                except Exception:
+                    _TASK_LOGGER.exception("任务事件监听器执行失败")
+
     def start(
         self,
         title: str,
-        worker: Callable[[Callable[[int, str], None]], str | None],
+        worker: Callable[[TaskProgressReporter], str | None],
         *,
         auto_open_result: bool = False,
+        notify_on_complete: bool = False,
     ) -> TaskState:
-        task_id = uuid.uuid4().hex
-        now = _now()
-        state = TaskState(
-            id=task_id,
-            title=title,
-            status="running",
-            progress=0,
-            message="准备开始",
-            result_url=None,
-            error=None,
-            created_at=now,
-            updated_at=now,
-            auto_open_result=bool(auto_open_result),
-        )
-        with self._lock:
-            self._tasks[task_id] = state
-        with _TASK_REGISTRY_LOCK:
-            _TASK_OWNERS[task_id] = self
-        self._append_log(task_id, "info", "任务已创建")
-
-        thread = threading.Thread(target=self._run, args=(task_id, worker), daemon=True)
+        state = self._create_task(title, auto_open_result, notify_on_complete, "任务已创建")
+        thread = threading.Thread(target=self._run, args=(state.id, worker), daemon=True)
         thread.start()
         return state
 
@@ -176,6 +225,12 @@ class TaskManager:
         title: str,
         *,
         auto_open_result: bool = False,
+        notify_on_complete: bool = False,
+    ) -> TaskState:
+        return self._create_task(title, auto_open_result, notify_on_complete, "RPC 任务已创建")
+
+    def _create_task(
+        self, title: str, auto_open_result: bool, notify_on_complete: bool, log_message: str,
     ) -> TaskState:
         task_id = uuid.uuid4().hex
         now = _now()
@@ -190,12 +245,14 @@ class TaskManager:
             created_at=now,
             updated_at=now,
             auto_open_result=bool(auto_open_result),
+            notify_on_complete=bool(notify_on_complete),
         )
         with self._lock:
+            with _TASK_REGISTRY_LOCK:
+                _TASK_OWNERS[task_id] = self
             self._tasks[task_id] = state
-        with _TASK_REGISTRY_LOCK:
-            _TASK_OWNERS[task_id] = self
-        self._append_log(task_id, "info", "RPC 任务已创建")
+            self._queue_event_locked("task.created", state)
+        self._append_log(task_id, "info", log_message)
         return state
 
     def update_external(
@@ -324,19 +381,21 @@ class TaskManager:
             state = self._tasks.get(task_id)
             if state is None:
                 raise KeyError(task_id)
-            if state.status != "running":
+            if state.status != "running" or state.cancel_requested:
                 return asdict(state)
-            if not state.cancel_requested:
-                state.cancel_requested = True
-                state.message = "正在取消任务"
-                state.updated_at = _now()
-                self._append_log_locked(state, "warning", "收到取消请求，等待当前操作到达安全取消点")
-            return asdict(state)
+            state.cancel_requested = True
+            state.message = "正在取消任务"
+            state.updated_at = _now()
+            self._append_log_locked(state, "warning", "收到取消请求，等待当前操作到达安全取消点")
+            self._queue_event_locked("task.progress", state)
+            snapshot = asdict(state)
+        self._emit_events()
+        return snapshot
 
     def _run(
         self,
         task_id: str,
-        worker: Callable[[Callable[[int, str], None]], str | None],
+        worker: Callable[[TaskProgressReporter], str | None],
     ) -> None:
         reporter = TaskProgressReporter(self, task_id)
         self._append_log(task_id, "info", "后台 Worker 已启动")
@@ -392,20 +451,26 @@ class TaskManager:
             state = self._tasks.get(task_id)
             if state is None:
                 return
-            self._append_log_locked(state, level, message)
+            entry = self._append_log_locked(state, level, message)
             state.updated_at = _now()
+            if entry is not None:
+                self._queue_event_locked(
+                    "task.log", state, {"title": state.title, "entry": asdict(entry)},
+                )
+        self._emit_events()
 
     @staticmethod
-    def _append_log_locked(state: TaskState, level: str, message: str) -> None:
+    def _append_log_locked(state: TaskState, level: str, message: str) -> TaskLogEntry | None:
         normalized_level = level if level in {"debug", "info", "warning", "error"} else "info"
         normalized_message = str(message or "").strip()
         if not normalized_message:
-            return
+            return None
         if len(normalized_message) > _MAX_LOG_MESSAGE_LENGTH:
             normalized_message = normalized_message[:_MAX_LOG_MESSAGE_LENGTH] + "\n…（日志已截断）"
         if state.logs and state.logs[-1].level == normalized_level and state.logs[-1].message == normalized_message:
-            return
-        state.logs.append(TaskLogEntry(_now(), normalized_level, normalized_message))
+            return None
+        entry = TaskLogEntry(_now(), normalized_level, normalized_message)
+        state.logs.append(entry)
         if len(state.logs) > _MAX_LOG_ENTRIES:
             del state.logs[: len(state.logs) - _MAX_LOG_ENTRIES]
         _TASK_LOGGER.log(
@@ -415,6 +480,7 @@ class TaskManager:
             state.id[:8],
             normalized_message,
         )
+        return entry
 
     def _update(
         self,
@@ -430,7 +496,6 @@ class TaskManager:
         clear_detail: bool = False,
         cancelled_at: str | None = None,
     ) -> None:
-        became_terminal = False
         with self._lock:
             state = self._tasks.get(task_id)
             if state is None:
@@ -471,11 +536,15 @@ class TaskManager:
                 previous_status not in _TERMINAL_TASK_STATUSES
                 and state.status in _TERMINAL_TASK_STATUSES
             )
+            event_type = "task.progress"
             if became_terminal:
                 self._terminal_counts[state.status] += 1
+                event_type = _TERMINAL_TASK_EVENTS[state.status]
+            self._queue_event_locked(event_type, state)
 
         if became_terminal:
             self._finalize_task(task_id)
+        self._emit_events()
 
     def _finalize_task(self, task_id: str) -> None:
         with _TASK_REGISTRY_LOCK:

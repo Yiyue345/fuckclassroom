@@ -3,16 +3,57 @@
 mod commands;
 mod event_hub;
 mod host_bridge;
+mod runtime_bootstrap;
 mod sidecar;
+mod tray;
 #[cfg(windows)]
 mod windows_job;
 
-use std::sync::Arc;
-use tauri::{Manager, RunEvent};
+use sidecar::SidecarManager;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+
+pub struct AppBehavior {
+    pub minimize_to_tray_on_close: AtomicBool,
+    pub quitting: AtomicBool,
+}
+
+impl Default for AppBehavior {
+    fn default() -> Self {
+        Self {
+            minimize_to_tray_on_close: AtomicBool::new(true),
+            quitting: AtomicBool::new(false),
+        }
+    }
+}
+
+fn stop_host(app: &AppHandle) {
+    if let Some(sidecar) = app.try_state::<Arc<SidecarManager>>() {
+        sidecar.shutdown();
+    }
+    if let Some(bridge) = app.try_state::<host_bridge::HostBridge>() {
+        bridge.stop();
+    }
+}
+
+pub fn quit(app: &AppHandle) {
+    app.state::<AppBehavior>().quitting.store(true, Ordering::Relaxed);
+    stop_host(app);
+    app.exit(0);
+}
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_main(app);
+        }))
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            app.manage(AppBehavior::default());
+            tray::install(app.handle())?;
             let hub = Arc::new(event_hub::EventHub::default());
             let bridge_token = sidecar::random_token()?;
             let bridge = tauri::async_runtime::block_on(host_bridge::start(
@@ -20,12 +61,25 @@ fn main() {
                 hub.clone(),
                 bridge_token.clone(),
             ))?;
-            let sidecar = sidecar::Sidecar::start(&bridge.url, &bridge_token)?;
-            hub.set_session(sidecar.config.session_id);
+            let sidecar = Arc::new(SidecarManager::new(hub.clone(), bridge.url.clone(), bridge_token));
             app.manage(hub);
             app.manage(bridge);
-            app.manage(sidecar);
+            app.manage(sidecar.clone());
+            sidecar.start_async(app.handle().clone());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    let Some(behavior) = window.try_state::<AppBehavior>() else { return };
+                    if !behavior.quitting.load(Ordering::Relaxed)
+                        && behavior.minimize_to_tray_on_close.load(Ordering::Relaxed)
+                    {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_sidecar_config,
@@ -36,17 +90,19 @@ fn main() {
             commands::resize_plugin_child_webview,
             commands::set_plugin_child_webview_visible,
             commands::unmount_plugin_child_webview,
+            commands::get_bootstrap_status,
+            commands::restart_sidecar,
+            commands::get_tray_behavior,
+            commands::set_tray_behavior,
+            commands::send_test_notification,
+            commands::open_managed_dir,
+            commands::quit_app,
         ])
         .build(tauri::generate_context!())
-        .expect("could not start the Phase 0 lab")
+        .expect("could not start the FuckClassroom desktop host")
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
-                if let Some(sidecar) = app.try_state::<sidecar::Sidecar>() {
-                    sidecar.shutdown();
-                }
-                if let Some(bridge) = app.try_state::<host_bridge::HostBridge>() {
-                    bridge.stop();
-                }
+                stop_host(app);
             }
         });
 }

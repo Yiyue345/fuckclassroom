@@ -1,15 +1,16 @@
 use crate::event_hub::{EventEnvelope, EventHub};
 use std::{io, sync::Arc, time::Duration};
+use subtle::ConstantTimeEq;
 use tauri::AppHandle;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
-    sync::Semaphore,
-    time::timeout,
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    task::JoinSet,
+    time::{interval, timeout, MissedTickBehavior},
 };
 
 const MAX_HEADERS: usize = 8 * 1024;
-const MAX_BODY: usize = 16 * 1024;
+const MAX_BODY: usize = 64 * 1024;
 
 pub struct HostBridge {
     pub url: String,
@@ -32,39 +33,47 @@ pub async fn start(app: AppHandle, hub: Arc<EventHub>, token: String) -> io::Res
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let url = format!("http://{}/events", listener.local_addr()?);
     let token: Arc<str> = token.into();
-    let connections = Arc::new(Semaphore::new(16));
     let listener = tauri::async_runtime::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let Ok(permit) = connections.clone().try_acquire_owned() else {
-                continue;
-            };
-            let (app, hub, token) = (app.clone(), hub.clone(), token.clone());
-            tauri::async_runtime::spawn(async move {
-                let _permit = permit;
-                let _ = timeout(Duration::from_secs(2), async {
-                    let status = match read_event(&mut stream, &token).await {
-                        Ok(event) => {
-                            if hub.publish(&app, event) {
-                                "204 No Content"
-                            } else {
-                                "409 Conflict"
-                            }
-                        }
-                        Err(status) => status,
-                    };
-                    let response = format!(
-                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    );
-                    stream.write_all(response.as_bytes()).await
-                })
-                .await;
-            });
+        let mut tick = interval(Duration::from_millis(20));
+        tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut connections = JoinSet::new();
+        loop {
+            tokio::select! {
+                _ = tick.tick() => hub.flush(&app),
+                _ = connections.join_next(), if !connections.is_empty() => {}
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else { break };
+                    if connections.len() >= 16 {
+                        continue;
+                    }
+                    let (app, hub, token) = (app.clone(), hub.clone(), token.clone());
+                    connections.spawn(async move {
+                        let _ = timeout(Duration::from_secs(2), async {
+                            let status = match read_event(&mut stream, &token).await {
+                                Ok(event) => {
+                                    if hub.publish(&app, event) {
+                                        "204 No Content"
+                                    } else {
+                                        "409 Conflict"
+                                    }
+                                }
+                                Err(status) => status,
+                            };
+                            let response = format!(
+                                "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            );
+                            stream.write_all(response.as_bytes()).await
+                        })
+                        .await;
+                    });
+                }
+            }
         }
     });
     Ok(HostBridge { url, listener })
 }
 
-async fn read_event(stream: &mut TcpStream, token: &str) -> Result<EventEnvelope, &'static str> {
+async fn read_event(stream: &mut (impl AsyncRead + Unpin), token: &str) -> Result<EventEnvelope, &'static str> {
     const BAD_REQUEST: &str = "400 Bad Request";
     let mut request = Vec::new();
     let mut chunk = [0; 1024];
@@ -128,10 +137,63 @@ async fn read_event(stream: &mut TcpStream, token: &str) -> Result<EventEnvelope
 }
 
 fn same_token(candidate: &str, token: &str) -> bool {
-    candidate.len() == token.len()
-        && candidate
-            .bytes()
-            .zip(token.bytes())
-            .fold(0, |diff, (a, b)| diff | (a ^ b))
-            == 0
+    bool::from(candidate.as_bytes().ct_eq(token.as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    const TOKEN: &str = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
+
+    #[test]
+    fn accepts_equal_tokens_and_rejects_mismatches_at_each_byte() {
+        assert!(same_token(TOKEN, TOKEN));
+        assert!(!same_token("1", TOKEN));
+        for offset in 0..TOKEN.len() {
+            let mut changed = TOKEN.as_bytes().to_vec();
+            changed[offset] = b'x';
+            assert!(!same_token(std::str::from_utf8(&changed).unwrap(), TOKEN));
+        }
+    }
+
+    fn request(body: &[u8], token: &str) -> Vec<u8> {
+        let mut request = format!(
+            "POST /events HTTP/1.1\r\nX-FC-Host-Bridge-Token: {token}\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        ).into_bytes();
+        request.extend_from_slice(body);
+        request
+    }
+
+    #[test]
+    fn parses_events_at_the_body_limit_and_rejects_invalid_tokens() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        runtime.block_on(async {
+            let mut body = serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "session_id": Uuid::new_v4(),
+                "sequence": 1,
+                "source": "task_manager",
+                "runtime_generation": 1,
+                "type": "task.progress",
+                "task_id": "0123456789abcdef0123456789abcdef",
+                "timestamp": "2026-12-01T10:00:00.000Z",
+                "payload": { "progress": 5 }
+            })).unwrap();
+            body.resize(64 * 1024, b' ');
+            assert!(read_event(&mut request(&body, TOKEN).as_slice(), TOKEN).await.is_ok());
+            body.push(b' ');
+            assert!(matches!(
+                read_event(&mut request(&body, TOKEN).as_slice(), TOKEN).await,
+                Err("413 Content Too Large")
+            ));
+            assert!(matches!(
+                read_event(&mut request(&[], &"f".repeat(64)).as_slice(), TOKEN).await,
+                Err("403 Forbidden")
+            ));
+        });
+    }
 }
