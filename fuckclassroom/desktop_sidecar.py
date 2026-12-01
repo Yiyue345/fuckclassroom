@@ -159,6 +159,7 @@ class Theme(BaseModel):
 class ChildReport(BaseModel):
     checks: dict[str, bool]
     commandBlocked: bool
+    commandDetail: str | None = None
 
 
 class MediaRequest(BaseModel):
@@ -429,7 +430,7 @@ def create_app(lab: Lab) -> FastAPI:
         view = child_view(request)
         if view.config is None:
             raise HTTPException(403, "Child view is not configured")
-        view.report = report.model_dump()
+        view.report = report.model_dump(exclude_none=True)
         return {"ok": True}
 
     @app.get("/api/v1/plugins/{plugin_id}/ping")

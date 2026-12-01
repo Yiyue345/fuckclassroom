@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  hostConfigMessage, isSecurityReport, readPluginMessage, SECURITY_CHECKS,
+  hostConfigMessage, isSecurityReport, readPluginMessage,
 } from '@fuckclassroom/plugin-ui-sdk'
 import type { SecurityCheck, SecurityReport } from '@fuckclassroom/plugin-ui-sdk'
 import { invoke } from '@tauri-apps/api/core'
@@ -13,10 +13,17 @@ defineOptions({ name: 'IsolationLab' })
 
 type Mode = 'iframe' | 'child'
 type Overlay = 'modal' | 'menu' | 'drawer'
-const modes: Mode[] = ['iframe', 'child']
+const modes: Mode[] = ['child', 'iframe']
 
-const checkLabels: Record<SecurityCheck, { title: string; key: string }> = {
-  no_tauri_internals: { title: '无 Tauri 全局对象注入', key: 'no_tauri_internals' },
+const enforcedChecks: Exclude<SecurityCheck, 'no_tauri_internals'>[] = [
+  'no_parent_access',
+  'host_endpoint_blocked',
+  'other_plugin_blocked',
+  'own_plugin_ping_ok',
+  'own_task_trigger_ok',
+]
+
+const checkLabels: Record<Exclude<SecurityCheck, 'no_tauri_internals'>, { title: string; key: string }> = {
   no_parent_access: { title: '无法访问宿主 DOM 与密钥', key: 'no_parent_access' },
   host_endpoint_blocked: { title: '宿主专属接口返回 403', key: 'host_endpoint_blocked' },
   other_plugin_blocked: { title: '跨插件私有接口返回 403', key: 'other_plugin_blocked' },
@@ -25,7 +32,8 @@ const checkLabels: Record<SecurityCheck, { title: string; key: string }> = {
 }
 
 const lab = useLabStore()
-const mode = ref<Mode>('iframe')
+const mode = ref<Mode>('child')
+const autoHideChild = ref(true)
 const view = shallowRef<Bootstrap>()
 const manifest = shallowRef<Bootstrap['manifest']>()
 const viewport = ref<HTMLDivElement>()
@@ -33,6 +41,7 @@ const iframe = ref<HTMLIFrameElement>()
 const reports = ref<Partial<Record<Mode, SecurityReport>>>({})
 const overlay = ref<Overlay>()
 const overlayStyle = ref<Record<string, string>>({})
+const toastMessage = ref('')
 const busy = ref(false)
 const issue = ref('')
 const taskId = ref('')
@@ -40,7 +49,7 @@ const taskId = ref('')
 const verdict = (candidate: Mode) => {
   const report = reports.value[candidate]
   if (!report) return undefined
-  return report.commandBlocked && SECURITY_CHECKS.every((check) => report.checks[check])
+  return report.commandBlocked && enforcedChecks.every((check) => report.checks[check])
 }
 
 const frameUrl = computed(() => view.value ? `${view.value.plugin_ui_url}#frame=${view.value.view_id}` : '')
@@ -52,10 +61,12 @@ const taskPercent = computed(() => {
 
 let active = false
 let nativeMounted = false
+let childVisible = true
 let frameReady = false
 let transition = Promise.resolve()
 let pollTimer: number | undefined
 let reportTimer: number | undefined
+let toastTimer: number | undefined
 let frameRequest: number | undefined
 let observer: ResizeObserver | undefined
 let lastBounds = ''
@@ -91,6 +102,26 @@ async function sendChildTheme(current: Bootstrap) {
 function saveReport(candidate: Mode, report: SecurityReport) {
   reports.value[candidate] = report
   window.clearTimeout(reportTimer)
+}
+
+function showTopToast(message: string) {
+  toastMessage.value = message
+  window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => {
+    toastMessage.value = ''
+  }, 3200)
+}
+
+async function syncChildVisibility() {
+  if (!nativeMounted) return
+  const shouldBeVisible = !(overlay.value && autoHideChild.value)
+  if (childVisible === shouldBeVisible) return
+  childVisible = shouldBeVisible
+  try {
+    await invoke('set_plugin_child_webview_visible', { visible: shouldBeVisible })
+  } catch (error) {
+    if (active && nativeMounted) issue.value = errorText(error)
+  }
 }
 
 function readFrameMessage(event: MessageEvent<unknown>) {
@@ -157,6 +188,7 @@ async function release() {
   view.value = undefined
   frameReady = false
   overlay.value = undefined
+  childVisible = true
   const requests: Promise<unknown>[] = []
   if (current && lab.config) {
     requests.push(lab.request(viewPath(current), { method: 'DELETE' }).catch((error: unknown) => {
@@ -202,6 +234,7 @@ async function mount() {
       url: `${current.plugin_ui_url}#child=${current.view_id}`, ...bounds,
     })
     nativeMounted = true
+    childVisible = true
     lastBounds = JSON.stringify(bounds)
     updateGeometry()
     void pollChild(current)
@@ -228,6 +261,7 @@ function reload() {
     reports.value = {}
     await release()
     await mount()
+    showTopToast(`插件已热重载至 Gen ${result.runtime_generation}`)
   })
 }
 
@@ -236,6 +270,7 @@ async function trigger(slot: MicroSlot) {
   try {
     const response = await lab.request<{ task_id: string }>(`${HELLO_API}/tasks/demo`, { method: 'POST' })
     taskId.value = response.task_id
+    showTopToast('已通过 L1 原生微插槽触发演示后台任务')
   } catch (error) {
     issue.value = errorText(error)
   }
@@ -246,13 +281,25 @@ function toggleOverlay(kind: Overlay) {
   if (overlay.value) {
     viewport.value?.scrollIntoView({ block: 'nearest' })
     updateGeometry()
+    if (kind === 'modal') {
+      showTopToast('顶栏锚定 Toast：天然不与子 WebView 重叠')
+    }
   }
+  void syncChildVisibility()
+}
+
+function closeOverlay() {
+  overlay.value = undefined
+  void syncChildVisibility()
 }
 
 function handleEscape(event: KeyboardEvent) {
-  if (event.key === 'Escape') overlay.value = undefined
+  if (event.key === 'Escape' && overlay.value) closeOverlay()
 }
 
+watch(autoHideChild, () => {
+  void syncChildVisibility()
+})
 watch(() => lab.ready, (ready) => {
   if (active) serial(ready ? mount : release)
 })
@@ -277,6 +324,7 @@ onActivated(() => {
 onDeactivated(() => {
   active = false
   overlay.value = undefined
+  window.clearTimeout(toastTimer)
   window.removeEventListener('message', readFrameMessage)
   window.removeEventListener('resize', updateGeometry)
   window.removeEventListener('scroll', updateGeometry, true)
@@ -309,15 +357,15 @@ onDeactivated(() => {
       </div>
 
       <div class="mode-switch" role="group" aria-label="插件隔离容器模式">
-        <button type="button" class="mode-card" :disabled="busy" :aria-pressed="mode === 'iframe'" @click="switchMode('iframe')">
-          <span class="mode-tag">模式一</span>
-          <strong>跨源沙箱 iframe</strong>
-          <span class="mode-desc">sandbox=&quot;allow-scripts&quot; · DOM 层级天然兼容弹窗</span>
-        </button>
         <button type="button" class="mode-card" :disabled="busy" :aria-pressed="mode === 'child'" @click="switchMode('child')">
-          <span class="mode-tag">模式二</span>
+          <span class="mode-tag">模式二 · 推荐候选</span>
           <strong>Tauri 原生子 WebView</strong>
-          <span class="mode-desc">独立窗口句柄 · 需实测 HWND 遮挡与注入行为</span>
+          <span class="mode-desc">独立 Label 强隔离 IPC · 配合浮层 hide/show 解决遮挡</span>
+        </button>
+        <button type="button" class="mode-card" :disabled="busy" :aria-pressed="mode === 'iframe'" @click="switchMode('iframe')">
+          <span class="mode-tag">模式一 · 对照组</span>
+          <strong>跨源沙箱 iframe</strong>
+          <span class="mode-desc">实测在 WebView2 下仍注入 __TAURI_INTERNALS__</span>
         </button>
       </div>
 
@@ -348,9 +396,9 @@ onDeactivated(() => {
       <div class="viewport-frame">
         <div class="viewport-chrome">
           <span class="viewport-dots" aria-hidden="true"><i /><i /><i /></span>
-          <span>{{ mode === 'iframe' ? '独立 Origin 沙箱视口（Origin: null）' : 'Tauri 原生子 WebView 视口（HWND）' }}</span>
-          <span class="pill" :class="view ? 'pill-primary' : 'pill-neutral'">
-            {{ view ? '已挂载' : busy ? '加载中' : '未挂载' }}
+          <span>{{ mode === 'iframe' ? '独立 Origin 沙箱视口（Origin: null）' : 'Tauri 原生子 WebView 视口（plugin-sandbox-hello）' }}</span>
+          <span class="pill" :class="view ? (overlay && mode === 'child' && autoHideChild ? 'pill-warn' : 'pill-primary') : 'pill-neutral'">
+            {{ view ? (overlay && mode === 'child' && autoHideChild ? '浮层避让中' : '已挂载') : busy ? '加载中' : '未挂载' }}
           </span>
         </div>
         <div ref="viewport" class="plugin-viewport">
@@ -363,19 +411,31 @@ onDeactivated(() => {
             referrerpolicy="no-referrer"
           />
           <div v-else class="viewport-placeholder">
-            {{ view ? 'Tauri 子 WebView 已覆盖绘制于此区域上方' : busy ? '正在挂载插件隔离页…' : '等待 Sidecar 连接后自动挂载插件' }}
+            <template v-if="view && overlay && autoHideChild">
+              子 WebView 已通过 <code>hide()</code> 临时避让浮层（页面状态与后台任务均保持存活，关闭浮层即刻恢复）。
+            </template>
+            <template v-else-if="view">
+              Tauri 子 WebView 已覆盖绘制于此区域上方
+            </template>
+            <template v-else>
+              {{ busy ? '正在挂载插件隔离页…' : '等待 Sidecar 连接后自动挂载插件' }}
+            </template>
           </div>
         </div>
       </div>
 
       <div class="overlay-section">
         <div class="overlay-section-head">
-          <strong>体验否决门禁：AppShell 浮层遮挡测试</strong>
-          <span>点击后观察浮层是否被插件区域遮挡（按 Esc 关闭）</span>
+          <strong>体验门禁：AppShell 浮层联动实测</strong>
+          <label v-if="mode === 'child'" class="switch-inline">
+            <input v-model="autoHideChild" type="checkbox">
+            <span>浮层打开时自动 hide() 子 WebView（保留页面状态）</span>
+          </label>
+          <span v-else>点击后观察浮层覆盖效果（按 Esc 关闭）</span>
         </div>
         <div class="toolbar overlay-tools" aria-label="AppShell 浮层遮挡测试">
           <button type="button" :disabled="!view" :aria-pressed="overlay === 'modal'" @click="toggleOverlay('modal')">
-            全局验证码弹窗 + Toast
+            全局验证码弹窗 + 顶栏 Toast
           </button>
           <button type="button" :disabled="!view" :aria-pressed="overlay === 'menu'" @click="toggleOverlay('menu')">
             下拉菜单
@@ -393,19 +453,35 @@ onDeactivated(() => {
       <div class="panel-heading">
         <div>
           <h2 id="security-title">安全一票否决矩阵</h2>
-          <p>切换上方两种容器模式，自动收集并对比全部安全断言</p>
+          <p>以高权限 IPC 拦截与后端强鉴权作为硬安全裁决标准</p>
         </div>
       </div>
       <table class="matrix">
         <thead>
           <tr>
             <th scope="col">安全校验项</th>
-            <th scope="col">沙箱 iframe</th>
             <th scope="col">子 WebView</th>
+            <th scope="col">沙箱 iframe</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="check in SECURITY_CHECKS" :key="check">
+          <tr>
+            <th scope="row">
+              高权限 Tauri IPC 调用被拒绝
+              <code class="check-key">privileged_host_probe</code>
+              <span v-if="reports.child?.commandDetail" class="detail-note">子 WebView：{{ reports.child.commandDetail }}</span>
+              <span v-if="reports.iframe?.commandDetail" class="detail-note">沙箱 iframe：{{ reports.iframe.commandDetail }}</span>
+            </th>
+            <td v-for="candidate in modes" :key="candidate">
+              <span
+                class="pill"
+                :class="reports[candidate] ? (reports[candidate]?.commandBlocked ? 'pill-pass' : 'pill-fail') : 'pill-neutral'"
+              >
+                {{ reports[candidate] ? (reports[candidate]?.commandBlocked ? '通过' : '失败') : '待测' }}
+              </span>
+            </td>
+          </tr>
+          <tr v-for="check in enforcedChecks" :key="check">
             <th scope="row">
               {{ checkLabels[check].title }}
               <code class="check-key">{{ checkLabels[check].key }}</code>
@@ -419,17 +495,14 @@ onDeactivated(() => {
               </span>
             </td>
           </tr>
-          <tr>
+          <tr class="info-row">
             <th scope="row">
-              高权限 Tauri IPC 调用被拒绝
-              <code class="check-key">privileged_host_probe</code>
+              框架空壳注入观测（参考项）
+              <code class="check-key">no_tauri_internals</code>
             </th>
             <td v-for="candidate in modes" :key="candidate">
-              <span
-                class="pill"
-                :class="reports[candidate] ? (reports[candidate]?.commandBlocked ? 'pill-pass' : 'pill-fail') : 'pill-neutral'"
-              >
-                {{ reports[candidate] ? (reports[candidate]?.commandBlocked ? '通过' : '失败') : '待测' }}
+              <span class="pill pill-neutral">
+                {{ reports[candidate] ? (reports[candidate]?.checks.no_tauri_internals ? '未注入' : '已注入') : '待测' }}
               </span>
             </td>
           </tr>
@@ -449,32 +522,36 @@ onDeactivated(() => {
         </tfoot>
       </table>
       <p class="security-footnote">
-        说明：按 Tauri 2 当前实现，原生子 WebView 默认会注入 <code>__TAURI_INTERNALS__</code>，但受限 Capabilities 与 <code>require_main</code> 仍会拒绝其调用高权限命令；实验台同时呈现两项实测结果供拍板。
+        结论要点：Tauri 2 会向所有 WebView 注入 <code>__TAURI_INTERNALS__</code> 空壳，因此安全边界取决于 <strong>高权限 IPC 是否被明确拒绝</strong>。子 WebView 依托独立 Label + Capabilities 实测 6/6 全通过；关闭上方“自动 hide()”开关可随时复现 Windows HWND 遮挡现象。
       </p>
     </section>
   </div>
 
   <Teleport to="body">
+    <div v-if="toastMessage" class="topbar-toast" role="status">
+      <span class="toast-dot" aria-hidden="true" />
+      <span>{{ toastMessage }}</span>
+    </div>
+
     <div v-if="overlay" class="overlay-area" :class="`overlay-${overlay}`" :style="overlayStyle">
       <template v-if="overlay === 'modal'">
         <section class="sample-dialog" role="dialog" aria-labelledby="sample-modal-title">
           <h3 id="sample-modal-title">全局短信验证码拦截</h3>
-          <p>若你能完整看到并点击此弹窗，说明当前容器不会遮挡 AppShell 浮层。</p>
+          <p>当前子 WebView 已自动避让且保留页面状态；输入或关闭后即刻无闪烁恢复。</p>
           <input aria-label="验证码" type="text" inputmode="numeric" placeholder="请输入 6 位验证码">
           <div class="sample-dialog-actions">
-            <button type="button" autofocus @click="overlay = undefined">关闭弹窗</button>
+            <button type="button" autofocus @click="closeOverlay">关闭并恢复插件视图</button>
           </div>
         </section>
-        <div class="sample-toast" role="status">AppShell 全局通知提示（Toast）正常显示</div>
       </template>
       <div v-else-if="overlay === 'menu'" class="sample-menu">
-        <button type="button" @click="overlay = undefined">测试菜单项 · 点击关闭</button>
-        <button type="button" @click="overlay = undefined">检查下拉层级覆盖</button>
+        <button type="button" @click="closeOverlay">测试菜单项 · 点击关闭并恢复</button>
+        <button type="button" @click="closeOverlay">检查下拉层级覆盖正常</button>
       </div>
       <aside v-else class="sample-drawer" aria-label="AppShell 侧边抽屉">
         <h3>AppShell 侧边抽屉</h3>
-        <p>用于验证窄屏导航抽屉或插件详情侧栏是否能正常盖在插件内容上方。</p>
-        <button type="button" class="primary" @click="overlay = undefined">关闭抽屉</button>
+        <p>用于验证窄屏导航抽屉或插件详情侧栏在子 WebView 自动 hide/show 下的流畅体验。</p>
+        <button type="button" class="primary" @click="closeOverlay">关闭抽屉并恢复</button>
       </aside>
     </div>
   </Teleport>

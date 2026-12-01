@@ -34,6 +34,7 @@ fn main() {
             commands::get_event_snapshot,
             commands::mount_plugin_child_webview,
             commands::resize_plugin_child_webview,
+            commands::set_plugin_child_webview_visible,
             commands::unmount_plugin_child_webview,
         ])
         .build(tauri::generate_context!())

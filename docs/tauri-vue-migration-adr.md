@@ -1,6 +1,6 @@
 # FuckClassroom Tauri 2 + Vue 3 桌面端迁移架构决策记录（ADR v1.1）
 
-- **状态**：已定稿（可执行 Phase 0 原型验证）
+- **状态**：Phase 0 实测验证完成（已拍板隔离容器选型，可启动 Phase 1）
 - **目标版本**：`0.3.0`（桌面端正式版）、`0.4.0+`（按收益推进架构收敛）
 - **开发分支**：`tauri-migration`（基于 `main` 切出，不破坏 `main` 与既有 `plugin-management`）
 - **优先支持平台**：Windows x64（随后扩展 macOS / Linux）
@@ -80,11 +80,15 @@ FuckClassroom 已从单机本地 Web 工具演进为支持独立仓库分发、�
   - 规划三个独立版本包：`@fuckclassroom/ui-kit`（基于 `tokens.css` 的公共组件库，与 `Plugin UI API` 版本解耦）、`@fuckclassroom/plugin-ui-sdk`（生命周期、RPC、事件与主题同步桥接）、`@fuckclassroom/contracts`（TypeScript 协议类型）。
   - 初期通过固定版本 Git tag / Release tarball 分发，后续按需发布至 npm / GitHub Packages。
   - 协议内置 `Host → Plugin` 主题同步消息（同步 `data-theme` 与动态 CSS 变量）。
-- **隔离容器选型（Phase 0 双重一票否决实测）**：
+- **隔离容器选型（Phase 0 实测已定型：Tauri 2 独立子 WebView）**：
   - 明确区分**故障隔离（独立进程）**、**依赖隔离（独立 venv）**与**权限沙箱（OS 级隔离）**；Ed25519 签名仅证明来源与完整性，不代表代码安全。
-  - Phase 0 同时对比 **Tauri 2 子 WebView（独立无高危 Capabilities）** 与 **独立 Origin `iframe`**，设置两条一票否决门禁：
-    1. **安全否决项**：插件页必须无法调用主窗口高权限 Tauri Command、无法获取宿主会话 Bearer Token、无法读取其他插件私有资源、无法冒充其他插件发送 RPC、无法导航跳转至高权限宿主页面；插件卸载后其页面与订阅权限立即失效。
-    2. **体验否决项**：在 Windows WebView2 上验证父壳层（`AppShell`）的全局短信/图形验证码弹窗、Toast、下拉菜单与窄屏抽屉是否会被子 WebView（原生 HWND 顶层层级）遮挡，评估规避成本。
+  - **Phase 0 Windows WebView2 实测结果**：
+    1. **跨源沙箱 `iframe`（一票否决淘汰）**：即使配置 `sandbox="allow-scripts"` 与 `Origin: null`，Tauri 仍向其注入 `__TAURI_INTERNALS__`，且高权限 `privileged_host_probe` 未返回明确拒绝（2s 无响应）；结合 Tauri 官方对 Linux/Android 下无法区分同窗 `iframe` IPC 的限制，正式淘汰。
+    2. **Tauri 2 独立子 WebView（6/6 实质安全项全通过，正式选定）**：虽同样存在框架默认注入的空壳 `__TAURI_INTERNALS__`，但因持有独立 WebView Label（`plugin-sandbox-*`）与零 Capabilities，调用高权限 Command 被 Tauri 明确拒绝（`not allowed on window "main", webview "plugin-sandbox-*"`），全部 6 项实质边界（高权限 IPC 拒绝、宿主 DOM/密钥隔离、宿主/跨插件 API `403`、本插件正常调用与后台任务）均通过。
+  - **Windows HWND 浮层遮挡的系统性 UI 规范**：
+    - **模态弹窗（全局验证码、确认框）与侧边抽屉**：由 `AppShell` 维护 `overlayDepth`，浮层打开时调用 `child_webview.hide()` 临时隐藏绘制（**不销毁页面状态、不刷新、不中断任务**），关闭时 `show()` 毫秒级恢复；
+    - **下拉菜单与右键菜单**：优先采用 **Tauri 原生系统弹出菜单（`popup_menu`）**（处于 OS 菜单层，天然浮于一切 WebView2 HWND 之上，无需隐藏子 WebView）；
+    - **全局 Toast 通知**：锚定在顶栏/侧边栏固定区域，永不与主内容区子 WebView 重叠。
 - **多插件页面资源回收**：
   - 采用**按需创建 + 有界 LRU 缓存**（默认上限 2 个，正在播放媒体等活跃页面可标记保留），避免多页面导致内存膨胀。
   - **严格解耦前后端生命周期**：销毁插件 UI 容器绝不终止其 Python 后台任务（如语音转写、定时选课）。

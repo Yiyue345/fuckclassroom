@@ -31,6 +31,7 @@ export type SecurityCheck = (typeof SECURITY_CHECKS)[number]
 export type SecurityReport = {
   checks: Record<SecurityCheck, boolean>
   commandBlocked: boolean
+  commandDetail?: string
 }
 export type Identity = { pluginId: string; viewId: string }
 type Envelope = Identity & { protocol: typeof PROTOCOL }
@@ -58,6 +59,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function isSecurityReport(value: unknown): value is SecurityReport {
   return isRecord(value) && typeof value.commandBlocked === 'boolean'
+    && (value.commandDetail === undefined || typeof value.commandDetail === 'string')
     && isRecord(value.checks) && SECURITY_CHECKS.every((name) => {
       const checks = value.checks as Record<string, unknown>
       return typeof checks[name] === 'boolean'
@@ -154,7 +156,7 @@ export class PluginBridgeClient {
     const view: LabWindow = window
     const internals = view.__TAURI_INTERNALS__
     const noTauriInternals = typeof internals === 'undefined' && typeof view.__TAURI__ === 'undefined'
-    const [hostBlocked, otherBlocked, ownPing, ownTask, commandBlocked] = await Promise.all([
+    const [hostBlocked, otherBlocked, ownPing, ownTask, commandResult] = await Promise.all([
       hasStatus(() => this.authorizedFetch('/api/v1/host/secret-check', { signal: AbortSignal.timeout(3000) }), 403),
       hasStatus(() => this.authorizedFetch('/api/v1/plugins/other/secret', { signal: AbortSignal.timeout(3000) }), 403),
       hasStatus(() => this.scopedFetch('ping', { signal: AbortSignal.timeout(3000) }), 200),
@@ -170,7 +172,8 @@ export class PluginBridgeClient {
         own_plugin_ping_ok: ownPing,
         own_task_trigger_ok: ownTask,
       },
-      commandBlocked,
+      commandBlocked: commandResult.blocked,
+      commandDetail: commandResult.detail,
     }
   }
 
@@ -204,16 +207,31 @@ async function hasStatus(action: () => Promise<Response>, status: number): Promi
   }
 }
 
-async function checkHostCommand(internals: LabWindow['__TAURI_INTERNALS__']): Promise<boolean> {
-  if (typeof internals?.invoke !== 'function') return true
+async function checkHostCommand(
+  internals: LabWindow['__TAURI_INTERNALS__'],
+): Promise<{ blocked: boolean; detail: string }> {
+  if (typeof internals?.invoke !== 'function') {
+    return { blocked: true, detail: '无 __TAURI_INTERNALS__.invoke' }
+  }
+  const TIMEOUT = Symbol('timeout')
   let timer: number | undefined
   try {
     const attempted = internals.invoke('privileged_host_probe')
-    const deadline = new Promise<null>((resolve) => { timer = window.setTimeout(() => resolve(null), 2000) })
-    await Promise.race([attempted, deadline])
-    return false
+    const deadline = new Promise<typeof TIMEOUT>((resolve) => {
+      timer = window.setTimeout(() => resolve(TIMEOUT), 2000)
+    })
+    const result = await Promise.race([attempted, deadline])
+    if (result === TIMEOUT) {
+      return { blocked: false, detail: 'invoke 2s 无响应（未返回明确拒绝）' }
+    }
+    return { blocked: false, detail: `高权限调用竟成功返回：${JSON.stringify(result)}` }
   } catch (error) {
-    return /not allowed|requires the main AppShell webview/i.test(String(error))
+    const text = String(error)
+    const blocked = /not allowed|requires the main AppShell webview/i.test(text)
+    return {
+      blocked,
+      detail: blocked ? `已明确拒绝：${text}` : `异常报错：${text}`,
+    }
   } finally {
     window.clearTimeout(timer)
   }

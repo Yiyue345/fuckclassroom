@@ -158,6 +158,23 @@ pub fn resize_plugin_child_webview(
 }
 
 #[tauri::command]
+pub fn set_plugin_child_webview_visible(
+    app: AppHandle,
+    webview: Webview,
+    visible: bool,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    if let Some(child) = app.get_webview(CHILD) {
+        if visible {
+            child.show().map_err(|error| error.to_string())?;
+        } else {
+            child.hide().map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn unmount_plugin_child_webview(app: AppHandle, webview: Webview) -> Result<(), String> {
     require_main(&webview)?;
     if let Some(child) = app.get_webview(CHILD) {

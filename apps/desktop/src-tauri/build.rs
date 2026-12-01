@@ -6,6 +6,7 @@ fn main() {
         "get_event_snapshot",
         "mount_plugin_child_webview",
         "resize_plugin_child_webview",
+        "set_plugin_child_webview_visible",
         "unmount_plugin_child_webview",
     ];
     tauri_build::try_build(

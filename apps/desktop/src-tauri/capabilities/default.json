@@ -12,6 +12,7 @@
     "allow-get-event-snapshot",
     "allow-mount-plugin-child-webview",
     "allow-resize-plugin-child-webview",
+    "allow-set-plugin-child-webview-visible",
     "allow-unmount-plugin-child-webview"
   ]
 }
