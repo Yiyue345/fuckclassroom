@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hello Desktop 示例插件</title>
+    <link rel="stylesheet" href="./plugin.css">
+    <script type="module" src="./plugin.js"></script>
+  </head>
+  <body>
+    <main class="plugin-card">
+      <div class="plugin-badge">
+        <span class="dot" aria-hidden="true"></span>
+        独立隔离插件页面
+      </div>
+      <h1>Hello Desktop 示例插件</h1>
+      <p id="status" class="status-copy" role="status">正在等待 AppShell 下发主题与受限令牌…</p>
+      <div class="actions">
+        <button id="run" type="button" disabled>重新运行安全自检</button>
+      </div>
+    </main>
+  </body>
+</html>

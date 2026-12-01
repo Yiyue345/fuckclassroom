@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Local AppShell permissions for the Phase 0 lab",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-sidecar-config",
+    "allow-privileged-host-probe",
+    "allow-subscribe-event-channel",
+    "allow-get-event-snapshot",
+    "allow-mount-plugin-child-webview",
+    "allow-resize-plugin-child-webview",
+    "allow-unmount-plugin-child-webview"
+  ]
+}

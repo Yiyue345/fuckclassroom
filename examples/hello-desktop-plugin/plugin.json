@@ -1,0 +1,20 @@
+{
+  "id": "hello-desktop",
+  "name": "Hello Desktop 示例插件",
+  "version": "0.1.0",
+  "api_version": 1,
+  "ui": {
+    "api_version": 1,
+    "micro_slots": [
+      {
+        "id": "hello-demo-task",
+        "slot": "classroom.lesson.actions",
+        "label": "触发演示后台任务",
+        "rpc_method": "tasks.demo"
+      }
+    ],
+    "page": {
+      "entry": "ui/index.html"
+    }
+  }
+}

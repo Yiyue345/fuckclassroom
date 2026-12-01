@@ -6,6 +6,10 @@ __pycache__/
 data/
 .env
 output/
+node_modules/
+/target/
+apps/desktop/dist/
+apps/desktop/src-tauri/gen/schemas/
 
 AGENTS.md
 CLAUDE.md
