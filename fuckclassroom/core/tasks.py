@@ -297,6 +297,17 @@ class TaskManager:
             tasks = sorted(self._tasks.values(), key=lambda state: state.created_at, reverse=True)
             return tasks[: max(0, limit)]
 
+    def list_for_overview(self) -> list[TaskState]:
+        with self._lock:
+            unfinished: list[TaskState] = []
+            finished: list[TaskState] = []
+            for task in self._tasks.values():
+                if task.status in _TERMINAL_TASK_STATUSES:
+                    finished.append(task)
+                else:
+                    unfinished.append(task)
+            return unfinished + finished[-20:][::-1]
+
     def count_by_status(self, status: str) -> int:
         with self._lock:
             if status in self._terminal_counts:

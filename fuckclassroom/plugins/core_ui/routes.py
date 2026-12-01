@@ -792,7 +792,7 @@ def build_router(context: PluginContext) -> APIRouter:
             request,
             "core/tasks.html",
             {
-                "tasks": task_manager.list_recent(),
+                "tasks": task_manager.list_for_overview(),
             },
         )
 
