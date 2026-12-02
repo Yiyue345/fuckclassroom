@@ -1,0 +1,64 @@
+{
+  "id": "processing",
+  "name": "课次处理",
+  "version": "0.1.0",
+  "api_version": 1,
+  "app_requires": ">=0.3.0.dev0",
+  "description": "提取课次文字并查看、管理提取结果。",
+  "requires": [
+    "classroom"
+  ],
+  "python_requires": [
+    {
+      "requirement": "Pillow>=10.0",
+      "import": "PIL"
+    }
+  ],
+  "entry": "plugin.py",
+  "order": 20,
+  "execution": "in_process",
+  "rpc_permissions": [],
+  "ui_modes": [
+    "desktop",
+    "web"
+  ],
+  "ui": {
+    "api_version": 1,
+    "nav_items": [
+      {
+        "id": "outputs",
+        "label": "文字提取与输出",
+        "icon": "file-text",
+        "route": "/outputs"
+      }
+    ],
+    "micro_slots": [
+      {
+        "id": "extract-lesson",
+        "slot": "classroom.lesson.actions",
+        "label": "提取文字",
+        "icon": "file-text",
+        "rpc_method": "processing.extract_lesson"
+      }
+    ],
+    "settings_sections": [
+      {
+        "id": "processing",
+        "label": "课次处理",
+        "fields": [
+          {
+            "name": "auto_open_outputs_after_extract",
+            "label": "提取完成后自动打开结果页",
+            "type": "boolean",
+            "description": ""
+          }
+        ]
+      }
+    ],
+    "page": {
+      "entry": "ui/index.html",
+      "keep_alive": false,
+      "media_capabilities": []
+    }
+  }
+}

@@ -34,10 +34,12 @@ EXPECTED_DEFINITIONS = {
         "TaskCancelResponse", "RuntimeReloadResponse", "DemoTaskRequest", "TrayBehavior", "SidecarConfig",
         "MediaSignRequest", "MediaSignResponse", "UiExtensionsResponse", "MicroSlotInvokeRequest",
         "MicroSlotInvokeResponse", "PluginRpcInvokeRequest", "PluginRpcInvokeResponse",
-        "PopupMenuItem", "PopupMenuSelection", "ShowNativePopupMenuRequest", "UpdaterStatus",
+        "PopupMenuItem", "PopupMenuSelection", "PopupMenuSelectedEvent", "ShowNativePopupMenuRequest", "UpdaterStatus",
         "InstallAppUpdateRequest", "CloseAllPluginWebviewsResponse", "OpenExternalUrlRequest",
         "OpenExternalUrlResponse", "PluginsOverview", "RegistryCatalogResponse",
-        "PluginViewSessionResponse", "PluginUiBridgeConfig",
+        "PluginViewPoolSnapshot", "PluginViewSessionResponse", "PluginUiBridgeConfig",
+        "MigrationStatusResponse", "MigrationPlanRequest", "MigrationPlanResponse", "MigrationRunRequest",
+        "MigrationRunResponse", "MigrationRollbackRequest", "MigrationRollbackResponse",
     },
     "plugin-ui": {
         "PluginUiSpec", "MicroSlotSpec", "NavItemSpec", "SettingsSectionSpec", "PluginPageSpec",
@@ -230,9 +232,10 @@ async def _request(app, method, path, body=None):
     await app(scope, messages.get, response.put)
     received = [response.get_nowait() for _ in range(response.qsize())]
     status = received[0]["status"]
+    content = b"".join(message.get("body", b"") for message in received)
     if status != 200:
-        raise AssertionError(f"{method} {path}: unexpected status {status}")
-    return json.loads(b"".join(message.get("body", b"") for message in received))
+        raise AssertionError(f"{method} {path}: unexpected status {status}: {content!r}")
+    return json.loads(content)
 
 
 class ProtocolSchemasTest(unittest.IsolatedAsyncioTestCase):
@@ -391,23 +394,47 @@ class ProtocolSchemasTest(unittest.IsolatedAsyncioTestCase):
             "notes": None, "pubDate": None, "downloadedBytes": 512, "totalBytes": None, "readyToInstall": False,
             "error": None,
         }
-        pool = {"maxCached": 2, "activePluginId": None, "globalOverlayHidden": True, "views": []}
+        pool = {
+            "maxCached": 2, "activePluginId": "hello", "globalOverlayHidden": True,
+            "views": [{"pluginId": "hello", "label": "plugin-hello", "keepAlive": True, "visible": False}],
+        }
         for name, payload in (
             ("ShowNativePopupMenuRequest", {"items": [{"id": "play", "label": "Play", "checked": None}], "x": 30}),
             ("PopupMenuSelection", {"id": "play"}),
+            ("PopupMenuSelectedEvent", {"id": "play"}),
             ("UpdaterStatus", updater),
             ("InstallAppUpdateRequest", {"hasRunningTasks": True, "force": False}),
             ("CloseAllPluginWebviewsResponse", pool),
+            ("PluginViewPoolSnapshot", pool),
             ("OpenExternalUrlRequest", {"url": "https://example.org/help"}),
             ("OpenExternalUrlResponse", {"ok": True}),
         ):
             self.assert_conforms(payload, "desktop", name)
         for name, payload in (
             ("UpdaterStatus", {**updater, "ready_to_install": False}),
+            ("UpdaterStatus", {key: value for key, value in updater.items() if key != "totalBytes"}),
+            ("PopupMenuSelectedEvent", {"itemId": "play"}),
+            ("PopupMenuItem", {"id": "play", "label": "Play", "enabled": None}),
             ("CloseAllPluginWebviewsResponse", {**pool, "active_plugin_id": None}),
+            ("PluginViewPoolSnapshot", {**pool, "views": [{"plugin_id": "hello"}]}),
             ("OpenExternalUrlRequest", {"url": "http://example.org/help"}),
         ):
             self.assertTrue(self.validation_errors(payload, "desktop", name))
+
+    def test_migration_request_and_response_constraints(self):
+        for definition in ("MigrationPlanRequest", "MigrationRunRequest"):
+            self.assert_conforms({"source_dir": "legacy"}, "desktop", definition)
+            self.assert_conforms({"source_dir": "legacy", "overwrite": True}, "desktop", definition)
+            for payload in ({}, {"source_dir": " "}, {"source_dir": "\0"}, {"source_dir": "a\0b"},
+                            {"source_dir": "legacy", "overwrite": 1}, {"sourceDir": "legacy"}):
+                self.assertTrue(self.validation_errors(payload, "desktop", definition))
+        for payload in (None, {}, {"receipt_path": None}, {"receipt_path": ".migration-receipt.json"}):
+            self.assert_conforms(payload, "desktop", "MigrationRollbackRequest")
+        for payload in ({"receiptPath": "test"}, {"receipt_path": False}, {"receipt_path": ""}):
+            self.assertTrue(self.validation_errors(payload, "desktop", "MigrationRollbackRequest"))
+        for payload in ({"ok": False, "result": {"rolled_back_files": 0}},
+                        {"ok": True, "result": {"rolled_back_files": -1}}):
+            self.assertTrue(self.validation_errors(payload, "desktop", "MigrationRollbackResponse"))
 
     async def test_live_desktop_responses_and_publisher_envelopes(self):
         root = Path(tempfile.gettempdir()) / f"fc-protocol-{uuid4().hex}"
@@ -425,13 +452,14 @@ class ProtocolSchemasTest(unittest.IsolatedAsyncioTestCase):
         connection.return_value.request.side_effect = (
             lambda _method, _target, body, _headers: events.put(json.loads(body))
         )
+        managed = root / "managed"
         app = create_desktop_runtime_app(
             AppConfig(
-                data_dir=root / "data",
-                plugins_dir_override=root / "plugins",
-                models_dir_override=root / "models",
-                logs_dir_override=root / "logs",
-                uv_cache_dir_override=root / "uv-cache",
+                data_dir=managed / "data",
+                plugins_dir_override=managed / "plugins",
+                models_dir_override=managed / "models",
+                logs_dir_override=managed / "logs",
+                uv_cache_dir_override=managed / "cache" / "uv",
             ),
             session_token="protocol-test",
             host_bridge_url="http://127.0.0.1:5000/events",
@@ -484,7 +512,7 @@ class ProtocolSchemasTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(entry["ui_support"], "headless_only")
             self.assertTrue(self.validation_errors({**entry, "ui_support": "legacy"}, "desktop", "RegistryPluginRow"))
 
-            downloads = root / "data" / "downloads"
+            downloads = managed / "data" / "downloads"
             downloads.mkdir(parents=True, exist_ok=True)
             (downloads / "clip.mp4").write_bytes(b"data")
             signed = await _request(app, "POST", "/api/v1/media/sign", {
@@ -527,6 +555,34 @@ class ProtocolSchemasTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(overview["tasks"][0]["logs"])
             cancelled = await _request(app, "POST", f"/api/v1/tasks/{task_id}/cancel")
             self.assert_conforms(cancelled, "desktop", "TaskCancelResponse")
+
+            legacy = root / "legacy"
+            legacy.mkdir()
+            (legacy / "migrated.txt").write_text("old data", encoding="utf-8")
+            migration = {"source_dir": str(legacy)}
+            status = await _request(app, "GET", "/api/v1/migration/status")
+            self.assert_conforms(status, "desktop", "MigrationStatusResponse")
+            self.assertIsNone(status["receipt"])
+            plan = await _request(app, "POST", "/api/v1/migration/plan", migration)
+            self.assert_conforms(plan, "desktop", "MigrationPlanResponse")
+            self.assertEqual(plan["file_count"], 1)
+            self.assertTrue(self.validation_errors(
+                {**plan, "estimated_actions": {**plan["estimated_actions"], "copy": -1}},
+                "desktop", "MigrationPlanResponse",
+            ))
+            started = await _request(app, "POST", "/api/v1/migration/run", migration)
+            self.assert_conforms(started, "desktop", "MigrationRunResponse")
+            async with asyncio.timeout(10):
+                while True:
+                    status = await _request(app, "GET", "/api/v1/migration/status")
+                    self.assert_conforms(status, "desktop", "MigrationStatusResponse")
+                    if status["active_task"] is None:
+                        break
+                    await asyncio.sleep(0.02)
+            self.assertEqual(status["receipt"]["state"], "complete")
+            rolled_back = await _request(app, "POST", "/api/v1/migration/rollback", {})
+            self.assert_conforms(rolled_back, "desktop", "MigrationRollbackResponse")
+            self.assertEqual(rolled_back["result"]["rolled_back_files"], 1)
 
 
 if __name__ == "__main__":

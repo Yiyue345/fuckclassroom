@@ -3,6 +3,8 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { errorText } from '../bridge'
 import type { ManagedDirKind } from '../bridge'
+import MicroSlotBar from '../components/MicroSlotBar.vue'
+import UpdaterBanner from '../components/UpdaterBanner.vue'
 import { useRuntimeStore } from '../stores/runtime'
 import { useTasksStore } from '../stores/tasks'
 
@@ -171,6 +173,10 @@ async function openDir(kind: ManagedDirKind) {
       <span>{{ actionError }}</span>
       <button type="button" class="btn-ghost" @click="actionError = ''">关闭</button>
     </div>
+
+    <MicroSlotBar slot-name="overview.actions" label="插件快捷操作" />
+
+    <UpdaterBanner mode="card" />
 
     <div class="overview-grid">
       <section class="card" aria-labelledby="controls-heading">

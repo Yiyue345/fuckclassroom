@@ -1,0 +1,118 @@
+{
+  "id": "ocr",
+  "name": "PPT OCR",
+  "version": "0.1.0",
+  "api_version": 1,
+  "app_requires": ">=0.3.0.dev0",
+  "description": "识别 PPT 和课件截图中的文字，查看识别引擎状态。",
+  "requires": [
+    "processing"
+  ],
+  "python_requires": [
+    "rapidocr-onnxruntime>=1.2"
+  ],
+  "entry": "plugin.py",
+  "order": 40,
+  "execution": "in_process",
+  "rpc_permissions": [],
+  "ui_modes": [
+    "desktop",
+    "web"
+  ],
+  "ui": {
+    "api_version": 1,
+    "nav_items": [
+      {
+        "id": "ocr",
+        "label": "PPT 文字识别",
+        "icon": "scan-text",
+        "route": "/ocr"
+      }
+    ],
+    "micro_slots": [
+      {
+        "id": "ocr-status",
+        "slot": "ocr.actions",
+        "label": "查看识别状态",
+        "icon": "activity",
+        "rpc_method": "ocr.status"
+      }
+    ],
+    "settings_sections": [
+      {
+        "id": "ocr",
+        "label": "PPT OCR",
+        "fields": [
+          {
+            "name": "ocr_engine",
+            "label": "OCR 引擎",
+            "type": "select",
+            "description": "",
+            "options": [
+              "auto",
+              "rapidocr",
+              "tesseract",
+              "ai"
+            ]
+          },
+          {
+            "name": "ocr_max_images",
+            "label": "最多识别图片",
+            "type": "number",
+            "description": "",
+            "min": 1
+          },
+          {
+            "name": "ocr_workers",
+            "label": "OCR 并发 Worker",
+            "type": "number",
+            "description": "",
+            "min": 1,
+            "max": 16
+          },
+          {
+            "name": "ocr_onnx_threads",
+            "label": "每 Worker ONNX 线程",
+            "type": "number",
+            "description": "",
+            "min": 1,
+            "max": 16
+          },
+          {
+            "name": "ocr_max_side",
+            "label": "OCR 图片最大边",
+            "type": "number",
+            "description": "",
+            "min": 512,
+            "max": 4096
+          },
+          {
+            "name": "ocr_model",
+            "label": "视觉 OCR 模型",
+            "type": "text",
+            "description": "仅在 OCR 引擎选择 ai 时使用"
+          },
+          {
+            "name": "ocr_cache_enabled",
+            "label": "启用 OCR 持久缓存",
+            "type": "boolean",
+            "description": ""
+          },
+          {
+            "name": "ocr_use_angle_cls",
+            "label": "启用 180° 文字方向分类",
+            "type": "boolean",
+            "description": ""
+          }
+        ]
+      }
+    ],
+    "page": {
+      "entry": "ui/index.html",
+      "keep_alive": false,
+      "media_capabilities": [
+        "image"
+      ]
+    }
+  }
+}

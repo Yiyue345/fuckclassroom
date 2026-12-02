@@ -3,12 +3,14 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { PluginStatusRow, RegistryPluginRow, TaskRecord } from '../bridge'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import { usePluginHostStore } from '../stores/pluginHost'
 import { usePluginsStore } from '../stores/plugins'
 import { useRuntimeStore } from '../stores/runtime'
 import { useTasksStore } from '../stores/tasks'
 
 const runtime = useRuntimeStore()
 const pluginsStore = usePluginsStore()
+const pluginHost = usePluginHostStore()
 const tasksStore = useTasksStore()
 const router = useRouter()
 
@@ -35,6 +37,7 @@ const filteredInstalled = computed(() => {
       !item.dependency_issue &&
       item.compatible &&
       !item.restart_required &&
+      !item.sidecar_restart_required &&
       !item.missing_optional_dependencies.length
     ) {
       return false
@@ -112,10 +115,10 @@ async function confirmUninstall() {
 async function handleReloadOrRestart() {
   triggeringReload.value = true
   try {
-    if (pluginsStore.overview?.hot_reload_available) {
-      await runtime.triggerReload()
-    } else {
+    if (pluginsStore.sidecarRestartRequired || !pluginsStore.overview?.hot_reload_available) {
       await runtime.restartSidecar()
+    } else {
+      await runtime.triggerReload()
     }
   } finally {
     triggeringReload.value = false
@@ -202,7 +205,7 @@ onMounted(() => {
         :disabled="triggeringReload || !runtime.ready"
         @click="handleReloadOrRestart"
       >
-        {{ triggeringReload ? '执行中…' : (pluginsStore.overview?.hot_reload_available ? '立即热重载' : '重启 Sidecar') }}
+        {{ triggeringReload ? '执行中…' : (!pluginsStore.sidecarRestartRequired && pluginsStore.overview?.hot_reload_available ? '立即热重载' : '重启 Sidecar') }}
       </button>
     </div>
 
@@ -368,7 +371,14 @@ onMounted(() => {
                     {{ plugin.builtin ? '内置' : (plugin.source_label || '外部') }}
                   </span>
                   <span v-if="plugin.isolated" class="status-pill tone-primary">进程隔离</span>
-                  <span v-if="plugin.restart_required" class="status-pill tone-amber">待生效</span>
+                  <span
+                    v-if="plugin.sidecar_restart_required"
+                    class="status-pill tone-amber"
+                    title="原生扩展已更新，重启后台服务后生效"
+                  >
+                    需重启后端
+                  </span>
+                  <span v-else-if="plugin.restart_required" class="status-pill tone-amber">待生效</span>
                   <span
                     v-if="!plugin.compatible || plugin.compatibility_severity === 'warning'"
                     class="status-pill"
@@ -442,6 +452,15 @@ onMounted(() => {
               </div>
 
               <div class="plugin-card-actions">
+                <button
+                  v-if="plugin.current_enabled && pluginHost.hasPage(plugin.id)"
+                  type="button"
+                  class="btn-subtle btn-compact"
+                  @click="router.push(`/plugin/${plugin.id}`)"
+                >
+                  打开界面
+                </button>
+
                 <button
                   v-if="plugin.missing_required_dependencies.length || plugin.missing_optional_dependencies.length"
                   type="button"
@@ -626,6 +645,26 @@ onMounted(() => {
                   <span v-if="item.official" class="status-pill tone-primary">官方</span>
                   <span v-if="item.channel === 'beta'" class="status-pill tone-amber">Beta</span>
                   <span v-if="item.signed" class="status-pill tone-green" title="已通过 Ed25519 签名验证">已签名</span>
+                  <span
+                    v-if="item.ui_support === 'desktop'"
+                    class="status-pill tone-green"
+                    title="提供桌面原生 UI 页面或微插槽扩展"
+                  >
+                    桌面原生 UI
+                  </span>
+                  <span
+                    v-else-if="item.ui_support === 'headless_only'"
+                    class="status-pill tone-amber"
+                    title="该插件仅提供后台服务或 RPC 能力，无独立桌面界面"
+                  >
+                    仅无头服务
+                  </span>
+                  <span
+                    v-else-if="item.ui_support === 'web'"
+                    class="status-pill tone-neutral"
+                  >
+                    仅 Web 界面
+                  </span>
                 </div>
                 <div class="market-subline">
                   <code class="plugin-id">{{ item.id }}</code>
@@ -703,15 +742,14 @@ onMounted(() => {
 
             <div class="market-card-foot">
               <div class="market-foot-left">
-                <a
+                <button
                   v-if="item.changelog_url && item.changelog_url.startsWith('https://')"
-                  :href="item.changelog_url"
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  type="button"
                   class="btn-link-inline"
+                  @click="runtime.openExternalUrl(item.changelog_url)"
                 >
                   更新日志 ↗
-                </a>
+                </button>
                 <span v-else-if="item.required_plugins.length" class="plugin-rel-tag">
                   依赖：{{ item.required_plugins.join(', ') }}
                 </span>

@@ -5,8 +5,8 @@ import App from './App.vue'
 import AccountsView from './views/AccountsView.vue'
 import EventMonitor from './views/EventMonitor.vue'
 import IsolationLab from './views/IsolationLab.vue'
-import MediaLab from './views/MediaLab.vue'
 import OverviewView from './views/OverviewView.vue'
+import PluginHostView from './views/PluginHostView.vue'
 import PluginsView from './views/PluginsView.vue'
 import SettingsView from './views/SettingsView.vue'
 import TasksView from './views/TasksView.vue'
@@ -22,9 +22,10 @@ const router = createRouter({
     { path: '/tasks', component: TasksView },
     { path: '/settings', component: SettingsView },
     { path: '/accounts', component: AccountsView },
+    { path: '/plugin/:pluginId', component: PluginHostView },
     { path: '/events', component: EventMonitor },
     { path: '/isolation', component: IsolationLab },
-    { path: '/media', component: MediaLab },
+    { path: '/media', component: () => import('./views/MediaLab.vue') },
   ],
 })
 

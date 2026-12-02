@@ -1,0 +1,78 @@
+{
+  "id": "ai_summary",
+  "name": "AI 总结",
+  "version": "0.1.0",
+  "api_version": 1,
+  "app_requires": ">=0.3.0.dev0",
+  "description": "根据课次提取的文字生成 AI 课程总结。",
+  "requires": [
+    "processing"
+  ],
+  "python_requires": [],
+  "entry": "plugin.py",
+  "order": 50,
+  "execution": "in_process",
+  "rpc_permissions": [],
+  "ui_modes": [
+    "desktop",
+    "web"
+  ],
+  "ui": {
+    "api_version": 1,
+    "nav_items": [
+      {
+        "id": "ai-summary",
+        "label": "AI 课程总结",
+        "icon": "sparkles",
+        "route": "/ai-summary"
+      }
+    ],
+    "micro_slots": [
+      {
+        "id": "summarize-lesson",
+        "slot": "processing.output.actions",
+        "label": "生成 AI 总结",
+        "icon": "sparkles",
+        "rpc_method": "ai_summary.summarize_lesson"
+      }
+    ],
+    "settings_sections": [
+      {
+        "id": "ai",
+        "label": "AI 服务",
+        "fields": [
+          {
+            "name": "ai_base_url",
+            "label": "服务地址",
+            "type": "text",
+            "description": ""
+          },
+          {
+            "name": "ai_model",
+            "label": "总结模型",
+            "type": "text",
+            "description": ""
+          },
+          {
+            "name": "ai_api_key",
+            "label": "API Key",
+            "type": "password",
+            "description": "留空保留已保存的密钥",
+            "secret": true
+          },
+          {
+            "name": "auto_summarize_after_extract",
+            "label": "文字提取完成后自动生成 AI 总结",
+            "type": "boolean",
+            "description": ""
+          }
+        ]
+      }
+    ],
+    "page": {
+      "entry": "ui/index.html",
+      "keep_alive": false,
+      "media_capabilities": []
+    }
+  }
+}

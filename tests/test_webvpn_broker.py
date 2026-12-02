@@ -128,16 +128,21 @@ for i in range(30):
     ], "origins": []})
 """
         processes = [
-            subprocess.Popen([sys.executable, "-c", script,
+            subprocess.Popen([sys.executable, "-B", "-c", script,
                               str(self.service.storage_path), name])
             for name in ("p1", "p2")
         ]
-        for process in processes:
-            self.assertEqual(process.wait(timeout=20), 0)
+        try:
+            self.assertEqual([process.wait(timeout=20) for process in processes], [0, 0])
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
         state = read_storage_state(self.service.storage_path)
         self.assertEqual(
-            {cookie["name"] for cookie in state["cookies"]},
-            {"webvpn", "p1", "p2"},
+            {cookie["name"]: cookie["value"] for cookie in state["cookies"]},
+            {"webvpn": "redacted", "p1": "29", "p2": "29"},
         )
 
     def test_cross_process_account_rotation_invalidates_cached_auth_status(self):
@@ -360,13 +365,12 @@ for i in range(30):
                          "replacement")
 
     def test_timeout_with_storage_file_lock_leaves_session_untouched(self):
-        import multiprocessing
-        from fuckclassroom.auth.webvpn_storage import _locked_storage_file
-
-        with _locked_storage_file(self.service.storage_path):
-            # The OS file lock is per process; a different process must hold it
-            # for this boundary to be meaningful. Use a child that holds it.
-            pass
+        storage = self.service.storage_path
+        begin_session(storage, mode="renewal")
+        before_generation = session_generation(storage)
+        before_storage = storage.read_bytes()
+        # Existing Windows installations may still have the old lock-file marker.
+        storage.with_name(storage.name + ".lock").write_bytes(b"0")
         ready = Path(self.tmp.name) / "ready.lock"
         release = Path(self.tmp.name) / "release.lock"
         code = """
@@ -379,19 +383,24 @@ with _locked_storage_file(storage):
     while not release.exists():
         time.sleep(.025)
 """
-        proc = subprocess.Popen([sys.executable,"-c",code,str(self.service.storage_path),str(ready),str(release)])
+        proc = subprocess.Popen([sys.executable, "-B", "-c", code, str(storage), str(ready), str(release)])
         try:
-            deadline=time.monotonic()+3
-            while not ready.exists() and time.monotonic()<deadline:
-                time.sleep(.025)
+            deadline = time.monotonic() + 5
+            while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.025)
             self.assertTrue(ready.exists())
             with self.assertRaises(TimeoutError):
                 self.service.clear_session(timeout_seconds=0.15)
-            self.assertTrue(self.service.storage_path.exists())
-            self.assertFalse(session_generation(self.service.storage_path)[1])
         finally:
             release.touch()
-            self.assertEqual(proc.wait(timeout=5),0)
+            try:
+                self.assertEqual(proc.wait(timeout=5), 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+        self.assertEqual(storage.read_bytes(), before_storage)
+        self.assertEqual(session_generation(storage), before_generation)
 
     def test_cross_process_old_http_snapshot_must_not_write_after_switch(self):
         ready = Path(self.tmp.name) / "old-http-ready"

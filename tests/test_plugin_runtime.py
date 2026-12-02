@@ -131,8 +131,10 @@ class PluginCompositionTests(unittest.TestCase):
     def test_explicit_uninstalled_business_plugin_is_rejected(self) -> None:
         from fuckclassroom.plugins.manager import PluginManagerError
 
-        with self.assertRaisesRegex(PluginManagerError, "未知插件"):
-            build_plugin_registry({"classroom"})
+        with tempfile.TemporaryDirectory() as directory:
+            config = AppConfig(data_dir=Path(directory))
+            with self.assertRaisesRegex(PluginManagerError, "未知插件"):
+                build_plugin_registry({"classroom"}, config=config)
 
     def test_default_app_starts_with_core_ui_only(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

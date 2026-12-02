@@ -1,0 +1,149 @@
+/* @fuckclassroom/ui-kit Design Tokens
+ * Exact light/dark parity with THEME_TOKENS in @fuckclassroom/plugin-ui-sdk.
+ * Zero external CDN fonts or assets.
+ */
+
+@property --bg { syntax: "<color>"; inherits: true; initial-value: #f5f7fa; }
+@property --surface { syntax: "<color>"; inherits: true; initial-value: #ffffff; }
+@property --surface-subtle { syntax: "<color>"; inherits: true; initial-value: #f8fafb; }
+@property --surface-hover { syntax: "<color>"; inherits: true; initial-value: #f1f5f9; }
+@property --text { syntax: "<color>"; inherits: true; initial-value: #192638; }
+@property --text-soft { syntax: "<color>"; inherits: true; initial-value: #53606d; }
+@property --text-muted { syntax: "<color>"; inherits: true; initial-value: #657487; }
+@property --border { syntax: "<color>"; inherits: true; initial-value: #dde3e8; }
+@property --border-strong { syntax: "<color>"; inherits: true; initial-value: #cbd4dc; }
+@property --primary { syntax: "<color>"; inherits: true; initial-value: #375bd2; }
+@property --primary-on { syntax: "<color>"; inherits: true; initial-value: #ffffff; }
+@property --primary-soft { syntax: "<color>"; inherits: true; initial-value: #edf1ff; }
+@property --primary-hover { syntax: "<color>"; inherits: true; initial-value: #1d58b8; }
+@property --green { syntax: "<color>"; inherits: true; initial-value: #21865c; }
+@property --green-soft { syntax: "<color>"; inherits: true; initial-value: #e9f7f0; }
+@property --amber { syntax: "<color>"; inherits: true; initial-value: #a46612; }
+@property --amber-soft { syntax: "<color>"; inherits: true; initial-value: #fff6df; }
+@property --red { syntax: "<color>"; inherits: true; initial-value: #bd3d45; }
+@property --red-soft { syntax: "<color>"; inherits: true; initial-value: #fff0f1; }
+
+:root {
+  color-scheme: light;
+
+  /* Typography */
+  --font-sans: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, "SFMono-Regular", monospace;
+  font-family: var(--font-sans);
+
+  /* 19 canonical THEME_TOKENS (light) */
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-subtle: #f8fafb;
+  --surface-hover: #f1f5f9;
+  --text: #192638;
+  --text-soft: #53606d;
+  --text-muted: #657487;
+  --border: #dde3e8;
+  --border-strong: #cbd4dc;
+  --primary: #375bd2;
+  --primary-on: #ffffff;
+  --primary-soft: #edf1ff;
+  --primary-hover: #1d58b8;
+  --green: #21865c;
+  --green-soft: #e9f7f0;
+  --amber: #a46612;
+  --amber-soft: #fff6df;
+  --red: #bd3d45;
+  --red-soft: #fff0f1;
+
+  /* Elevation & focus */
+  --shadow-sm: 0 1px 2px rgba(18, 29, 39, 0.05);
+  --shadow: 0 1px 2px rgba(18, 29, 39, 0.04), 0 10px 30px rgba(18, 29, 39, 0.04);
+  --shadow-lg: 0 8px 24px rgba(18, 29, 39, 0.12), 0 2px 6px rgba(18, 29, 39, 0.06);
+  --fc-backdrop: rgba(15, 23, 42, 0.42);
+  --focus-ring: 0 0 0 3px var(--primary-soft);
+
+  /* Type scale */
+  --font-xs: 12px;
+  --font-sm: 13px;
+  --font-md: 14px;
+  --font-lg: 16px;
+  --font-xl: 20px;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Radius scale */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* Layout & control sizing */
+  --sidebar-width: 240px;
+  --header-height: 72px;
+  --control-height-sm: 30px;
+  --control-height: 36px;
+  --control-height-lg: 42px;
+
+  /* Motion */
+  --motion-fast: 140ms;
+  --motion-normal: 200ms;
+  --theme-transition-duration: 220ms;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* 19 canonical THEME_TOKENS (dark) */
+  --bg: #111416;
+  --surface: #191d20;
+  --surface-subtle: #202529;
+  --surface-hover: #252b30;
+  --text: #edf1f3;
+  --text-soft: #b1bbc3;
+  --text-muted: #818c95;
+  --border: #30373d;
+  --border-strong: #414a52;
+  --primary: #72a7ff;
+  --primary-on: #102039;
+  --primary-soft: #1c3150;
+  --primary-hover: #93bbff;
+  --green: #70d1a7;
+  --green-soft: #19372c;
+  --amber: #efbe68;
+  --amber-soft: #3b301e;
+  --red: #ff8c94;
+  --red-soft: #442529;
+
+  /* Elevation & backdrop (dark) */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 14px 36px rgba(0, 0, 0, 0.16);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.26);
+  --fc-backdrop: rgba(4, 7, 10, 0.64);
+}
+
+html.theme-transitioning {
+  transition-property:
+    --bg, --surface, --surface-subtle, --surface-hover,
+    --text, --text-soft, --text-muted,
+    --border, --border-strong,
+    --primary, --primary-on, --primary-soft, --primary-hover,
+    --green, --green-soft, --amber, --amber-soft, --red, --red-soft;
+  transition-duration: var(--theme-transition-duration);
+  transition-timing-function: ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-normal: 0ms;
+    --theme-transition-duration: 0ms;
+  }
+
+  html.theme-transitioning {
+    transition: none;
+  }
+}

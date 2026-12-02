@@ -1,0 +1,182 @@
+<script setup lang="ts">
+import { FcBadge, FcButton, FcTabs, type FcTabItem } from '@fuckclassroom/ui-kit'
+import { computed } from 'vue'
+import type { SessionStatus, TermItem, WorkspaceTabId } from '../types/classroom'
+
+const props = defineProps<{
+  activeTab: WorkspaceTabId
+  session: SessionStatus | null
+  terms: TermItem[]
+  selectedTermId: string
+  courseCount: number
+  liveCount: number
+  downloadCount: number
+  selectedCourseTitle: string | null
+  connected: boolean
+  refreshing: boolean
+  authBusy: 'login' | 'verify' | 'logout' | null
+}>()
+
+const emit = defineEmits<{
+  (e: 'update:activeTab', tab: WorkspaceTabId): void
+  (e: 'update:selectedTermId', termId: string): void
+  (e: 'refresh'): void
+  (e: 'auth-login'): void
+  (e: 'auth-verify'): void
+  (e: 'auth-logout'): void
+}>()
+
+const tabItems = computed<FcTabItem[]>(() => [
+  {
+    id: 'courses',
+    label: '课程与直播',
+    badge: props.liveCount > 0 ? `${props.liveCount} 直播` : props.courseCount || undefined,
+  },
+  {
+    id: 'detail',
+    label: props.selectedCourseTitle ? `课次 · ${truncateTitle(props.selectedCourseTitle)}` : '课次与播放器',
+  },
+  {
+    id: 'downloads',
+    label: '文件管理',
+    badge: props.downloadCount > 0 ? props.downloadCount : undefined,
+  },
+])
+
+function truncateTitle(title: string): string {
+  return title.length > 12 ? `${title.slice(0, 12)}…` : title
+}
+
+function onTabChange(id: string): void {
+  if (id === 'courses' || id === 'detail' || id === 'downloads') {
+    emit('update:activeTab', id)
+  }
+}
+
+function onTermSelect(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  emit('update:selectedTermId', value)
+}
+</script>
+
+<template>
+  <header class="cr-header">
+    <div class="cr-header__top">
+      <div class="cr-header__brand">
+        <div class="cr-header__title-row">
+          <h1 class="cr-header__title">课程录播</h1>
+          <FcBadge
+            v-if="connected && session?.is_logged_in"
+            tone="success"
+            dot
+            size="sm"
+          >
+            已登录
+          </FcBadge>
+          <FcBadge
+            v-else-if="connected"
+            tone="warning"
+            dot
+            size="sm"
+          >
+            未登录
+          </FcBadge>
+          <FcBadge v-else tone="neutral" dot size="sm">
+            独立预览
+          </FcBadge>
+          <FcBadge
+            v-if="liveCount > 0"
+            tone="success"
+            dot
+            pulse
+            size="sm"
+          >
+            {{ liveCount }} 节直播中
+          </FcBadge>
+        </div>
+        <p class="cr-header__subtitle">
+          {{
+            session?.message
+              || (connected ? '查看课程录播、实时课堂直播与同步课件，统一管理已下载文件' : '课程录播插件工作台')
+          }}
+        </p>
+      </div>
+
+      <div class="cr-header__controls">
+        <div v-if="terms.length > 0" class="cr-select-wrap">
+          <label class="fc-sr-only" for="classroom-term-select">切换学期</label>
+          <select
+            id="classroom-term-select"
+            class="cr-select"
+            :value="selectedTermId"
+            :disabled="!connected || refreshing"
+            @change="onTermSelect"
+          >
+            <option value="">默认 / 全部学期</option>
+            <option v-for="term in terms" :key="term.id" :value="term.id">
+              {{ term.name }}{{ term.current ? '（当前）' : '' }}
+            </option>
+          </select>
+        </div>
+
+        <div class="cr-header__auth-group">
+          <FcButton
+            v-if="!session?.is_logged_in"
+            variant="primary"
+            size="sm"
+            :disabled="!connected || authBusy !== null"
+            :loading="authBusy === 'login'"
+            @click="emit('auth-login')"
+          >
+            登录会话
+          </FcButton>
+          <FcButton
+            variant="secondary"
+            size="sm"
+            :disabled="!connected || authBusy !== null"
+            :loading="authBusy === 'verify'"
+            @click="emit('auth-verify')"
+          >
+            验证会话
+          </FcButton>
+          <FcButton
+            v-if="session?.is_logged_in"
+            variant="ghost"
+            size="sm"
+            :disabled="!connected || authBusy !== null"
+            :loading="authBusy === 'logout'"
+            @click="emit('auth-logout')"
+          >
+            退出
+          </FcButton>
+        </div>
+
+        <FcButton
+          variant="secondary"
+          size="sm"
+          :disabled="!connected"
+          :loading="refreshing"
+          @click="emit('refresh')"
+        >
+          <template #icon>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.3-3.6" />
+              <path d="M13.5 2.5v2.9h-2.9" />
+            </svg>
+          </template>
+          刷新
+        </FcButton>
+      </div>
+    </div>
+
+    <div class="cr-header__tabs">
+      <FcTabs
+        :items="tabItems"
+        :model-value="activeTab"
+        variant="underline"
+        aria-label="课程录播工作区切换"
+        @update:model-value="onTabChange"
+      />
+    </div>
+  </header>
+</template>

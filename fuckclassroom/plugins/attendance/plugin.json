@@ -1,0 +1,55 @@
+{
+  "id": "attendance",
+  "name": "二维码签到",
+  "version": "0.1.0",
+  "api_version": 1,
+  "app_requires": ">=0.3.0.dev0",
+  "description": "处理课程二维码签到并验证课堂派会话。",
+  "requires": [
+    "classroom"
+  ],
+  "python_requires": [
+    "cryptography>=43.0",
+    "numpy>=1.24",
+    {
+      "requirement": "opencv-python>=4.8",
+      "import": "cv2"
+    }
+  ],
+  "entry": "plugin.py",
+  "order": 60,
+  "execution": "in_process",
+  "rpc_permissions": [],
+  "ui_modes": [
+    "desktop",
+    "web"
+  ],
+  "ui": {
+    "api_version": 1,
+    "nav_items": [
+      {
+        "id": "attendance",
+        "label": "签到与课堂派",
+        "icon": "qr-code",
+        "route": "/attendance"
+      }
+    ],
+    "micro_slots": [
+      {
+        "id": "verify-ketangpai",
+        "slot": "accounts.actions",
+        "label": "验证课堂派会话",
+        "icon": "qr-code",
+        "rpc_method": "attendance.verify_ketangpai"
+      }
+    ],
+    "settings_sections": [],
+    "page": {
+      "entry": "ui/index.html",
+      "keep_alive": false,
+      "media_capabilities": [
+        "image"
+      ]
+    }
+  }
+}

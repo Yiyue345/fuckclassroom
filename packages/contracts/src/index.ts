@@ -182,9 +182,11 @@ export interface ShowNativePopupMenuRequest {
   y?: number | null
 }
 
-export interface PopupMenuSelection {
+export interface PopupMenuSelectedEvent {
   id: string
 }
+
+export type PopupMenuSelection = PopupMenuSelectedEvent
 
 export type UpdaterPhase =
   | 'idle'
@@ -240,6 +242,75 @@ export interface OpenExternalUrlResponse {
 }
 
 // Desktop HTTP
+
+export interface MigrationReceiptSummary {
+  version: 1
+  source_root: string
+  target_root: string
+  state: 'in_progress' | 'complete' | 'rolling_back' | 'rolled_back'
+  file_count: number
+  directory_count: number
+}
+
+export interface MigrationStatusResponse {
+  has_receipt: boolean
+  receipt_path: string
+  receipt: MigrationReceiptSummary | null
+  active_task: TaskRecord | null
+  target_root: string
+  paths: RuntimeInfo['paths']
+}
+
+export interface MigrationPlanRequest {
+  source_dir: string
+  overwrite?: boolean
+}
+
+export type MigrationAction = 'copy' | 'skip' | 'conflict' | 'overwrite'
+
+export interface MigrationFile {
+  source: string
+  target: string
+  size: number
+  sha256: string
+  action: MigrationAction
+  previous_sha256: string | null
+}
+
+export interface MigrationPluginNote {
+  path: string
+  compatible: boolean
+  detail: string
+}
+
+export interface MigrationPlanResponse {
+  source_root: string
+  target_root: string
+  file_count: number
+  directory_count: number
+  total_bytes: number
+  files: MigrationFile[]
+  directories: string[]
+  conflicts: MigrationFile[]
+  plugin_notes: MigrationPluginNote[]
+  skipped_legacy_plugins: MigrationPluginNote[]
+  estimated_actions: Record<MigrationAction, number>
+}
+
+export type MigrationRunRequest = MigrationPlanRequest
+
+export interface MigrationRunResponse {
+  ok: true
+  task: TaskRecord
+  already_running: boolean
+}
+
+export type MigrationRollbackRequest = { receipt_path?: string | null } | null
+
+export interface MigrationRollbackResponse {
+  ok: true
+  result: { rolled_back_files: number }
+}
 
 export type MediaRoot = 'downloads' | 'outputs' | 'cache'
 export type MediaPurpose = 'video' | 'audio' | 'image' | 'download' | 'hls'

@@ -1,0 +1,102 @@
+{
+  "id": "course_selection",
+  "name": "本科选课",
+  "version": "0.1.0",
+  "api_version": 1,
+  "app_requires": ">=0.3.0.dev0",
+  "description": "查看本科选课信息、管理定时选课和教务代理。",
+  "requires": [],
+  "python_requires": [
+    "playwright>=1.45"
+  ],
+  "entry": "plugin.py",
+  "order": 20,
+  "execution": "in_process",
+  "rpc_permissions": [],
+  "ui_modes": [
+    "desktop",
+    "web"
+  ],
+  "ui": {
+    "api_version": 1,
+    "nav_items": [
+      {
+        "id": "course-selection",
+        "label": "选课中心",
+        "icon": "calendar-check",
+        "route": "/course-selection"
+      }
+    ],
+    "micro_slots": [
+      {
+        "id": "refresh-info",
+        "slot": "course_selection.actions",
+        "label": "刷新选课信息",
+        "icon": "refresh-cw",
+        "rpc_method": "course_selection.refresh_info"
+      },
+      {
+        "id": "toggle-hy2",
+        "slot": "course_selection.actions",
+        "label": "切换 Hy2 教务代理",
+        "icon": "network",
+        "rpc_method": "course_selection.toggle_hy2"
+      }
+    ],
+    "settings_sections": [
+      {
+        "id": "auto-selection",
+        "label": "定时选课",
+        "fields": [
+          {
+            "name": "auto_selection_retry_seconds",
+            "label": "普通失败重试（秒）",
+            "type": "number",
+            "description": "",
+            "min": 5,
+            "max": 3600
+          },
+          {
+            "name": "auto_selection_session_retry_seconds",
+            "label": "会话恢复重试（秒）",
+            "type": "number",
+            "description": "",
+            "min": 15,
+            "max": 3600
+          },
+          {
+            "name": "auto_selection_capacity_retry_seconds",
+            "label": "满课人数监测（秒）",
+            "type": "number",
+            "description": "",
+            "min": 15,
+            "max": 3600
+          },
+          {
+            "name": "catalog_lesson_name_targets",
+            "label": "目标教学班名称",
+            "type": "string_list",
+            "description": "每行一个教学班名称，最多 20 个"
+          }
+        ]
+      },
+      {
+        "id": "selection-network",
+        "label": "教务访问",
+        "fields": [
+          {
+            "name": "hy2_enabled",
+            "label": "启用 Hy2 教务代理",
+            "type": "boolean",
+            "description": ""
+          }
+        ]
+      }
+    ],
+    "page": {
+      "entry": "ui/index.html",
+      "keep_alive": true,
+      "media_capabilities": []
+    }
+  }
+}

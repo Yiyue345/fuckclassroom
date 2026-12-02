@@ -4,6 +4,7 @@ import asyncio
 import inspect
 from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 from typing import Any, Callable, Iterable
 
 
@@ -59,11 +60,17 @@ class AccountPanel:
     shortcut_primary: bool = False
 
 
+@dataclass(frozen=True)
+class _ServiceFactory:
+    build: Callable[[], object]
+
+
 class ServiceContainer:
     """Small explicit service container shared by enabled plugins."""
 
     def __init__(self) -> None:
         self._services: dict[str, object] = {}
+        self._factory_lock = RLock()
 
     def add(self, key: str, service: object) -> object:
         if key in self._services:
@@ -73,12 +80,27 @@ class ServiceContainer:
 
     def get(self, key: str) -> Any:
         try:
-            return self._services[key]
+            service = self._services[key]
         except KeyError as exc:
             raise KeyError(f"service is not available: {key}") from exc
+        if isinstance(service, _ServiceFactory):
+            with self._factory_lock:
+                service = self._services[key]
+                if isinstance(service, _ServiceFactory):
+                    self._services[key] = service = service.build()
+        return service
+
+    def add_factory(self, key: str, factory: Callable[[], object]) -> None:
+        """Build a shared service on first access, including from worker threads."""
+        self.add(key, _ServiceFactory(factory))
 
     def maybe(self, key: str, default: Any = None) -> Any:
-        return self._services.get(key, default)
+        return self.get(key) if self.has(key) else default
+
+    def initialized(self, key: str) -> Any:
+        """Return a service if it is already available without building it."""
+        service = self._services.get(key)
+        return None if isinstance(service, _ServiceFactory) else service
 
     def has(self, key: str) -> bool:
         return key in self._services
@@ -395,10 +417,13 @@ class PluginRuntime:
             if plugin.service_factory is not None:
                 plugin.service_factory(self._context(plugin.id))
 
-    def initialize_routes(self) -> None:
+    def initialize_routes(self, *, defer: str | None = None) -> None:
         for plugin in self.registry.plugins:
-            if plugin.route_factory is None:
-                continue
+            if plugin.id != defer:
+                self.initialize_plugin_routes(plugin)
+
+    def initialize_plugin_routes(self, plugin: PluginSpec) -> None:
+        if plugin.route_factory is not None:
             router = plugin.route_factory(self._context(plugin.id))
             if router is not None:
                 self.attach_router(plugin.id, router)

@@ -1,0 +1,70 @@
+{
+  "id": "classroom",
+  "name": "课程录播",
+  "version": "0.1.0",
+  "api_version": 1,
+  "app_requires": ">=0.3.0.dev0",
+  "description": "查看课程录播、直播与课件，下载和管理课次文件。",
+  "requires": [],
+  "python_requires": [
+    "playwright>=1.45"
+  ],
+  "entry": "plugin.py",
+  "order": 10,
+  "execution": "in_process",
+  "rpc_permissions": [],
+  "ui_modes": [
+    "desktop",
+    "web"
+  ],
+  "ui": {
+    "api_version": 1,
+    "nav_items": [
+      {
+        "id": "classroom",
+        "label": "课程录播",
+        "icon": "book-open",
+        "route": "/classroom"
+      },
+      {
+        "id": "downloads",
+        "label": "文件管理",
+        "icon": "folder",
+        "route": "/downloads"
+      }
+    ],
+    "micro_slots": [
+      {
+        "id": "download-lesson",
+        "slot": "classroom.lesson.actions",
+        "label": "下载课次",
+        "icon": "download",
+        "rpc_method": "classroom.download_lesson"
+      }
+    ],
+    "settings_sections": [
+      {
+        "id": "courses",
+        "label": "课程与资源",
+        "fields": [
+          {
+            "name": "default_term_id",
+            "label": "默认学期",
+            "type": "text",
+            "description": "留空显示全部课程"
+          }
+        ]
+      }
+    ],
+    "page": {
+      "entry": "ui/index.html",
+      "keep_alive": true,
+      "media_capabilities": [
+        "video",
+        "audio",
+        "hls",
+        "download"
+      ]
+    }
+  }
+}

@@ -2,22 +2,24 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import stat
+import sys
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import asdict
-from functools import partial
-from typing import Any
+from functools import cache, partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from packaging.version import Version
-from pydantic import BaseModel, Field, SecretStr, StrictBool, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictStr, field_validator
 from starlette.datastructures import State
+from starlette.responses import JSONResponse
 
-from .auth.cas import LoginVerificationError
-from .auth.credentials import CredentialStoreError
 from .plugins.core_ui.services import (
     accounts_snapshot,
     plugin_overview,
@@ -26,23 +28,37 @@ from .plugins.core_ui.services import (
     update_settings,
 )
 from .plugins.manager import PluginManagerError
-from .plugins.registry_client import PluginRegistryClient, PluginRegistryError
-from .plugins.registry_preferences import RegistryPreferences
-from .web.reloadable import ReloadableApplication
+
+if TYPE_CHECKING:
+    from .core.config import AppConfig
+    from .core.tasks import NamedTaskCoordinator, TaskProgressReporter
+    from .web.reloadable import ReloadableApplication
 
 
 _REGISTRY_TASK_PREFIX = "plugin-registry-install:"
 _DEPENDENCIES_TASK_PREFIX = "plugin-deps:"
+_MIGRATION_TASK_KEY = "desktop-data-migration"
 _ERROR_STATUS = {
     PluginManagerError: 409,
-    PluginRegistryError: 502,
-    LoginVerificationError: 409,
-    CredentialStoreError: 400,
     KeyError: 404,
     ValueError: 400,
     TimeoutError: 409,
     OSError: 500,
 }
+_OPTIONAL_ERROR_STATUS = (
+    (f"{__package__}.plugins.registry_client", "PluginRegistryError", 502),
+    (f"{__package__}.auth.cas", "LoginVerificationError", 409),
+    (f"{__package__}.auth.credentials", "CredentialStoreError", 400),
+)
+
+
+def _error_status(exc: Exception) -> int | None:
+    # An exception's defining module is already loaded if the service raised it.
+    for module, name, status in _OPTIONAL_ERROR_STATUS:
+        error = getattr(sys.modules.get(module), name, None)
+        if error is not None and isinstance(exc, error):
+            return status
+    return next((status for error, status in _ERROR_STATUS.items() if isinstance(exc, error)), None)
 
 
 class _DesktopRoute(APIRoute):
@@ -55,8 +71,10 @@ class _DesktopRoute(APIRoute):
             except RequestValidationError as exc:
                 # Pydantic validation errors can include the rejected input.
                 raise HTTPException(400, "请求参数或 JSON 格式无效") from exc
-            except tuple(_ERROR_STATUS) as exc:
-                status = next(code for error, code in _ERROR_STATUS.items() if isinstance(exc, error))
+            except Exception as exc:
+                status = _error_status(exc)
+                if status is None:
+                    raise
                 detail = (
                     "无法读取或保存本地数据" if status == 500
                     else str(exc.args[0]) if isinstance(exc, KeyError) and exc.args
@@ -90,38 +108,64 @@ class _VerificationCode(BaseModel):
     code: StrictStr = Field(min_length=1, max_length=128)
 
 
-class _RegistryInstaller(PluginRegistryClient):
-    """Limit candidates for pinned installs while preserving Registry validation and installation."""
+class _MigrationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    _requested_version: ContextVar[str | None] = ContextVar("registry_install_version", default=None)
+    source_dir: StrictStr
+    overwrite: StrictBool = False
 
-    def install_requested(self, plugin_id: str, version: str | None, **kwargs):
-        token = self._requested_version.set(version)
-        try:
-            return self.install(plugin_id, **kwargs)
-        finally:
-            self._requested_version.reset(token)
+    @field_validator("source_dir")
+    @classmethod
+    def validate_source_dir(cls, value: str) -> str:
+        if not value.strip() or "\0" in value:
+            raise ValueError("Invalid legacy data directory")
+        return value
 
-    def _select_version(self, plugin_detail, *, channels, fetch_json=None):
-        version = self._requested_version.get()
-        versions = plugin_detail.get("versions")
-        if version is not None and isinstance(versions, list):
-            plugin_detail = {
-                **plugin_detail,
-                "versions": [
-                    record for record in versions
-                    if isinstance(record, Mapping) and record.get("version") == version
-                ],
-            }
-        selected, rejected = super()._select_version(
-            plugin_detail, channels=channels, fetch_json=fetch_json,
-        )
-        if version is not None:
-            if selected is None and not plugin_detail.get("versions"):
-                raise PluginRegistryError(f"Registry 中不存在请求的版本：{version}")
-            if selected is not None and selected.get("version") != version:
-                raise PluginRegistryError(f"Registry 版本记录与请求的版本不匹配：{version}")
-        return selected, rejected
+
+class _MigrationRollbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    receipt_path: StrictStr | None = None
+
+
+@cache
+def _pinned_registry_installer():
+    from .plugins.registry_client import PluginRegistryClient, PluginRegistryError
+
+    class RegistryInstaller(PluginRegistryClient):
+        """Limit candidates for pinned installs while preserving Registry validation."""
+
+        _requested_version: ContextVar[str | None] = ContextVar("registry_install_version", default=None)
+
+        def install_requested(self, plugin_id: str, version: str | None, **kwargs):
+            token = self._requested_version.set(version)
+            try:
+                return self.install(plugin_id, **kwargs)
+            finally:
+                self._requested_version.reset(token)
+
+        def _select_version(self, plugin_detail, *, channels, fetch_json=None):
+            version = self._requested_version.get()
+            versions = plugin_detail.get("versions")
+            if version is not None and isinstance(versions, list):
+                plugin_detail = {
+                    **plugin_detail,
+                    "versions": [
+                        record for record in versions
+                        if isinstance(record, Mapping) and record.get("version") == version
+                    ],
+                }
+            selected, rejected = super()._select_version(
+                plugin_detail, channels=channels, fetch_json=fetch_json,
+            )
+            if version is not None:
+                if selected is None and not plugin_detail.get("versions"):
+                    raise PluginRegistryError(f"Registry 中不存在请求的版本：{version}")
+                if selected is not None and selected.get("version") != version:
+                    raise PluginRegistryError(f"Registry 版本记录与请求的版本不匹配：{version}")
+            return selected, rejected
+
+    return RegistryInstaller
 
 
 @asynccontextmanager
@@ -161,6 +205,8 @@ def _require_plugin(state: State, plugin_id: str):
 
 
 def _registry_channels(state: State, include_beta: bool | None) -> tuple[str, ...]:
+    from .plugins.registry_preferences import RegistryPreferences
+
     if include_beta is None:
         include_beta = RegistryPreferences(state.plugin_manager.config.data_dir).include_beta()
     return ("stable", "beta") if include_beta else ("stable",)
@@ -172,12 +218,110 @@ def _require_no_task(jobs, task_key: str) -> None:
         raise PluginManagerError("插件已有安装任务进行中")
 
 
+def _migration_paths(config: AppConfig) -> dict[str, str]:
+    return {
+        name: str(getattr(config, name).absolute())
+        for name in ("data_dir", "plugins_dir", "models_dir", "logs_dir", "uv_cache_dir")
+    }
+
+
+def _managed_migration_root(config: AppConfig) -> Path:
+    data = config.data_dir.absolute()
+    root = data.parent
+    if (
+        data != root / "data"
+        or config.auth_dir.absolute() != data / "auth"
+        or config.plugins_dir.absolute() != root / "plugins"
+        or config.models_dir.absolute() != root / "models"
+        or config.logs_dir.absolute() != root / "logs"
+        or data.resolve() != data
+    ):
+        raise HTTPException(409, "Migration requires the managed desktop directory layout")
+    return root
+
+
+def _migration_preflight(body: _MigrationRequest, config: AppConfig):
+    from .desktop_migration import DesktopDataMigrator, MigrationError
+
+    root = _managed_migration_root(config)
+    try:
+        source = Path(body.source_dir).resolve(strict=True)
+        if not source.is_dir():
+            raise ValueError("Legacy data path must be a directory")
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(400, "Legacy data directory is missing or invalid") from exc
+    try:
+        migrator = DesktopDataMigrator(source, root, overwrite=body.overwrite)
+        return migrator, migrator.plan()
+    except MigrationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+def _migration_receipt_path(data: Path, value: str | None = None) -> Path:
+    from .desktop_migration import BACKUP_PREFIX, RECEIPT_NAME
+
+    if value is not None and (not value.strip() or "\0" in value):
+        raise HTTPException(400, "Invalid migration receipt path")
+    path = data / (RECEIPT_NAME if value is None else value)
+    try:
+        relative = path.relative_to(data)
+        if path.resolve() != path:
+            raise ValueError("Linked or noncanonical path")
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(400, "Migration receipt must be inside the managed data directory") from exc
+    parts = relative.parts
+    archived = (
+        len(parts) == 2 and parts[0].startswith(BACKUP_PREFIX) and parts[1] == "previous-receipt.json"
+    )
+    if parts != (RECEIPT_NAME,) and not archived:
+        raise HTTPException(400, "Expected the current migration receipt or an archived receipt")
+    return path
+
+
+def _migration_receipt_summary(path: Path, root: Path) -> dict | None:
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise HTTPException(409, "Migration receipt must be a regular file")
+        with path.open(encoding="utf-8") as stream:
+            receipt = json.load(stream)
+    except FileNotFoundError:
+        return None
+    except ValueError as exc:
+        raise HTTPException(409, "Invalid migration receipt") from exc
+    if (
+        not isinstance(receipt, dict)
+        or type(receipt.get("version")) is not int
+        or receipt["version"] != 1
+        or receipt.get("target_root") != str(root)
+        or not isinstance(receipt.get("source_root"), str)
+        or receipt.get("state") not in ("in_progress", "complete", "rolling_back", "rolled_back")
+        or not isinstance(receipt.get("files"), list)
+        or not isinstance(receipt.get("created_directories"), list)
+    ):
+        raise HTTPException(409, "Invalid migration receipt for this desktop root")
+    return {
+        "version": receipt["version"],
+        "source_root": receipt["source_root"],
+        "target_root": receipt["target_root"],
+        "state": receipt["state"],
+        "file_count": len(receipt["files"]),
+        "directory_count": len(receipt["created_directories"]),
+    }
+
+
+def _active_migration(jobs: NamedTaskCoordinator) -> dict | None:
+    task = jobs.snapshot(prefix=_MIGRATION_TASK_KEY).get(_MIGRATION_TASK_KEY)
+    return task if task is not None and task["status"] == "running" else None
+
+
 def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
     router = APIRouter(prefix="/api/v1", route_class=_DesktopRoute)
     plugin_mutations = asyncio.Lock()
     settings_updates = asyncio.Lock()
     credential_updates = asyncio.Lock()
     preference_updates = asyncio.Lock()
+    migration_lock = asyncio.Lock()
+    migration_jobs = reloadable.shared_task_manager.named_tasks
 
     async def current_state() -> AsyncIterator[State]:
         async with _generation_state(reloadable) as state:
@@ -189,11 +333,91 @@ def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
         async with plugin_mutations, _generation_state(reloadable) as state:
             yield state
 
+    @router.get("/migration/status")
+    async def migration_status(state: State = Depends(current_state)):
+        config = state.plugin_manager.config
+        data = config.data_dir.absolute()
+
+        def read_status():
+            path = _migration_receipt_path(data)
+            return path, _migration_receipt_summary(path, data.parent)
+
+        path, receipt = await asyncio.to_thread(read_status)
+        return {
+            "has_receipt": receipt is not None,
+            "receipt_path": str(path),
+            "receipt": receipt,
+            "active_task": _active_migration(migration_jobs),
+            "target_root": str(data.parent),
+            "paths": _migration_paths(config),
+        }
+
+    @router.post("/migration/plan")
+    async def migration_plan(body: _MigrationRequest, state: State = Depends(current_state)):
+        _, plan = await asyncio.to_thread(_migration_preflight, body, state.plugin_manager.config)
+        return {
+            **plan.to_dict(),
+            "directory_count": len(plan.directories),
+            "skipped_legacy_plugins": [asdict(note) for note in plan.plugin_notes if not note.compatible],
+        }
+
+    @router.post("/migration/run")
+    async def migration_run(body: _MigrationRequest, state: State = Depends(current_state)):
+        async with migration_lock:
+            active = _active_migration(migration_jobs)
+            if active is not None:
+                return {"ok": True, "task": active, "already_running": True}
+            migrator, _ = await asyncio.to_thread(_migration_preflight, body, state.plugin_manager.config)
+
+            def worker(progress: TaskProgressReporter):
+                progress(10, "正在迁移桌面数据")
+                progress.log(f"开始迁移：{migrator.source_root} → {migrator.target_root}")
+                plan = migrator.migrate()
+                counts = plan.estimated_actions
+                progress.log(f"已复制 {counts['copy']} 个文件，已覆盖 {counts['overwrite']} 个文件")
+                if counts["conflict"]:
+                    progress.log(f"跳过 {counts['conflict']} 个冲突文件", level="warning")
+                progress(100, "桌面数据迁移完成")
+
+            task, created = migration_jobs.start(_MIGRATION_TASK_KEY, "迁移桌面数据", worker)
+            return {"ok": True, "task": asdict(task), "already_running": not created}
+
+    @router.post("/migration/rollback")
+    async def migration_rollback(
+        body: _MigrationRollbackRequest | None = None, state: State = Depends(current_state),
+    ):
+        config = state.plugin_manager.config
+
+        def rollback():
+            from .desktop_migration import DesktopDataMigrator, MigrationError
+
+            root = _managed_migration_root(config)
+            path = _migration_receipt_path(root / "data", body.receipt_path if body else None)
+            if _migration_receipt_summary(path, root) is None:
+                raise HTTPException(404, "Migration receipt not found")
+            try:
+                return DesktopDataMigrator.rollback(path)
+            except (MigrationError, ValueError, KeyError, TypeError) as exc:
+                raise HTTPException(409, f"Cannot roll back migration: {exc}") from exc
+
+        async with migration_lock:
+            if _active_migration(migration_jobs) is not None:
+                raise HTTPException(409, "Desktop data migration is running")
+            worker = asyncio.create_task(asyncio.to_thread(rollback))
+            try:
+                count = await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                # The thread can still be changing files after the request is cancelled.
+                await asyncio.gather(worker, return_exceptions=True)
+                raise
+        return {"ok": True, "result": {"rolled_back_files": count}}
+
     @router.get("/plugins")
     async def get_plugins(state: State = Depends(current_state)):
-        return await asyncio.to_thread(
+        snapshot = await asyncio.to_thread(
             plugin_overview, state.plugin_manager, state.plugin_registry, state.plugin_runtime.services,
         )
+        return JSONResponse(snapshot)
 
     @router.post("/plugins/{plugin_id}/enabled")
     async def set_plugin_enabled(
@@ -251,6 +475,8 @@ def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
     async def registry_catalog(
         include_beta: bool | None = None, refresh: bool = False, state: State = Depends(current_state),
     ):
+        from .plugins.registry_client import PluginRegistryClient
+
         client = getattr(state, "desktop_registry_catalog", None)
         if client is None or refresh:
             # The Registry client's catalog cache is instance-local.
@@ -273,6 +499,8 @@ def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
 
     @router.post("/plugins/registry/preferences")
     async def save_registry_preferences(body: _RegistryPreferences, state: State = Depends(current_state)):
+        from .plugins.registry_preferences import RegistryPreferences
+
         preferences = RegistryPreferences(state.plugin_manager.config.data_dir)
         async with preference_updates:
             await asyncio.to_thread(preferences.set_include_beta, body.include_beta)
@@ -280,6 +508,10 @@ def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
 
     @router.post("/plugins/registry/install")
     async def registry_install(body: _RegistryInstall, state: State = Depends(changing_plugins)):
+        from packaging.version import Version
+
+        from .plugins.registry_client import PluginRegistryClient
+
         plugin_id = body.plugin_id
         if body.version is not None:
             Version(body.version)
@@ -299,7 +531,7 @@ def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
         else:
             client = getattr(state, "desktop_pinned_registry_installer", None)
             if client is None:
-                client = state.desktop_pinned_registry_installer = _RegistryInstaller(
+                client = state.desktop_pinned_registry_installer = _pinned_registry_installer()(
                     state.plugin_manager, client_mode="desktop",
                 )
             install = partial(client.install_requested, version=body.version)
@@ -320,9 +552,10 @@ def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
 
     @router.get("/settings")
     async def get_settings(state: State = Depends(current_state)):
-        return await asyncio.to_thread(
+        snapshot = await asyncio.to_thread(
             settings_snapshot, state.plugin_registry, state.plugin_runtime.services,
         )
+        return JSONResponse(snapshot)
 
     @router.put("/settings")
     async def save_settings(body: dict[str, Any], state: State = Depends(current_state)):

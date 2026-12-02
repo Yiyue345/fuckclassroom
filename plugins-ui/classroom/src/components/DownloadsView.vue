@@ -1,0 +1,470 @@
+<script setup lang="ts">
+import type { PluginUiClient, SignedMedia } from '@fuckclassroom/plugin-ui-sdk'
+import {
+  FcBadge,
+  FcBanner,
+  FcButton,
+  FcCard,
+  FcDataTable,
+  FcModal,
+  FcSearchInput,
+  FcStatCard,
+  type FcSortDirection,
+  type FcTableColumn,
+  type FcTableSortChange,
+} from '@fuckclassroom/ui-kit'
+import { computed, ref } from 'vue'
+import {
+  deleteDownloadedFile,
+  extractErrorMessage,
+  signDownloadMedia,
+} from '../services/classroomApi'
+import type { DownloadedFileItem, FileCategory } from '../types/classroom'
+import {
+  fileCategoryLabel,
+  fileCategoryTone,
+  formatDateTime,
+  formatFileSize,
+  inferFileCategory,
+  isPreviewableFile,
+} from '../utils/format'
+
+type TableRow = Record<string, unknown> & DownloadedFileItem & { category: FileCategory }
+
+const props = defineProps<{
+  client: PluginUiClient | null
+  files: DownloadedFileItem[]
+  loading: boolean
+  error: string | null
+}>()
+
+const emit = defineEmits<{
+  (e: 'refresh'): void
+  (e: 'notify', payload: { tone: 'info' | 'success' | 'warning' | 'danger'; title: string; detail?: string }): void
+}>()
+
+const searchQuery = ref('')
+const categoryFilter = ref<'all' | FileCategory>('all')
+const sortKey = ref<string>('modified_at')
+const sortDir = ref<FcSortDirection>('desc')
+
+// Preview modal state
+const previewOpen = ref(false)
+const previewFile = ref<DownloadedFileItem | null>(null)
+const previewMedia = ref<SignedMedia | null>(null)
+const previewLoading = ref(false)
+const previewError = ref<string | null>(null)
+
+// Export loading state
+const exportingPath = ref<string | null>(null)
+
+// Delete confirmation modal state
+const deleteOpen = ref(false)
+const deleteTarget = ref<DownloadedFileItem | null>(null)
+const deleting = ref(false)
+
+const columns: FcTableColumn<Record<string, unknown>>[] = [
+  { key: 'name', label: '文件名', minWidth: 240, sortable: true },
+  { key: 'course_title', label: '课程 / 课次', minWidth: 210, sortable: true },
+  { key: 'category', label: '类型', width: 108, sortable: true },
+  { key: 'size_bytes', label: '大小', width: 112, align: 'right', numeric: true, sortable: true },
+  { key: 'modified_at', label: '修改时间', width: 156, numeric: true, sortable: true },
+  { key: 'actions', label: '操作', width: 224, align: 'right' },
+]
+
+const totalBytes = computed(() =>
+  props.files.reduce((sum, item) => sum + (item.size_bytes || 0), 0),
+)
+
+const videoCount = computed(() =>
+  props.files.filter((item) => inferFileCategory(item.name) === 'video').length,
+)
+
+const docCount = computed(() =>
+  props.files.filter((item) => inferFileCategory(item.name) === 'document').length,
+)
+
+const enrichedRows = computed<TableRow[]>(() =>
+  props.files.map((file) => ({
+    ...file,
+    category: inferFileCategory(file.name),
+  })),
+)
+
+const filteredAndSortedRows = computed<TableRow[]>(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  const filtered = enrichedRows.value.filter((row) => {
+    if (categoryFilter.value !== 'all' && row.category !== categoryFilter.value) {
+      return false
+    }
+    if (!q) return true
+    return (
+      row.name.toLowerCase().includes(q)
+      || (row.course_title ?? '').toLowerCase().includes(q)
+      || (row.lesson_title ?? '').toLowerCase().includes(q)
+      || row.relative_path.toLowerCase().includes(q)
+    )
+  })
+
+  if (!sortKey.value || !sortDir.value) return filtered
+
+  const factor = sortDir.value === 'asc' ? 1 : -1
+  return [...filtered].sort((a, b) => {
+    const key = sortKey.value
+    if (key === 'size_bytes') {
+      return (a.size_bytes - b.size_bytes) * factor
+    }
+    const left = String(a[key] ?? '')
+    const right = String(b[key] ?? '')
+    return left.localeCompare(right, 'zh-Hans-CN', { numeric: true }) * factor
+  })
+})
+
+const previewCategory = computed<FileCategory>(() =>
+  previewFile.value ? inferFileCategory(previewFile.value.name) : 'other',
+)
+
+function asRow(raw: Record<string, unknown>): TableRow {
+  return raw as TableRow
+}
+
+function handleSortChange(change: FcTableSortChange): void {
+  sortKey.value = change.key
+  sortDir.value = change.dir
+}
+
+async function openPreview(file: DownloadedFileItem): Promise<void> {
+  if (!props.client) return
+  previewFile.value = file
+  previewMedia.value = null
+  previewError.value = null
+  previewOpen.value = true
+  previewLoading.value = true
+
+  const cat = inferFileCategory(file.name)
+  const purpose = cat === 'video' ? 'video' : cat === 'audio' ? 'audio' : 'image'
+
+  try {
+    previewMedia.value = await signDownloadMedia(props.client, file.relative_path, purpose)
+  } catch (error) {
+    previewError.value = extractErrorMessage(error, '无法签发文件预览链接')
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+function closePreview(): void {
+  previewOpen.value = false
+  previewMedia.value = null
+  previewFile.value = null
+}
+
+async function handleExport(file: DownloadedFileItem): Promise<void> {
+  if (!props.client) return
+  exportingPath.value = file.relative_path
+  try {
+    const signed = await signDownloadMedia(props.client, file.relative_path, 'download')
+    const anchor = document.createElement('a')
+    anchor.href = signed.fullUrl
+    anchor.download = file.name
+    anchor.rel = 'noopener'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    emit('notify', {
+      tone: 'info',
+      title: `已开始导出：${file.name}`,
+    })
+  } catch (error) {
+    emit('notify', {
+      tone: 'danger',
+      title: '导出文件失败',
+      detail: extractErrorMessage(error),
+    })
+  } finally {
+    exportingPath.value = null
+  }
+}
+
+function requestDelete(file: DownloadedFileItem): void {
+  deleteTarget.value = file
+  deleteOpen.value = true
+}
+
+async function confirmDelete(): Promise<void> {
+  if (!props.client || !deleteTarget.value) return
+  const target = deleteTarget.value
+  deleting.value = true
+  try {
+    await deleteDownloadedFile(props.client, target.relative_path)
+    deleteOpen.value = false
+    deleteTarget.value = null
+    emit('notify', {
+      tone: 'success',
+      title: `已删除本地文件：${target.name}`,
+    })
+    emit('refresh')
+  } catch (error) {
+    emit('notify', {
+      tone: 'danger',
+      title: '删除文件失败',
+      detail: extractErrorMessage(error),
+    })
+  } finally {
+    deleting.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="cr-stack">
+    <!-- File Stats Strip -->
+    <section class="cr-stats-grid cr-stats-grid--3" aria-label="本地下载库统计">
+      <FcStatCard
+        label="已下载文件总数"
+        :value="files.length"
+        :hint="`累计占用 ${formatFileSize(totalBytes)}`"
+        tone="primary"
+      />
+      <FcStatCard
+        label="录播视频"
+        :value="videoCount"
+        hint="支持本地 HMAC 签名即时播放"
+        tone="success"
+      />
+      <FcStatCard
+        label="课件与字幕文档"
+        :value="docCount"
+        hint="支持一键导出至本地浏览器下载目录"
+        tone="neutral"
+      />
+    </section>
+
+    <FcBanner v-if="error" tone="danger" title="读取本地下载列表失败">
+      {{ error }}
+      <template #action>
+        <FcButton variant="secondary" size="sm" @click="emit('refresh')">重试</FcButton>
+      </template>
+    </FcBanner>
+
+    <!-- Table Card -->
+    <FcCard>
+      <template #header>
+        <div class="cr-card-head-inline">
+          <h2 class="cr-section-title">本地文件库</h2>
+          <span class="cr-muted-count fc-tabular">
+            显示 {{ filteredAndSortedRows.length }} / {{ files.length }} 项
+          </span>
+        </div>
+      </template>
+
+      <template #actions>
+        <div class="cr-toolbar">
+          <FcSearchInput
+            v-model="searchQuery"
+            placeholder="搜索文件名、课程名或课次…"
+            :debounce="150"
+            class="cr-toolbar__search"
+          />
+          <div class="cr-mini-filters" role="group" aria-label="按文件类型筛选">
+            <button
+              v-for="opt in [
+                { id: 'all', label: '全部' },
+                { id: 'video', label: '视频' },
+                { id: 'audio', label: '音频' },
+                { id: 'document', label: '课件/文档' },
+                { id: 'other', label: '其他' },
+              ] as const"
+              :key="opt.id"
+              type="button"
+              class="cr-chip-btn"
+              :class="{ 'cr-chip-btn--active': categoryFilter === opt.id }"
+              @click="categoryFilter = opt.id"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+          <FcButton variant="secondary" size="sm" :loading="loading" @click="emit('refresh')">
+            刷新
+          </FcButton>
+        </div>
+      </template>
+
+      <FcDataTable
+        :columns="columns"
+        :rows="filteredAndSortedRows"
+        row-key="relative_path"
+        :row-height="54"
+        :max-height="540"
+        :sort-key="sortKey"
+        :sort-dir="sortDir"
+        :loading="loading"
+        empty-text="当前没有符合条件的已下载文件"
+        striped
+        @sort-change="handleSortChange"
+      >
+        <template #cell-name="{ row }">
+          <div class="cr-file-cell">
+            <span class="cr-file-cell__name" :title="asRow(row).name">
+              {{ asRow(row).name }}
+            </span>
+            <span class="cr-file-cell__path" :title="asRow(row).relative_path">
+              {{ asRow(row).relative_path }}
+            </span>
+          </div>
+        </template>
+
+        <template #cell-course_title="{ row }">
+          <div class="cr-file-cell">
+            <span class="cr-file-cell__course">
+              {{ asRow(row).course_title || '未归类课程' }}
+            </span>
+            <span v-if="asRow(row).lesson_title" class="cr-file-cell__path">
+              {{ asRow(row).lesson_title }}
+            </span>
+          </div>
+        </template>
+
+        <template #cell-category="{ row }">
+          <FcBadge :tone="fileCategoryTone(asRow(row).category)" size="sm">
+            {{ fileCategoryLabel(asRow(row).category) }}
+          </FcBadge>
+        </template>
+
+        <template #cell-size_bytes="{ row }">
+          <span class="fc-tabular">{{ asRow(row).size_label || formatFileSize(asRow(row).size_bytes) }}</span>
+        </template>
+
+        <template #cell-modified_at="{ row }">
+          <span class="fc-tabular cr-muted-text">
+            {{ formatDateTime(asRow(row).modified_at || asRow(row).updated_at) }}
+          </span>
+        </template>
+
+        <template #cell-actions="{ row }">
+          <div class="cr-table-actions">
+            <FcButton
+              v-if="isPreviewableFile(asRow(row).name)"
+              variant="primary"
+              size="sm"
+              :disabled="!client"
+              @click.stop="openPreview(asRow(row))"
+            >
+              播放预览
+            </FcButton>
+            <FcButton
+              variant="secondary"
+              size="sm"
+              :disabled="!client"
+              :loading="exportingPath === asRow(row).relative_path"
+              @click.stop="handleExport(asRow(row))"
+            >
+              导出
+            </FcButton>
+            <FcButton
+              variant="ghost"
+              size="sm"
+              class="cr-danger-text-btn"
+              :disabled="!client"
+              @click.stop="requestDelete(asRow(row))"
+            >
+              删除
+            </FcButton>
+          </div>
+        </template>
+      </FcDataTable>
+    </FcCard>
+
+    <!-- Inline Media Preview Modal (via HMAC signMedia) -->
+    <FcModal
+      v-model:open="previewOpen"
+      :title="previewFile?.name || '媒体预览'"
+      :subtitle="
+        previewFile
+          ? [previewFile.course_title, previewFile.lesson_title, previewFile.size_label]
+              .filter(Boolean)
+              .join(' · ')
+          : undefined
+      "
+      width="860px"
+      @close="closePreview"
+    >
+      <div class="cr-preview-modal">
+        <FcBanner v-if="previewError" tone="danger" title="预览签发失败">
+          {{ previewError }}
+        </FcBanner>
+
+        <div v-else-if="previewLoading" class="cr-preview-loading">
+          <span class="fc-spinner" />
+          <span>正在获取临时媒体播放签名…</span>
+        </div>
+
+        <template v-else-if="previewMedia">
+          <video
+            v-if="previewCategory === 'video'"
+            :key="previewMedia.fullUrl"
+            :src="previewMedia.fullUrl"
+            class="cr-preview-video"
+            controls
+            autoplay
+            playsinline
+          />
+          <div v-else-if="previewCategory === 'audio'" class="cr-audio-stage">
+            <audio
+              :key="previewMedia.fullUrl"
+              :src="previewMedia.fullUrl"
+              controls
+              autoplay
+              class="cr-audio-el"
+            />
+          </div>
+          <img
+            v-else-if="previewCategory === 'image'"
+            :src="previewMedia.fullUrl"
+            :alt="previewFile?.name || '预览图片'"
+            class="cr-ppt-zoom-img"
+          />
+        </template>
+      </div>
+
+      <template #footer>
+        <FcButton
+          v-if="previewFile"
+          variant="secondary"
+          size="sm"
+          @click="handleExport(previewFile)"
+        >
+          下载/导出
+        </FcButton>
+        <FcButton variant="primary" size="sm" @click="closePreview">关闭</FcButton>
+      </template>
+    </FcModal>
+
+    <!-- Delete Confirmation Modal -->
+    <FcModal
+      v-model:open="deleteOpen"
+      title="确认删除本地文件"
+      width="460px"
+    >
+      <p class="cr-confirm-copy">
+        确定要永久删除以下本地文件吗？删除后将无法自动恢复（仍可从课程详情重新下载）。
+      </p>
+      <div v-if="deleteTarget" class="cr-confirm-file">
+        <div class="cr-confirm-file__name">{{ deleteTarget.name }}</div>
+        <div class="cr-confirm-file__meta">
+          <span>{{ deleteTarget.relative_path }}</span>
+          <span class="fc-tabular">{{ deleteTarget.size_label }}</span>
+        </div>
+      </div>
+
+      <template #footer>
+        <FcButton variant="secondary" size="sm" :disabled="deleting" @click="deleteOpen = false">
+          取消
+        </FcButton>
+        <FcButton variant="danger" size="sm" :loading="deleting" @click="confirmDelete">
+          确认删除
+        </FcButton>
+      </template>
+    </FcModal>
+  </div>
+</template>

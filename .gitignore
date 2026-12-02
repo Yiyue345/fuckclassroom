@@ -10,6 +10,7 @@ node_modules/
 /target/
 apps/desktop/dist/
 packages/*/dist/
+plugins-ui/*/dist/
 apps/desktop/src-tauri/gen/schemas/
 apps/desktop/src-tauri/resources/runtime/
 .cache/

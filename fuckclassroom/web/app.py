@@ -7,8 +7,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ..core.config import PROJECT_ROOT, AppConfig
 from ..core.plugins import PluginRuntime
@@ -18,6 +17,18 @@ from ..plugins.rpc import PluginRpcRegistry, register_builtin_rpc_methods
 
 
 logger = logging.getLogger(__name__)
+
+
+class _LegacyCoreRoutes:
+    def __init__(self, app: ASGIApp, mount_routes: Callable[[], None]) -> None:
+        self.app = app
+        self.mount_routes: Callable[[], None] | None = mount_routes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "lifespan" and self.mount_routes is not None:
+            self.mount_routes()
+            self.mount_routes = None
+        await self.app(scope, receive, send)
 
 
 def _unified_credential_path(config: AppConfig):
@@ -72,25 +83,33 @@ def create_app(
     if reload_status is not None:
         plugin_runtime.services.add("plugin_reload_status", reload_status)
     plugin_runtime.initialize_services()
+    services = plugin_runtime.services
     register_builtin_rpc_methods(
         plugin_rpc,
-        services=plugin_runtime.services,
+        services=services,
         plugin_registry=plugin_registry,
         data_dir=app_config.data_dir,
     )
 
-    template_dirs = plugin_registry.template_directories(PROJECT_ROOT / "templates")
+    def create_templates():
+        from fastapi.templating import Jinja2Templates
+
+        template_dirs = plugin_registry.template_directories(PROJECT_ROOT / "templates")
+        if headless:
+            template_dirs = [directory for directory in template_dirs if Path(directory).is_dir()]
+            if not template_dirs:
+                from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+                env = Environment(loader=FileSystemLoader([]), autoescape=select_autoescape())
+                return Jinja2Templates(env=env)
+        return Jinja2Templates(directory=template_dirs)
+
     if headless:
-        template_dirs = [directory for directory in template_dirs if Path(directory).is_dir()]
-    if headless and not template_dirs:
-        # Legacy routers still need the service when only API assets ship.
-        env = Environment(loader=FileSystemLoader([]), autoescape=select_autoescape())
-        templates = Jinja2Templates(env=env)
+        services.add_factory("templates", create_templates)
+        plugin_runtime.initialize_routes(defer="core_ui")
     else:
-        templates = Jinja2Templates(directory=template_dirs)
-    plugin_runtime.services.add("templates", templates)
-    plugin_runtime.initialize_routes()
-    services = plugin_runtime.services
+        services.add("templates", create_templates())
+        plugin_runtime.initialize_routes()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -130,5 +149,15 @@ def create_app(
     for mount in plugin_registry.static_mounts:
         app.mount(mount.path, StaticFiles(directory=str(mount.directory)), name=mount.name)
 
-    plugin_runtime.include_routes(app)
+    if headless and plugin_registry.is_enabled("core_ui"):
+        # Core's legacy router uses both templates and the Registry. Build it
+        # only when a request actually reaches the legacy app. Keep the same
+        # route order, including precedence relative to other plugins.
+        def mount_routes() -> None:
+            plugin_runtime.initialize_plugin_routes(plugin_registry.get("core_ui"))
+            plugin_runtime.include_routes(app)
+
+        app.add_middleware(_LegacyCoreRoutes, mount_routes=mount_routes)
+    else:
+        plugin_runtime.include_routes(app)
     return app

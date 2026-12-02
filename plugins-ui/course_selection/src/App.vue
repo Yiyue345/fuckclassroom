@@ -1,0 +1,1520 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import {
+  FcBadge,
+  FcBanner,
+  FcButton,
+  FcCard,
+  FcDataTable,
+  FcEmptyState,
+  FcModal,
+  FcSearchInput,
+  FcStatCard,
+  FcSwitch,
+  FcTabs,
+  type FcBannerTone,
+  type FcSortDirection,
+  type FcTabItem,
+  type FcTableColumn,
+  type FcTableSortChange,
+  type FcTone,
+} from '@fuckclassroom/ui-kit'
+import type { PluginUiClient, Theme } from '@fuckclassroom/plugin-ui-sdk'
+import {
+  checkHy2Proxy,
+  connectCourseSelectionBridge,
+  deleteAutoSelectionJob,
+  enqueueAutoSelection,
+  extractErrorMessage,
+  fetchAutoSelectionJobs,
+  fetchOverview,
+  fetchSelectionInfoView,
+  logoutAcademicSession,
+  queryCatalog,
+  refreshCatalogSnapshot,
+  refreshSelectionInfo,
+  startAcademicLogin,
+  startAutoSelectionJob,
+  stopAutoSelectionJob,
+  verifyAcademicSession,
+} from './api'
+import type {
+  AcademicSessionStatus,
+  AutoSelectionJob,
+  AutoSelectionSchedulerStats,
+  CatalogCourseRow,
+  FacetOption,
+  Hy2ProxyStatus,
+  SelectionBatchInfo,
+  SelectionCourseRow,
+  SelectionCourseSection,
+  SelectionViewSummary,
+  TimetableItem,
+} from './types'
+
+type InfoTableRow = SelectionCourseRow & Record<string, unknown>
+
+const clientRef = ref<PluginUiClient | null>(null)
+const standalone = ref(false)
+const standaloneReason = ref('')
+const theme = ref<Theme>('light')
+const initializing = ref(true)
+
+const notice = ref<{ tone: FcBannerTone; title: string; text: string } | null>(null)
+
+// Overview state
+const session = ref<AcademicSessionStatus>({
+  is_saved: false,
+  is_valid: null,
+  saved_at: null,
+  checked_at: null,
+  message: '等待连接本科教务会话',
+})
+
+const hy2 = ref<Hy2ProxyStatus>({
+  enabled: false,
+  running: false,
+  healthy: false,
+  port: null,
+  message: '未启用',
+  building: false,
+})
+
+const batches = ref<SelectionBatchInfo[]>([])
+const currentBatch = ref<SelectionBatchInfo | null>(null)
+const infoViews = ref<SelectionViewSummary[]>([
+  { key: 'major-plan', label: '培养方案', count: 0 },
+  { key: 'all', label: '全部课程', count: 0 },
+  { key: 'retake', label: '重修选课', count: 0 },
+  { key: 'selected', label: '已选课程', count: 0 },
+])
+const infoUpdatedAt = ref<string | null>(null)
+const scheduler = ref<AutoSelectionSchedulerStats>({ running: false, total: 0, active: 0 })
+
+const overviewLoading = ref(false)
+const authBusy = ref(false)
+const hy2Checking = ref(false)
+const logoutModalOpen = ref(false)
+
+// Active Workspace Tab
+const activeTab = ref('info')
+const workspaceTabs = computed<FcTabItem[]>(() => [
+  { id: 'info', label: '选课信息' },
+  {
+    id: 'catalog',
+    label: '全校开课目录',
+    badge: catalogTotal.value > 0 ? catalogTotal.value : undefined,
+  },
+  {
+    id: 'auto',
+    label: '定时选课队列',
+    badge: scheduler.value.active > 0 ? scheduler.value.active : scheduler.value.total || undefined,
+  },
+  {
+    id: 'timetable',
+    label: '已选课表',
+    badge: timetableItems.value.length > 0 ? timetableItems.value.length : undefined,
+  },
+])
+
+// Info Tab State
+const activeViewKey = ref('major-plan')
+const selectedBatchKey = ref('')
+const infoLoading = ref(false)
+const infoRefreshing = ref(false)
+const infoSections = ref<SelectionCourseSection[]>([])
+const infoSearch = ref('')
+const autoLessonIds = ref<number[]>([])
+const queuingLessonId = ref<number | null>(null)
+
+// Catalog Tab State (Virtual-Scroll Showcase)
+const catalogFilters = reactive({
+  q: '',
+  department: '',
+  campus: '',
+  weekday: '',
+  only_available: false,
+  sort_by: 'lesson_id',
+  sort_dir: 'asc' as 'asc' | 'desc',
+  page: 1,
+  page_size: 50,
+})
+const catalogLoading = ref(false)
+const catalogRefreshing = ref(false)
+const catalogItems = ref<CatalogCourseRow[]>([])
+const catalogTotal = ref(0)
+const catalogUpdatedAt = ref<string | null>(null)
+const catalogFacets = ref<{
+  semesters: FacetOption[]
+  departments: FacetOption[]
+  campuses: FacetOption[]
+}>({
+  semesters: [],
+  departments: [],
+  campuses: [],
+})
+const catalogRefreshSemester = ref('')
+const catalogQueueBatchKey = ref('pending')
+const catalogLoadedOnce = ref(false)
+
+// Auto-Selection Tab State
+const autoJobs = ref<AutoSelectionJob[]>([])
+const autoLoading = ref(false)
+const autoSubmitting = ref(false)
+const autoActionJobId = ref<string | null>(null)
+const autoFormLessonId = ref('')
+const autoFormBatchKey = ref('pending')
+const deleteTargetJob = ref<AutoSelectionJob | null>(null)
+const deletingJob = ref(false)
+
+// Timetable Tab State
+const timetableLoading = ref(false)
+const timetableItems = ref<TimetableItem[]>([])
+const selectedCourses = ref<SelectionCourseRow[]>([])
+const timetableWeekday = ref('')
+
+let disposeBridge = () => {}
+let autoRefreshTimer: number | undefined
+
+const WEEKDAY_OPTIONS = [
+  { value: '', label: '全部星期' },
+  { value: '1', label: '星期一' },
+  { value: '2', label: '星期二' },
+  { value: '3', label: '星期三' },
+  { value: '4', label: '星期四' },
+  { value: '5', label: '星期五' },
+  { value: '6', label: '星期六' },
+  { value: '7', label: '星期日' },
+]
+
+const catalogColumns: readonly FcTableColumn<Record<string, unknown>>[] = [
+  { key: 'course_name', label: '课程 / 教学班', minWidth: 230, sortable: true },
+  { key: 'teachers', label: '任课教师', width: 130, sortable: true },
+  { key: 'department', label: '开课学院', width: 150, sortable: true },
+  { key: 'time', label: '上课时间地点', minWidth: 220 },
+  { key: 'credits', label: '学分', width: 72, align: 'right', sortable: true, numeric: true },
+  {
+    key: 'available_count',
+    label: '余量 / 容量',
+    width: 118,
+    align: 'right',
+    sortable: true,
+    numeric: true,
+  },
+  { key: 'actions', label: '操作', width: 126, align: 'right' },
+]
+
+const infoColumns: readonly FcTableColumn<Record<string, unknown>>[] = [
+  { key: 'course_name', label: '课程 / 教学班', minWidth: 220 },
+  { key: 'teachers', label: '教师', width: 120 },
+  { key: 'time', label: '时间地点', minWidth: 210 },
+  { key: 'credits', label: '学分', width: 68, align: 'right', numeric: true },
+  { key: 'capacity', label: '已选 / 上限', width: 108, align: 'right', numeric: true },
+  { key: 'actions', label: '状态 / 操作', width: 132, align: 'right' },
+]
+
+function setNotice(tone: FcBannerTone, title: string, text: string): void {
+  notice.value = { tone, title, text }
+}
+
+function togglePreviewTheme(): void {
+  const next: Theme = theme.value === 'dark' ? 'light' : 'dark'
+  theme.value = next
+  document.documentElement.dataset.theme = next
+}
+
+function formatTime(value: string | null | undefined): string {
+  if (!value) return '—'
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return value
+  return parsed.toLocaleString('zh-CN', { hour12: false })
+}
+
+function batchKeyOf(batch: SelectionBatchInfo): string {
+  return `${batch.student_id}:${batch.turn_id}`
+}
+
+const sessionTone = computed<FcTone>(() => {
+  if (session.value.is_valid === true) return 'success'
+  if (session.value.is_valid === false) return 'danger'
+  if (session.value.is_saved) return 'warning'
+  return 'neutral'
+})
+
+const sessionBadgeLabel = computed(() => {
+  if (session.value.is_valid === true) return '教务会话有效'
+  if (session.value.is_valid === false) return '会话已失效'
+  if (session.value.is_saved) return '已保存（待验证）'
+  return '未登录教务'
+})
+
+const hy2Tone = computed<FcTone>(() => {
+  if (!hy2.value.enabled) return 'neutral'
+  if (hy2.value.building) return 'warning'
+  if (hy2.value.running && hy2.value.healthy) return 'success'
+  if (hy2.value.running) return 'warning'
+  return 'danger'
+})
+
+const hy2BadgeText = computed(() => {
+  if (!hy2.value.enabled) return 'Hy2 未启用'
+  if (hy2.value.building) return 'Hy2 构建中'
+  if (hy2.value.running && hy2.value.healthy) {
+    return hy2.value.port ? `Hy2 正常 :${hy2.value.port}` : 'Hy2 正常'
+  }
+  if (hy2.value.running) return 'Hy2 连接异常'
+  return 'Hy2 未运行'
+})
+
+const filteredInfoSections = computed(() => {
+  const term = infoSearch.value.trim().toLowerCase()
+  if (!term) return infoSections.value
+  return infoSections.value
+    .map((sec) => ({
+      label: sec.label,
+      courses: sec.courses.filter((c) =>
+        [c.course_name, c.course_code, c.lesson_name, c.lesson_code, c.teachers, c.department, c.time]
+          .join(' ')
+          .toLowerCase()
+          .includes(term),
+      ),
+    }))
+    .filter((sec) => sec.courses.length > 0)
+})
+
+const catalogPages = computed(() =>
+  Math.max(1, Math.ceil(catalogTotal.value / catalogFilters.page_size)),
+)
+
+const totalSelectedCredits = computed(() => {
+  let sum = 0
+  for (const row of selectedCourses.value) {
+    const val = Number(row.credits)
+    if (Number.isFinite(val)) sum += val
+  }
+  return Number.isInteger(sum) ? String(sum) : sum.toFixed(1)
+})
+
+const filteredTimetable = computed(() => {
+  if (!timetableWeekday.value) return timetableItems.value
+  const map: Record<string, string[]> = {
+    '1': ['星期一', '周一'],
+    '2': ['星期二', '周二'],
+    '3': ['星期三', '周三'],
+    '4': ['星期四', '周四'],
+    '5': ['星期五', '周五'],
+    '6': ['星期六', '周六'],
+    '7': ['星期日', '星期天', '周日', '周天'],
+  }
+  const needles = map[timetableWeekday.value] ?? []
+  return timetableItems.value.filter((item) => needles.some((n) => item.time.includes(n)))
+})
+
+function jobStatusTone(status: string): FcTone {
+  if (status === 'selected') return 'success'
+  if (status === 'failed' || status === 'expired' || status === 'full') return 'danger'
+  if (status === 'waiting_session' || status === 'waiting_capacity' || status === 'retrying') {
+    return 'warning'
+  }
+  if (status === 'cancelled') return 'neutral'
+  return 'primary'
+}
+
+function asCatalogRow(row: Record<string, unknown>): CatalogCourseRow {
+  return row as CatalogCourseRow
+}
+
+function asInfoRow(row: Record<string, unknown>): SelectionCourseRow {
+  return row as InfoTableRow
+}
+
+async function loadOverview(): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  overviewLoading.value = true
+  try {
+    const data = await fetchOverview(client)
+    session.value = data.session
+    hy2.value = data.hy2
+    batches.value = data.batches ?? []
+    currentBatch.value = data.current_batch ?? null
+    if (data.info?.views?.length) {
+      infoViews.value = data.info.views
+    }
+    infoUpdatedAt.value = data.info?.updated_at ?? null
+    scheduler.value = data.auto_selection
+
+    if (!selectedBatchKey.value && data.current_batch) {
+      selectedBatchKey.value = batchKeyOf(data.current_batch)
+    }
+    if (catalogQueueBatchKey.value === 'pending' && data.current_batch) {
+      catalogQueueBatchKey.value = batchKeyOf(data.current_batch)
+    }
+    if (autoFormBatchKey.value === 'pending' && data.current_batch) {
+      autoFormBatchKey.value = batchKeyOf(data.current_batch)
+    }
+  } catch (error) {
+    setNotice('danger', '加载选课总览失败', extractErrorMessage(error))
+  } finally {
+    overviewLoading.value = false
+  }
+}
+
+async function loadInfoView(viewKey = activeViewKey.value): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  infoLoading.value = true
+  try {
+    const data = await fetchSelectionInfoView(client, viewKey)
+    session.value = data.session
+    infoSections.value = data.course_sections ?? []
+    infoUpdatedAt.value = data.info?.updated_at ?? null
+    autoLessonIds.value = data.auto_lesson_ids ?? []
+    if (data.info?.batches?.length) {
+      batches.value = data.info.batches
+    }
+    if (data.info?.current_batch) {
+      currentBatch.value = data.info.current_batch
+      if (!selectedBatchKey.value) {
+        selectedBatchKey.value = batchKeyOf(data.info.current_batch)
+      }
+    }
+    if (viewKey === 'selected') {
+      timetableItems.value = data.timetable ?? []
+      selectedCourses.value = data.info?.courses ?? []
+    }
+  } catch (error) {
+    setNotice('danger', '读取选课信息失败', extractErrorMessage(error))
+  } finally {
+    infoLoading.value = false
+  }
+}
+
+async function loadTimetable(): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  timetableLoading.value = true
+  try {
+    const data = await fetchSelectionInfoView(client, 'selected')
+    timetableItems.value = data.timetable ?? []
+    selectedCourses.value = data.info?.courses ?? []
+  } catch (error) {
+    setNotice('danger', '读取已选课表失败', extractErrorMessage(error))
+  } finally {
+    timetableLoading.value = false
+  }
+}
+
+async function loadCatalog(resetPage = false): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  if (resetPage) catalogFilters.page = 1
+  catalogLoading.value = true
+  try {
+    const data = await queryCatalog(client, {
+      q: catalogFilters.q.trim(),
+      department: catalogFilters.department,
+      campus: catalogFilters.campus,
+      weekday: catalogFilters.weekday,
+      only_available: catalogFilters.only_available,
+      sort_by: catalogFilters.sort_by,
+      sort_dir: catalogFilters.sort_dir,
+      page: catalogFilters.page,
+      page_size: catalogFilters.page_size,
+    })
+    catalogItems.value = data.items ?? []
+    catalogTotal.value = data.total ?? 0
+    catalogUpdatedAt.value = data.updated_at ?? null
+    catalogFacets.value = {
+      semesters: data.facets?.semesters ?? [],
+      departments: data.facets?.departments ?? [],
+      campuses: data.facets?.campuses ?? [],
+    }
+    catalogLoadedOnce.value = true
+  } catch (error) {
+    setNotice('danger', '查询全校开课目录失败', extractErrorMessage(error))
+  } finally {
+    catalogLoading.value = false
+  }
+}
+
+async function loadAutoJobs(silent = false): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  if (!silent) autoLoading.value = true
+  try {
+    const data = await fetchAutoSelectionJobs(client)
+    autoJobs.value = data.jobs ?? []
+    scheduler.value = data.scheduler
+    autoLessonIds.value = data.jobs.filter((j) => j.is_active).map((j) => j.lesson_id)
+  } catch (error) {
+    if (!silent) {
+      setNotice('danger', '读取定时选课队列失败', extractErrorMessage(error))
+    }
+  } finally {
+    if (!silent) autoLoading.value = false
+  }
+}
+
+async function handleLogin(): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  authBusy.value = true
+  try {
+    const res = await startAcademicLogin(client, true)
+    setNotice(
+      'info',
+      '已启动本科教务登录任务',
+      `任务「${res.task.title}」正在后台运行，请在弹出窗口完成登录后点击「刷新总览」。`,
+    )
+  } catch (error) {
+    setNotice('danger', '启动教务登录失败', extractErrorMessage(error))
+  } finally {
+    authBusy.value = false
+  }
+}
+
+async function handleVerify(): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  authBusy.value = true
+  try {
+    const res = await verifyAcademicSession(client)
+    setNotice(
+      'info',
+      '已启动会话验证任务',
+      `任务「${res.task.title}」已开始执行，稍后可点击「刷新总览」查看结果。`,
+    )
+  } catch (error) {
+    setNotice('danger', '验证教务会话失败', extractErrorMessage(error))
+  } finally {
+    authBusy.value = false
+  }
+}
+
+async function confirmLogout(): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  authBusy.value = true
+  try {
+    const res = await logoutAcademicSession(client)
+    session.value = res.status
+    logoutModalOpen.value = false
+    setNotice('info', '已退出本科教务会话', res.status.message || '已清除本地保存的教务登录状态')
+  } catch (error) {
+    setNotice('danger', '退出教务会话失败', extractErrorMessage(error))
+  } finally {
+    authBusy.value = false
+  }
+}
+
+async function handleCheckHy2(): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  hy2Checking.value = true
+  try {
+    hy2.value = await checkHy2Proxy(client)
+    setNotice(
+      hy2.value.healthy ? 'success' : 'warning',
+      'Hy2 代理连通性检测完成',
+      hy2.value.message || (hy2.value.healthy ? '代理工作正常' : '代理当前不可用'),
+    )
+  } catch (error) {
+    setNotice('danger', '检测 Hy2 代理失败', extractErrorMessage(error))
+  } finally {
+    hy2Checking.value = false
+  }
+}
+
+async function handleRefreshInfo(): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  infoRefreshing.value = true
+  try {
+    const res = await refreshSelectionInfo(client, activeViewKey.value, selectedBatchKey.value)
+    setNotice(
+      'info',
+      '已开始刷新选课信息',
+      `任务「${res.task.title}」已在后台启动，完成后点击「重新加载」获取最新缓存。`,
+    )
+  } catch (error) {
+    setNotice('danger', '刷新选课信息失败', extractErrorMessage(error))
+  } finally {
+    infoRefreshing.value = false
+  }
+}
+
+async function handleRefreshCatalog(): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  catalogRefreshing.value = true
+  try {
+    const res = await refreshCatalogSnapshot(client, catalogRefreshSemester.value)
+    setNotice(
+      'info',
+      '已开始刷新全校开课快照',
+      `任务「${res.task.title}」已在后台抓取全校课程，完成后点击「重新查询」更新目录。`,
+    )
+  } catch (error) {
+    setNotice('danger', '刷新全校开课失败', extractErrorMessage(error))
+  } finally {
+    catalogRefreshing.value = false
+  }
+}
+
+function handleCatalogSortChange(payload: FcTableSortChange): void {
+  if (!payload.dir) {
+    catalogFilters.sort_by = 'lesson_id'
+    catalogFilters.sort_dir = 'asc'
+  } else {
+    catalogFilters.sort_by = payload.key
+    catalogFilters.sort_dir = payload.dir
+  }
+  void loadCatalog(true)
+}
+
+function resetCatalogFilters(): void {
+  catalogFilters.q = ''
+  catalogFilters.department = ''
+  catalogFilters.campus = ''
+  catalogFilters.weekday = ''
+  catalogFilters.only_available = false
+  catalogFilters.sort_by = 'lesson_id'
+  catalogFilters.sort_dir = 'asc'
+  void loadCatalog(true)
+}
+
+async function handleQueueFromInfo(course: SelectionCourseRow): Promise<void> {
+  const client = clientRef.value
+  if (!client || !course.lesson_id) return
+  queuingLessonId.value = course.lesson_id
+  try {
+    const res = await enqueueAutoSelection(client, course.lesson_id)
+    if (!autoLessonIds.value.includes(course.lesson_id)) {
+      autoLessonIds.value = [...autoLessonIds.value, course.lesson_id]
+    }
+    setNotice(
+      'success',
+      res.created ? '已加入定时选课队列' : '课程已在定时选课队列中',
+      `${course.course_name || `教学班 ${course.lesson_id}`} · ${res.job.message}`,
+    )
+    void loadAutoJobs(true)
+  } catch (error) {
+    setNotice('danger', '加入定时选课失败', extractErrorMessage(error))
+  } finally {
+    queuingLessonId.value = null
+  }
+}
+
+async function handleQueueFromCatalog(course: CatalogCourseRow): Promise<void> {
+  const client = clientRef.value
+  if (!client || !course.lesson_id) return
+  queuingLessonId.value = course.lesson_id
+  try {
+    const batchKey = catalogQueueBatchKey.value || 'pending'
+    const res = await enqueueAutoSelection(client, course.lesson_id, batchKey)
+    if (!autoLessonIds.value.includes(course.lesson_id)) {
+      autoLessonIds.value = [...autoLessonIds.value, course.lesson_id]
+    }
+    setNotice(
+      'success',
+      res.created ? '已加入定时选课队列' : '该课程已在队列中',
+      `${course.course_name || `教学班 ${course.lesson_id}`}（${res.job.batch_label}）`,
+    )
+    void loadAutoJobs(true)
+  } catch (error) {
+    setNotice('danger', '加入定时选课失败', extractErrorMessage(error))
+  } finally {
+    queuingLessonId.value = null
+  }
+}
+
+async function handleManualEnqueue(): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  const lessonId = Number(autoFormLessonId.value.trim())
+  if (!Number.isInteger(lessonId) || lessonId <= 0) {
+    setNotice('warning', '教学班 ID 无效', '请输入正整数的教学班 ID（lesson_id）。')
+    return
+  }
+  autoSubmitting.value = true
+  try {
+    const batchKey = autoFormBatchKey.value === '__info__' ? undefined : autoFormBatchKey.value
+    const res = await enqueueAutoSelection(client, lessonId, batchKey)
+    autoFormLessonId.value = ''
+    setNotice(
+      'success',
+      res.created ? '定时选课任务已创建' : '已存在相同的定时选课任务',
+      `教学班 ${lessonId} · ${res.job.message}`,
+    )
+    await loadAutoJobs()
+  } catch (error) {
+    setNotice('danger', '创建定时选课任务失败', extractErrorMessage(error))
+  } finally {
+    autoSubmitting.value = false
+  }
+}
+
+async function handleStartJob(job: AutoSelectionJob): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  autoActionJobId.value = job.id
+  try {
+    await startAutoSelectionJob(client, job.id)
+    setNotice('success', '已启动定时选课任务', `${job.course?.course_name || job.lesson_id} 已恢复调度`)
+    await loadAutoJobs()
+  } catch (error) {
+    setNotice('danger', '启动任务失败', extractErrorMessage(error))
+  } finally {
+    autoActionJobId.value = null
+  }
+}
+
+async function handleStopJob(job: AutoSelectionJob): Promise<void> {
+  const client = clientRef.value
+  if (!client) return
+  autoActionJobId.value = job.id
+  try {
+    await stopAutoSelectionJob(client, job.id)
+    setNotice('info', '已停止定时选课任务', `${job.course?.course_name || job.lesson_id} 已暂停`)
+    await loadAutoJobs()
+  } catch (error) {
+    setNotice('danger', '停止任务失败', extractErrorMessage(error))
+  } finally {
+    autoActionJobId.value = null
+  }
+}
+
+async function confirmDeleteJob(): Promise<void> {
+  const client = clientRef.value
+  const target = deleteTargetJob.value
+  if (!client || !target) return
+  deletingJob.value = true
+  try {
+    await deleteAutoSelectionJob(client, target.id)
+    deleteTargetJob.value = null
+    setNotice('info', '已删除定时选课任务', `教学班 ${target.lesson_id} 已从队列移除`)
+    await loadAutoJobs()
+  } catch (error) {
+    setNotice('danger', '删除任务失败', extractErrorMessage(error))
+  } finally {
+    deletingJob.value = false
+  }
+}
+
+watch(activeViewKey, (nextView) => {
+  if (clientRef.value) {
+    void loadInfoView(nextView)
+  }
+})
+
+watch(activeTab, (tab) => {
+  if (!clientRef.value) return
+  if (tab === 'catalog' && !catalogLoadedOnce.value) {
+    void loadCatalog(true)
+  } else if (tab === 'auto') {
+    void loadAutoJobs()
+  } else if (tab === 'timetable') {
+    void loadTimetable()
+  }
+})
+
+onMounted(async () => {
+  const { connection, dispose } = await connectCourseSelectionBridge((config) => {
+    theme.value = config.theme
+  })
+  disposeBridge = dispose
+  clientRef.value = connection.client
+  standalone.value = connection.standalone
+  standaloneReason.value = connection.reason ?? ''
+  theme.value = connection.theme
+  document.documentElement.dataset.theme = connection.theme
+  initializing.value = false
+
+  if (connection.client) {
+    await Promise.all([loadOverview(), loadInfoView('major-plan'), loadAutoJobs(true)])
+    autoRefreshTimer = window.setInterval(() => {
+      if (!document.hidden && activeTab.value === 'auto' && scheduler.value.active > 0) {
+        void loadAutoJobs(true)
+      }
+    }, 8000)
+  }
+})
+
+onBeforeUnmount(() => {
+  if (autoRefreshTimer !== undefined) {
+    window.clearInterval(autoRefreshTimer)
+  }
+  disposeBridge()
+})
+</script>
+
+<template>
+  <main class="page-shell">
+    <!-- Header -->
+    <header class="top-strip">
+      <div class="page-title-group">
+        <h1 class="page-title">本科选课中心</h1>
+        <p class="page-subtitle">
+          培养方案与已选课程查看、全校开课目录虚拟滚动检索，以及定时选课自动调度队列
+        </p>
+      </div>
+      <div class="toolbar-group">
+        <FcButton v-if="standalone" variant="ghost" size="sm" @click="togglePreviewTheme">
+          切换{{ theme === 'dark' ? '浅色' : '深色' }}主题
+        </FcButton>
+        <FcButton
+          variant="secondary"
+          size="sm"
+          :loading="overviewLoading"
+          :disabled="standalone || initializing"
+          @click="loadOverview"
+        >
+          刷新总览
+        </FcButton>
+      </div>
+    </header>
+
+    <FcBanner v-if="standalone" tone="warning" title="独立预览模式">
+      {{ standaloneReason }}
+    </FcBanner>
+
+    <FcBanner
+      v-if="notice"
+      :tone="notice.tone"
+      :title="notice.title"
+      dismissible
+      @dismiss="notice = null"
+    >
+      {{ notice.text }}
+    </FcBanner>
+
+    <!-- Top Academic Session + Hy2 Proxy Strip -->
+    <section class="status-bar" aria-label="教务会话与代理状态">
+      <div class="status-group">
+        <FcBadge :tone="sessionTone" dot>
+          {{ sessionBadgeLabel }}
+        </FcBadge>
+        <span class="status-text">
+          {{ session.message || '尚未登录本科教务' }}
+          <template v-if="session.checked_at"> · 校验于 {{ formatTime(session.checked_at) }}</template>
+        </span>
+        <div class="toolbar-group">
+          <FcButton
+            variant="primary"
+            size="sm"
+            :loading="authBusy"
+            :disabled="standalone"
+            @click="handleLogin"
+          >
+            登录 / 刷新
+          </FcButton>
+          <FcButton
+            variant="secondary"
+            size="sm"
+            :loading="authBusy"
+            :disabled="standalone || !session.is_saved"
+            @click="handleVerify"
+          >
+            验证
+          </FcButton>
+          <FcButton
+            variant="ghost"
+            size="sm"
+            :disabled="standalone || !session.is_saved"
+            @click="logoutModalOpen = true"
+          >
+            退出
+          </FcButton>
+        </div>
+      </div>
+
+      <!-- Compact Hy2 Proxy Status Chip (ADR-07) -->
+      <div class="hy2-chip" :title="hy2.message">
+        <FcBadge :tone="hy2Tone" size="sm" dot :pulse="hy2.building">
+          {{ hy2BadgeText }}
+        </FcBadge>
+        <span>{{ hy2.message }}</span>
+        <FcButton
+          variant="ghost"
+          size="sm"
+          :loading="hy2Checking"
+          :disabled="standalone"
+          @click="handleCheckHy2"
+        >
+          检测代理
+        </FcButton>
+      </div>
+    </section>
+
+    <!-- 4 Workspace Tabs -->
+    <FcTabs
+      v-model="activeTab"
+      :items="workspaceTabs"
+      variant="underline"
+      aria-label="选课工作区切换"
+    />
+
+    <!-- TAB 1: 选课信息 (info) -->
+    <section v-if="activeTab === 'info'" class="section-stack">
+      <FcCard title="选课信息视图" :subtitle="infoUpdatedAt ? `缓存更新于 ${formatTime(infoUpdatedAt)}` : '尚无选课信息缓存，可先登录并点击刷新选课信息'">
+        <template #actions>
+          <select
+            v-model="selectedBatchKey"
+            class="fc-select"
+            aria-label="选择选课批次"
+            :disabled="standalone || batches.length === 0"
+          >
+            <option value="">默认当前批次</option>
+            <option v-for="batch in batches" :key="batchKeyOf(batch)" :value="batchKeyOf(batch)">
+              {{ batch.label }}{{ batch.is_open ? '（开放中）' : '' }}
+            </option>
+          </select>
+          <FcButton
+            variant="primary"
+            size="sm"
+            :loading="infoRefreshing"
+            :disabled="standalone"
+            @click="handleRefreshInfo"
+          >
+            刷新选课信息
+          </FcButton>
+          <FcButton
+            variant="secondary"
+            size="sm"
+            :loading="infoLoading"
+            :disabled="standalone"
+            @click="loadInfoView(activeViewKey)"
+          >
+            重新加载
+          </FcButton>
+        </template>
+
+        <div class="toolbar" style="margin-bottom: 14px">
+          <div class="view-pills" role="tablist" aria-label="选课信息分类">
+            <button
+              v-for="view in infoViews"
+              :key="view.key"
+              type="button"
+              role="tab"
+              :aria-selected="activeViewKey === view.key ? 'true' : 'false'"
+              class="view-pill"
+              :class="{ 'view-pill--active': activeViewKey === view.key }"
+              @click="activeViewKey = view.key"
+            >
+              <span>{{ view.label }}</span>
+              <span class="view-pill-count fc-tabular">{{ view.count }}</span>
+            </button>
+          </div>
+
+          <div style="min-width: 240px; flex: 0 1 300px">
+            <FcSearchInput
+              v-model="infoSearch"
+              placeholder="筛选当前视图课程 / 教师 / 代码…"
+              :debounce="150"
+            />
+          </div>
+        </div>
+
+        <FcEmptyState
+          v-if="!infoLoading && filteredInfoSections.length === 0"
+          title="当前视图暂无课程"
+          description="请先登录本科教务并点击「刷新选课信息」，或尝试切换其他视图与关键词。"
+        />
+
+        <div v-else class="section-stack">
+          <div v-for="(sec, sIdx) in filteredInfoSections" :key="sec.label || sIdx">
+            <div
+              v-if="sec.label"
+              class="toolbar"
+              style="margin-bottom: 8px; padding: 0 2px"
+            >
+              <strong style="font-size: 14px">{{ sec.label }}</strong>
+              <FcBadge tone="neutral" size="sm">{{ sec.courses.length }} 门</FcBadge>
+            </div>
+
+            <FcDataTable
+              :columns="infoColumns"
+              :rows="sec.courses as InfoTableRow[]"
+              row-key="lesson_id"
+              :virtual="sec.courses.length > 40"
+              :row-height="54"
+              :max-height="460"
+              :loading="infoLoading"
+              empty-text="暂无课程"
+            >
+              <template #cell-course_name="{ row }">
+                <div class="course-cell-title">
+                  <span>{{ asInfoRow(row).course_name || asInfoRow(row).lesson_name || '未命名课程' }}</span>
+                  <FcBadge v-if="asInfoRow(row).course_property" tone="neutral" size="sm">
+                    {{ asInfoRow(row).course_property }}
+                  </FcBadge>
+                </div>
+                <div class="course-cell-sub mono">
+                  {{ asInfoRow(row).course_code || '—' }} · 班号 {{ asInfoRow(row).lesson_code || asInfoRow(row).lesson_id || '—' }}
+                </div>
+              </template>
+
+              <template #cell-time="{ row }">
+                <div class="schedule-text" :title="asInfoRow(row).time">
+                  {{ asInfoRow(row).time || '未公布' }}
+                </div>
+                <div v-if="asInfoRow(row).campus" class="muted">{{ asInfoRow(row).campus }}</div>
+              </template>
+
+              <template #cell-credits="{ row }">
+                <span class="fc-tabular">{{ asInfoRow(row).credits ?? '—' }}</span>
+              </template>
+
+              <template #cell-capacity="{ row }">
+                <span class="fc-tabular">
+                  {{
+                    asInfoRow(row).max_count !== null && asInfoRow(row).selected_count !== null
+                      ? `${asInfoRow(row).selected_count} / ${asInfoRow(row).max_count}`
+                      : '—'
+                  }}
+                </span>
+              </template>
+
+              <template #cell-actions="{ row }">
+                <FcBadge v-if="asInfoRow(row).is_selected" tone="success" size="sm" dot>
+                  已选上
+                </FcBadge>
+                <FcBadge
+                  v-else-if="asInfoRow(row).lesson_id && autoLessonIds.includes(asInfoRow(row).lesson_id!)"
+                  tone="primary"
+                  size="sm"
+                >
+                  已在队列
+                </FcBadge>
+                <FcButton
+                  v-else-if="asInfoRow(row).lesson_id"
+                  variant="secondary"
+                  size="sm"
+                  :loading="queuingLessonId === asInfoRow(row).lesson_id"
+                  :disabled="standalone"
+                  @click="handleQueueFromInfo(asInfoRow(row))"
+                >
+                  加入定时选课
+                </FcButton>
+                <span v-else class="muted">—</span>
+              </template>
+            </FcDataTable>
+          </div>
+        </div>
+      </FcCard>
+    </section>
+
+    <!-- TAB 2: 全校开课目录 (catalog) — Virtual-Scroll Showcase -->
+    <section v-else-if="activeTab === 'catalog'" class="section-stack">
+      <FcCard
+        title="全校开课目录"
+        :subtitle="
+          catalogUpdatedAt
+            ? `快照更新于 ${formatTime(catalogUpdatedAt)} · 当前匹配 ${catalogTotal} 门课程（虚拟滚动表格）`
+            : '点击「刷新开课目录」抓取当前学期全校课程快照'
+        "
+      >
+        <template #actions>
+          <select
+            v-if="catalogFacets.semesters.length > 0"
+            v-model="catalogRefreshSemester"
+            class="fc-select"
+            aria-label="刷新学期"
+            :disabled="standalone || catalogRefreshing"
+          >
+            <option value="">默认学期</option>
+            <option v-for="sem in catalogFacets.semesters" :key="sem.value" :value="sem.value">
+              {{ sem.label }}
+            </option>
+          </select>
+          <FcButton
+            variant="primary"
+            size="sm"
+            :loading="catalogRefreshing"
+            :disabled="standalone"
+            @click="handleRefreshCatalog"
+          >
+            刷新开课目录
+          </FcButton>
+          <FcButton
+            variant="secondary"
+            size="sm"
+            :loading="catalogLoading"
+            :disabled="standalone"
+            @click="loadCatalog(false)"
+          >
+            重新查询
+          </FcButton>
+        </template>
+
+        <!-- Search & Facet Filters -->
+        <div class="filter-grid" style="margin-bottom: 12px">
+          <FcSearchInput
+            v-model="catalogFilters.q"
+            placeholder="搜索课程名、代码、教师、教学班、时间地点…"
+            :debounce="260"
+            :loading="catalogLoading"
+            @search="loadCatalog(true)"
+          />
+
+          <select
+            v-model="catalogFilters.department"
+            class="fc-select"
+            aria-label="按开课学院筛选"
+            :disabled="standalone"
+            @change="loadCatalog(true)"
+          >
+            <option value="">全部学院</option>
+            <option
+              v-for="opt in catalogFacets.departments"
+              :key="opt.value"
+              :value="opt.value"
+            >
+              {{ opt.label }}
+            </option>
+          </select>
+
+          <select
+            v-model="catalogFilters.campus"
+            class="fc-select"
+            aria-label="按校区筛选"
+            :disabled="standalone"
+            @change="loadCatalog(true)"
+          >
+            <option value="">全部校区</option>
+            <option v-for="opt in catalogFacets.campuses" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </option>
+          </select>
+
+          <select
+            v-model="catalogFilters.weekday"
+            class="fc-select"
+            aria-label="按星期筛选"
+            :disabled="standalone"
+            @change="loadCatalog(true)"
+          >
+            <option v-for="w in WEEKDAY_OPTIONS" :key="w.value" :value="w.value">
+              {{ w.label }}
+            </option>
+          </select>
+
+          <FcSwitch
+            v-model="catalogFilters.only_available"
+            label="仅看有余量"
+            :disabled="standalone"
+            @change="loadCatalog(true)"
+          />
+        </div>
+
+        <div class="toolbar" style="margin-bottom: 12px">
+          <div class="toolbar-group">
+            <span class="muted">一键加入队列批次：</span>
+            <select
+              v-model="catalogQueueBatchKey"
+              class="fc-select"
+              style="height: 30px; font-size: 12px"
+              aria-label="目录一键加入定时选课批次"
+              :disabled="standalone"
+            >
+              <option value="pending">等待正式选课批次</option>
+              <option v-for="batch in batches" :key="batchKeyOf(batch)" :value="batchKeyOf(batch)">
+                {{ batch.label }}
+              </option>
+            </select>
+          </div>
+          <FcButton variant="ghost" size="sm" :disabled="standalone" @click="resetCatalogFilters">
+            清空筛选条件
+          </FcButton>
+        </div>
+
+        <!-- Virtual-Scroll FcDataTable -->
+        <FcDataTable
+          :columns="catalogColumns"
+          :rows="catalogItems"
+          row-key="lesson_id"
+          :virtual="true"
+          :row-height="58"
+          :max-height="520"
+          :sort-key="catalogFilters.sort_by"
+          :sort-dir="catalogFilters.sort_dir as FcSortDirection"
+          :loading="catalogLoading"
+          striped
+          empty-text="未找到匹配的开课记录，可清空筛选条件或先刷新全校开课目录"
+          @sort-change="handleCatalogSortChange"
+        >
+          <template #cell-course_name="{ row }">
+            <div class="course-cell-title">
+              <span>{{ asCatalogRow(row).course_name || asCatalogRow(row).lesson_name || '未命名课程' }}</span>
+              <FcBadge v-if="asCatalogRow(row).is_selected" tone="success" size="sm">已选</FcBadge>
+              <FcBadge
+                v-if="(asCatalogRow(row).matched_targets?.length ?? 0) > 0"
+                tone="warning"
+                size="sm"
+              >
+                命中关注
+              </FcBadge>
+            </div>
+            <div class="course-cell-sub mono">
+              #{{ asCatalogRow(row).lesson_id }} · {{ asCatalogRow(row).course_code || '—' }} · {{ asCatalogRow(row).lesson_code || '—' }}
+            </div>
+          </template>
+
+          <template #cell-teachers="{ row }">
+            <span>{{ asCatalogRow(row).teachers || '未公布' }}</span>
+          </template>
+
+          <template #cell-department="{ row }">
+            <span>{{ asCatalogRow(row).department || '—' }}</span>
+          </template>
+
+          <template #cell-time="{ row }">
+            <div class="schedule-text" :title="asCatalogRow(row).time">
+              {{ asCatalogRow(row).time || '未公布' }}
+            </div>
+            <div v-if="asCatalogRow(row).campus" class="muted">{{ asCatalogRow(row).campus }}</div>
+          </template>
+
+          <template #cell-credits="{ row }">
+            <span class="fc-tabular">{{ asCatalogRow(row).credits ?? '—' }}</span>
+          </template>
+
+          <template #cell-available_count="{ row }">
+            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 2px">
+              <FcBadge
+                :tone="
+                  (asCatalogRow(row).available_count ?? 0) > 0
+                    ? 'success'
+                    : asCatalogRow(row).is_full
+                      ? 'danger'
+                      : 'neutral'
+                "
+                size="sm"
+              >
+                余 {{ asCatalogRow(row).available_count ?? '—' }}
+              </FcBadge>
+              <span class="muted fc-tabular">
+                {{ asCatalogRow(row).selected_count ?? '—' }}/{{ asCatalogRow(row).max_count ?? '—' }}
+              </span>
+            </div>
+          </template>
+
+          <template #cell-actions="{ row }">
+            <FcBadge
+              v-if="autoLessonIds.includes(asCatalogRow(row).lesson_id)"
+              tone="primary"
+              size="sm"
+            >
+              已在队列
+            </FcBadge>
+            <FcButton
+              v-else
+              variant="secondary"
+              size="sm"
+              :loading="queuingLessonId === asCatalogRow(row).lesson_id"
+              :disabled="standalone || Boolean(asCatalogRow(row).is_selected)"
+              @click="handleQueueFromCatalog(asCatalogRow(row))"
+            >
+              加入定时选课
+            </FcButton>
+          </template>
+        </FcDataTable>
+
+        <!-- Server-Side Pagination Controls -->
+        <div class="pagination-bar">
+          <span class="fc-tabular">
+            共 {{ catalogTotal }} 门课程 · 第 {{ catalogFilters.page }} / {{ catalogPages }} 页（每页 {{ catalogFilters.page_size }} 条）
+          </span>
+          <div class="toolbar-group">
+            <FcButton
+              variant="secondary"
+              size="sm"
+              :disabled="standalone || catalogLoading || catalogFilters.page <= 1"
+              @click="catalogFilters.page -= 1; loadCatalog(false)"
+            >
+              上一页
+            </FcButton>
+            <FcButton
+              variant="secondary"
+              size="sm"
+              :disabled="standalone || catalogLoading || catalogFilters.page >= catalogPages"
+              @click="catalogFilters.page += 1; loadCatalog(false)"
+            >
+              下一页
+            </FcButton>
+          </div>
+        </div>
+      </FcCard>
+    </section>
+
+    <!-- TAB 3: 定时选课队列 (auto) -->
+    <section v-else-if="activeTab === 'auto'" class="section-stack">
+      <section class="stats-grid" aria-label="定时选课调度状态">
+        <FcStatCard
+          label="调度器状态"
+          :value="scheduler.running ? '运行中' : '未运行'"
+          :hint="scheduler.running ? '后台自动轮询待选任务' : '等待桌面端调度线程'"
+          :tone="scheduler.running ? 'success' : 'neutral'"
+        />
+        <FcStatCard
+          label="进行中任务"
+          :value="scheduler.active"
+          hint="等待开放 / 监测空位 / 重试中"
+          :tone="scheduler.active > 0 ? 'primary' : 'neutral'"
+        />
+        <FcStatCard
+          label="队列总任务数"
+          :value="scheduler.total"
+          hint="包含已完成、已停止与历史任务"
+          tone="neutral"
+        />
+      </section>
+
+      <FcCard title="添加定时选课任务" subtitle="选择选课批次并输入教学班 ID（lesson_id），或直接在选课信息 / 开课目录中一键加入">
+        <form class="enqueue-form" @submit.prevent="handleManualEnqueue">
+          <div class="field">
+            <label class="field-label" for="auto-batch">目标选课批次</label>
+            <select
+              id="auto-batch"
+              v-model="autoFormBatchKey"
+              class="fc-select"
+              :disabled="standalone || autoSubmitting"
+            >
+              <option value="pending">等待正式选课批次（从目录匹配）</option>
+              <option value="__info__">使用当前缓存选课批次（从选课信息匹配）</option>
+              <option v-for="batch in batches" :key="batchKeyOf(batch)" :value="batchKeyOf(batch)">
+                {{ batch.label }}{{ batch.start_at ? ` · ${batch.start_at}` : '' }}
+              </option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="auto-lesson-id">教学班 ID（lesson_id）</label>
+            <input
+              id="auto-lesson-id"
+              v-model="autoFormLessonId"
+              class="fc-input mono"
+              type="number"
+              min="1"
+              step="1"
+              placeholder="例如 104857"
+              :disabled="standalone || autoSubmitting"
+              required
+            />
+          </div>
+
+          <FcButton
+            type="submit"
+            variant="primary"
+            :loading="autoSubmitting"
+            :disabled="standalone"
+          >
+            加入定时队列
+          </FcButton>
+        </form>
+      </FcCard>
+
+      <FcCard title="任务队列列表" subtitle="任务停止后可重新启动或删除；保持桌面端运行即可在开抢或出现空位时自动尝试">
+        <template #actions>
+          <FcButton
+            variant="secondary"
+            size="sm"
+            :loading="autoLoading"
+            :disabled="standalone"
+            @click="loadAutoJobs(false)"
+          >
+            刷新队列
+          </FcButton>
+        </template>
+
+        <FcEmptyState
+          v-if="!autoLoading && autoJobs.length === 0"
+          title="暂无定时选课任务"
+          description="可在「选课信息」或「全校开课目录」中点击「加入定时选课」，或使用上方表单手动添加。"
+        />
+
+        <div v-else class="job-list">
+          <article v-for="job in autoJobs" :key="job.id" class="job-card">
+            <div class="job-card-head">
+              <div>
+                <h3 class="job-title">
+                  {{ job.course?.course_name || job.course?.lesson_name || `教学班 #${job.lesson_id}` }}
+                </h3>
+                <div class="muted mono">
+                  lesson_id: {{ job.lesson_id }}
+                  <template v-if="job.course?.lesson_code"> · {{ job.course.lesson_code }}</template>
+                </div>
+              </div>
+              <FcBadge :tone="jobStatusTone(job.status)" dot :pulse="Boolean(job.is_active)">
+                {{ job.status_label || job.status }}
+              </FcBadge>
+            </div>
+
+            <div class="job-meta">
+              <span>批次：{{ job.batch_label }}</span>
+              <span v-if="job.course?.teachers">教师：{{ job.course.teachers }}</span>
+              <span v-if="job.start_at || job.end_at">
+                窗口：{{ job.start_at || '—' }} ~ {{ job.end_at || '—' }}
+              </span>
+              <span v-if="job.max_count !== null" class="fc-tabular">
+                人数：{{ job.last_selected_count ?? '—' }}/{{ job.max_count }}
+              </span>
+              <span class="fc-tabular">
+                尝试 {{ job.attempts }} 次 · 监测 {{ job.capacity_checks }} 次
+              </span>
+            </div>
+
+            <div class="job-message">
+              {{ job.message }}
+            </div>
+
+            <div class="job-footer">
+              <span class="muted">
+                下次执行：{{ formatTime(job.next_attempt_at) }}
+              </span>
+              <div class="toolbar-group">
+                <FcButton
+                  v-if="job.status === 'cancelled' || job.status === 'failed'"
+                  variant="primary"
+                  size="sm"
+                  :loading="autoActionJobId === job.id"
+                  :disabled="standalone"
+                  @click="handleStartJob(job)"
+                >
+                  启动
+                </FcButton>
+                <FcButton
+                  v-if="job.is_active"
+                  variant="secondary"
+                  size="sm"
+                  :loading="autoActionJobId === job.id"
+                  :disabled="standalone"
+                  @click="handleStopJob(job)"
+                >
+                  停止
+                </FcButton>
+                <FcButton
+                  v-if="!job.is_active"
+                  variant="danger"
+                  size="sm"
+                  :disabled="standalone"
+                  @click="deleteTargetJob = job"
+                >
+                  删除
+                </FcButton>
+              </div>
+            </div>
+          </article>
+        </div>
+      </FcCard>
+    </section>
+
+    <!-- TAB 4: 已选课表 (timetable) -->
+    <section v-else class="section-stack">
+      <section class="stats-grid">
+        <FcStatCard
+          label="已选课程数"
+          :value="selectedCourses.length"
+          hint="来自当前缓存的「已选课程」视图"
+          tone="success"
+        />
+        <FcStatCard
+          label="已选总学分"
+          :value="totalSelectedCredits"
+          hint="按已公布学分汇总"
+          tone="primary"
+        />
+        <FcStatCard
+          label="已公布上课安排"
+          :value="timetableItems.length"
+          hint="含明确上课时间与地点的条目"
+          tone="neutral"
+        />
+      </section>
+
+      <FcCard title="已选课程时间安排" subtitle="支持按星期快速过滤，核对选课时间分布">
+        <template #actions>
+          <select
+            v-model="timetableWeekday"
+            class="fc-select"
+            aria-label="按星期筛选课表"
+          >
+            <option v-for="w in WEEKDAY_OPTIONS" :key="w.value" :value="w.value">
+              {{ w.label }}
+            </option>
+          </select>
+          <FcButton
+            variant="secondary"
+            size="sm"
+            :loading="timetableLoading"
+            :disabled="standalone"
+            @click="loadTimetable"
+          >
+            刷新课表
+          </FcButton>
+        </template>
+
+        <FcEmptyState
+          v-if="!timetableLoading && filteredTimetable.length === 0"
+          title="暂无已选课表记录"
+          description="请先在「选课信息」中刷新课程数据，或切换星期筛选条件。"
+        />
+
+        <div v-else class="timetable-grid">
+          <article
+            v-for="(item, idx) in filteredTimetable"
+            :key="item.lesson_id ?? idx"
+            class="timetable-card"
+          >
+            <div class="course-cell-title">
+              <span>{{ item.course_name || `教学班 #${item.lesson_id}` }}</span>
+              <FcBadge v-if="item.campus" tone="primary" size="sm">{{ item.campus }}</FcBadge>
+            </div>
+            <div class="schedule-text">{{ item.time }}</div>
+            <div v-if="item.lesson_id" class="muted mono">lesson_id: {{ item.lesson_id }}</div>
+          </article>
+        </div>
+      </FcCard>
+    </section>
+
+    <!-- Logout Confirm Modal -->
+    <FcModal
+      v-model:open="logoutModalOpen"
+      title="确认退出本科教务登录"
+      subtitle="退出后将清除本机保存的本科教务登录态，正在运行的定时选课任务将等待重新登录。"
+      :width="440"
+    >
+      <p style="margin: 0; font-size: 14px; color: var(--text-soft)">
+        确定要退出当前本科教务会话吗？
+      </p>
+      <template #footer>
+        <FcButton variant="ghost" :disabled="authBusy" @click="logoutModalOpen = false">取消</FcButton>
+        <FcButton variant="danger" :loading="authBusy" @click="confirmLogout">确认退出</FcButton>
+      </template>
+    </FcModal>
+
+    <!-- Delete Auto-Selection Job Confirm Modal -->
+    <FcModal
+      :open="deleteTargetJob !== null"
+      title="确认删除定时选课任务"
+      subtitle="删除后不可恢复，如需再次抢课需重新加入队列。"
+      :width="440"
+      @update:open="(open) => { if (!open) deleteTargetJob = null }"
+    >
+      <p v-if="deleteTargetJob" style="margin: 0; font-size: 14px; color: var(--text-soft)">
+        确定删除
+        <strong>{{ deleteTargetJob.course?.course_name || `教学班 #${deleteTargetJob.lesson_id}` }}</strong>
+        （批次：{{ deleteTargetJob.batch_label }}）吗？
+      </p>
+      <template #footer>
+        <FcButton variant="ghost" :disabled="deletingJob" @click="deleteTargetJob = null">
+          取消
+        </FcButton>
+        <FcButton variant="danger" :loading="deletingJob" @click="confirmDeleteJob">
+          确认删除
+        </FcButton>
+      </template>
+    </FcModal>
+  </main>
+</template>

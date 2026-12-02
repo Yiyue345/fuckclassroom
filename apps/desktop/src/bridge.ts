@@ -171,6 +171,7 @@ export type PluginStatusRow = {
   current_enabled: boolean
   desired_enabled: boolean
   restart_required: boolean
+  sidecar_restart_required?: boolean
   locked: boolean
   dependencies: PluginDependencyStatus[]
   missing_required_dependencies: PluginDependencyStatus[]
@@ -206,6 +207,7 @@ export type PluginsOverview = {
   hot_reload_available: boolean
   reload_status: PluginReloadStatus
   restart_required: boolean
+  sidecar_restart_required?: boolean
 }
 
 export type PluginEnabledResponse = PluginsOverview & {
@@ -250,6 +252,7 @@ export type RegistryPluginRow = {
   signed: boolean
   required_plugins: string[]
   missing_plugin_dependencies: string[]
+  ui_support?: 'desktop' | 'headless_only' | 'web' | 'none' | string
 }
 
 export type RegistryCatalogResponse = {
@@ -397,6 +400,196 @@ export type CredentialsMutationResponse = {
 
 export type AuthChallengeResponse = {
   challenge: AuthChallenge | null
+}
+
+/* Phase 3: Multi-Plugin UI Extensions, Child WebView Pool & Native Popup Menu */
+
+export type PluginNavItem = {
+  id: string
+  label: string
+  icon?: string
+  route?: string
+  plugin_id: string
+}
+
+export type PluginMicroSlot = {
+  id: string
+  slot: string
+  label: string
+  rpc_method: string
+  icon?: string
+  confirm?: string
+  plugin_id: string
+}
+
+export type PluginPageInfo = {
+  entry: string
+  keep_alive: boolean
+  media_capabilities?: string[]
+  plugin_id: string
+}
+
+export type PluginSettingsSection = {
+  id: string
+  label: string
+  fields?: Array<Record<string, unknown>>
+  plugin_id: string
+}
+
+export type UiExtensionsResponse = {
+  nav_items: PluginNavItem[]
+  micro_slots: Record<string, PluginMicroSlot[]>
+  pages: PluginPageInfo[]
+  settings_sections: PluginSettingsSection[]
+}
+
+export type PluginViewSessionResponse = {
+  plugin_id: string
+  runtime_generation: number
+  plugin_ui_url: string
+  scoped_plugin_token: string
+  view_id: string
+  keep_alive: boolean
+}
+
+export type MicroSlotInvokeResponse = {
+  ok: boolean
+  plugin_id: string
+  slot_id: string
+  method: string
+  result: unknown
+}
+
+export type PluginViewSnapshot = {
+  pluginId: string
+  label: string
+  keepAlive: boolean
+  visible: boolean
+}
+
+export type PluginViewPoolSnapshot = {
+  maxCached: number
+  activePluginId: string | null
+  globalOverlayHidden: boolean
+  views: PluginViewSnapshot[]
+}
+
+export type PluginViewBounds = {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type PopupMenuItem = {
+  id: string
+  label: string
+  enabled?: boolean
+  checked?: boolean
+  separator?: boolean
+}
+
+export type PopupMenuSelectedPayload = {
+  id: string
+}
+
+/* Phase 5: Ed25519 In-App Updater */
+
+export type UpdaterPhase =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'up_to_date'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'unconfigured'
+  | 'error'
+
+export type UpdaterStatus = {
+  state: UpdaterPhase | string
+  configured: boolean
+  currentVersion: string
+  availableVersion: string | null
+  notes: string | null
+  pubDate: string | null
+  downloadedBytes: number
+  totalBytes: number | null
+  readyToInstall: boolean
+  error: string | null
+}
+
+/* Phase 6: 0.2.0 -> 0.3.0 Lossless Data Migration */
+
+export type MigrationReceiptState = 'in_progress' | 'complete' | 'rolling_back' | 'rolled_back'
+
+export type MigrationReceiptSummary = {
+  version: 1
+  source_root: string
+  target_root: string
+  state: MigrationReceiptState
+  file_count: number
+  directory_count: number
+}
+
+export type MigrationStatusResponse = {
+  has_receipt: boolean
+  receipt_path: string
+  receipt: MigrationReceiptSummary | null
+  active_task: TaskRecord | null
+  target_root: string
+  paths: RuntimeInfo['paths']
+}
+
+export type MigrationPlanRequest = {
+  source_dir: string
+  overwrite?: boolean
+}
+
+export type MigrationAction = 'copy' | 'skip' | 'conflict' | 'overwrite'
+
+export type MigrationFile = {
+  source: string
+  target: string
+  size: number
+  sha256: string
+  action: MigrationAction
+  previous_sha256: string | null
+}
+
+export type MigrationPluginNote = {
+  path: string
+  compatible: boolean
+  detail: string
+}
+
+export type MigrationPlanResponse = {
+  source_root: string
+  target_root: string
+  file_count: number
+  directory_count: number
+  total_bytes: number
+  files: MigrationFile[]
+  directories: string[]
+  conflicts: MigrationFile[]
+  plugin_notes: MigrationPluginNote[]
+  skipped_legacy_plugins: MigrationPluginNote[]
+  estimated_actions: Record<MigrationAction, number>
+}
+
+export type MigrationRunRequest = MigrationPlanRequest
+
+export type MigrationRunResponse = {
+  ok: true
+  task: TaskRecord
+  already_running: boolean
+}
+
+export type MigrationRollbackRequest = { receipt_path?: string | null } | null
+
+export type MigrationRollbackResponse = {
+  ok: true
+  result: { rolled_back_files: number }
 }
 
 export const HELLO_PLUGIN = 'hello-desktop'

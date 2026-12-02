@@ -2,19 +2,26 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { VNode } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
+import type { PluginNavItem, PopupMenuItem } from './bridge'
 import AuthChallengeModal from './components/AuthChallengeModal.vue'
 import BootstrapScreen from './components/BootstrapScreen.vue'
+import MicroSlotBar from './components/MicroSlotBar.vue'
+import UpdaterBanner from './components/UpdaterBanner.vue'
 import { useAccountsStore } from './stores/accounts'
+import { usePluginHostStore } from './stores/pluginHost'
 import { usePluginsStore } from './stores/plugins'
 import { useRuntimeStore } from './stores/runtime'
 import { useSettingsStore } from './stores/settings'
 import { useTasksStore } from './stores/tasks'
+import { useUpdaterStore } from './stores/updater'
 
 const runtime = useRuntimeStore()
 const tasks = useTasksStore()
 const plugins = usePluginsStore()
+const pluginHost = usePluginHostStore()
 const settings = useSettingsStore()
 const accounts = useAccountsStore()
+const updater = useUpdaterStore()
 const route = useRoute()
 
 type NavItem = {
@@ -81,13 +88,103 @@ const diagnosticNav: NavItem[] = [
 const diagnosticsOpen = ref(false)
 const allNav = [...primaryNav, ...diagnosticNav]
 
+const isPluginHostRoute = computed(() => route.path.startsWith('/plugin/'))
+
+const activePluginId = computed(() =>
+  isPluginHostRoute.value ? String(route.params.pluginId ?? '').trim() : '',
+)
+
 const currentNav = computed(() => {
+  if (isPluginHostRoute.value && activePluginId.value) {
+    const id = activePluginId.value
+    const navMatch = pluginHost.navItems.find((item) => item.plugin_id === id)
+    const pluginMatch = plugins.plugins.find((item) => item.id === id)
+    return {
+      url: route.path,
+      label: pluginMatch?.name || navMatch?.label || id,
+      subtitle: pluginMatch?.description || `独立沙箱隔离插件视图 · ${id}`,
+    }
+  }
   const matched = allNav.find((item) => route.path.startsWith(item.url))
   if (matched && diagnosticNav.some((item) => item.url === matched.url)) {
     diagnosticsOpen.value = true
   }
   return matched ?? primaryNav[0]
 })
+
+function pluginNavTarget(item: PluginNavItem): string {
+  if (pluginHost.hasPage(item.plugin_id)) {
+    return `/plugin/${item.plugin_id}`
+  }
+  if (item.route && item.route.startsWith('/')) {
+    return item.route
+  }
+  return '/plugins'
+}
+
+function isPluginNavCached(pluginId: string): boolean {
+  return Boolean(pluginHost.getViewSnapshot(pluginId))
+}
+
+function isPluginNavKeepAlive(pluginId: string): boolean {
+  return Boolean(pluginHost.getViewSnapshot(pluginId)?.keepAlive)
+}
+
+async function openQuickActionsMenu(event: MouseEvent) {
+  const target = event.currentTarget as HTMLElement | null
+  const rect = target?.getBoundingClientRect()
+  const position = rect
+    ? { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }
+    : undefined
+
+  const items: PopupMenuItem[] = [
+    {
+      id: 'check_update',
+      label: updater.isReadyToInstall
+        ? `重启并安装更新 (v${updater.status.availableVersion})`
+        : updater.isConfigured
+          ? '检查应用更新'
+          : '检查应用更新（开发构建未配置）',
+    },
+    {
+      id: 'restart_sidecar',
+      label: '重启后台服务',
+    },
+    { id: '', label: '', separator: true },
+    {
+      id: 'open_data_dir',
+      label: '打开数据目录',
+    },
+    {
+      id: 'open_logs_dir',
+      label: '打开日志目录',
+    },
+    { id: '', label: '', separator: true },
+    {
+      id: 'toggle_theme',
+      label: runtime.theme === 'dark' ? '切换为浅色主题' : '切换为深色主题',
+    },
+  ]
+
+  const selected = await runtime.showNativePopupMenu(items, position)
+  if (!selected) return
+
+  if (selected === 'check_update') {
+    if (updater.isReadyToInstall) {
+      void updater.requestInstallUpdate()
+    } else {
+      void updater.checkForUpdates()
+    }
+  } else if (selected === 'restart_sidecar') {
+    void runtime.restartSidecar()
+  } else if (selected === 'open_data_dir') {
+    void runtime.openManagedDir('data')
+  } else if (selected === 'open_logs_dir') {
+    void runtime.openManagedDir('logs')
+  } else if (selected === 'toggle_theme') {
+    runtime.setTheme(runtime.theme === 'dark' ? 'light' : 'dark')
+  }
+}
 
 const runtimeStatusText = computed(() => {
   if (runtime.ready) return 'Sidecar 在线'
@@ -97,9 +194,11 @@ const runtimeStatusText = computed(() => {
 
 onMounted(() => {
   void runtime.init()
+  void updater.init()
 })
 
 onUnmounted(() => {
+  updater.dispose()
   runtime.dispose()
 })
 </script>
@@ -118,7 +217,7 @@ onUnmounted(() => {
         </div>
         <div class="brand-meta">
           <strong>FuckClassroom</strong>
-          <span>桌面工作台 · v{{ runtime.runtimeInfo?.app_version ?? '0.3' }}</span>
+          <span>桌面工作台 · v{{ runtime.runtimeInfo?.app_version ?? updater.status.currentVersion ?? '0.3' }}</span>
         </div>
       </div>
 
@@ -143,7 +242,7 @@ onUnmounted(() => {
             </svg>
             <svg v-else-if="item.icon === 'settings'" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
             <svg v-else viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="8" r="4" />
@@ -164,6 +263,36 @@ onUnmounted(() => {
             1
           </span>
         </RouterLink>
+
+        <template v-if="pluginHost.navItems.length">
+          <div class="rail-divider" />
+          <div class="rail-section-label">业务插件</div>
+          <RouterLink
+            v-for="item in pluginHost.navItems"
+            :key="`${item.plugin_id}:${item.id}`"
+            :to="pluginNavTarget(item)"
+            class="rail-link"
+          >
+            <span class="rail-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="3" />
+                <path d="M3 9h18" />
+                <path d="M9 21V9" />
+              </svg>
+            </span>
+            <span class="rail-label">{{ item.label }}</span>
+            <span
+              v-if="isPluginNavKeepAlive(item.plugin_id)"
+              class="rail-live-dot keep-alive"
+              title="后台保活运行中"
+            />
+            <span
+              v-else-if="isPluginNavCached(item.plugin_id)"
+              class="rail-live-dot"
+              title="已缓存在视图池中"
+            />
+          </RouterLink>
+        </template>
 
         <div class="rail-divider" />
 
@@ -238,6 +367,8 @@ onUnmounted(() => {
         </div>
 
         <div class="stage-utilities">
+          <MicroSlotBar slot-name="topbar.actions" compact />
+
           <div v-if="runtime.toasts.length" class="topbar-toasts" aria-live="polite">
             <button
               v-for="toast in runtime.toasts"
@@ -264,10 +395,10 @@ onUnmounted(() => {
           <button
             type="button"
             class="btn-subtle"
-            title="在资源管理器中打开日志目录"
-            @click="runtime.openManagedDir('logs')"
+            title="打开原生桌面快捷操作菜单（在插件子 WebView 上方亦可无遮挡显示）"
+            @click="openQuickActionsMenu"
           >
-            日志目录
+            快捷操作 ▾
           </button>
 
           <div class="theme-toggle" role="group" aria-label="界面主题">
@@ -293,7 +424,32 @@ onUnmounted(() => {
         </div>
       </header>
 
-      <main class="stage-content">
+      <!-- Global non-overlapping banners positioned above stage-content -->
+      <div
+        v-if="plugins.sidecarRestartRequired"
+        class="shell-alert-banner tone-amber"
+        role="status"
+      >
+        <div class="shell-banner-main">
+          <div class="shell-banner-text">
+            <strong>检测到已加载的原生扩展被更新，重启后台服务后生效</strong>
+            <span>为避免旧版原生二进制模块残留，请重启本地 Sidecar 完成切换。</span>
+          </div>
+        </div>
+        <div class="shell-banner-actions">
+          <button
+            type="button"
+            class="primary btn-compact"
+            @click="runtime.restartSidecar()"
+          >
+            立即重启后端
+          </button>
+        </div>
+      </div>
+
+      <UpdaterBanner mode="banner" />
+
+      <main class="stage-content" :class="{ 'is-plugin-host': isPluginHostRoute }">
         <RouterView v-slot="{ Component }: { Component: VNode }">
           <KeepAlive include="IsolationLab">
             <component :is="Component" />

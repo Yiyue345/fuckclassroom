@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import hashlib
 import importlib
 import importlib.util
-import importlib.metadata
 import json
 import logging
 import os
@@ -11,37 +9,21 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import uuid
-import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Iterable, Mapping
-
-from packaging.requirements import InvalidRequirement, Requirement
-from packaging.specifiers import InvalidSpecifier, SpecifierSet
-from packaging.version import InvalidVersion, Version
+from typing import TYPE_CHECKING, Iterable, Mapping
 
 from .. import __version__ as APP_VERSION
-from ..auth import browser_launcher
 from ..core.config import PROJECT_ROOT, AppConfig
 from ..core.plugins import PLUGIN_API_VERSION, PluginSpec
-from .dependency_resolver import (
-    JointConstraints,
-    add_constraint,
-    check_joint_constraints,
-    collect_joint_constraints,
-    detect_loaded_native_extensions,
-    loaded_native_files_changed,
-    native_distribution_state,
-    snapshot_loaded_native_files,
-    write_joint_constraints,
-)
-from .installer import PackageInstallerStrategy
 from .rpc import PLUGIN_RPC_API_VERSION
+
+if TYPE_CHECKING:
+    from .dependency_resolver import JointConstraints
 
 
 logger = logging.getLogger(__name__)
@@ -103,6 +85,8 @@ class DependencySpec:
         if self.label:
             return self.label
         if self.requirement:
+            from packaging.requirements import InvalidRequirement, Requirement
+
             try:
                 return Requirement(self.requirement).name
             except InvalidRequirement:
@@ -168,6 +152,8 @@ class PluginManager:
 
     @property
     def sidecar_restart_required_plugins(self) -> frozenset[str]:
+        if not _SIDECAR_RESTART_REQUIRED:
+            return frozenset()
         return frozenset(_SIDECAR_RESTART_REQUIRED.get(self.config.data_dir.resolve(), ()))
 
     @property
@@ -213,6 +199,9 @@ class PluginManager:
         return {item.id: item for item in self.descriptors()}
 
     def desired_enabled(self) -> set[str]:
+        return self._desired_enabled(self.descriptor_map())
+
+    def _desired_enabled(self, descriptors: dict[str, PluginDescriptor]) -> set[str]:
         strict = False
         if self._runtime_override is not None:
             selected = set(self._runtime_override)
@@ -227,12 +216,11 @@ class PluginManager:
                 }
                 strict = True
             else:
-                descriptors = self.descriptor_map()
                 raw_selected = self._load_selected()
                 selected = self._normalize_selected(raw_selected, descriptors)
                 if selected != raw_selected:
                     self._save_selected(selected)
-        return self._expand_dependencies(selected, allow_missing=not strict)
+        return self._expand_dependencies(selected, descriptors, allow_missing=not strict)
 
     def configured_selected(self) -> set[str]:
         descriptors = self.descriptor_map()
@@ -249,12 +237,12 @@ class PluginManager:
             raise PluginManagerError(f"插件不存在：{plugin_id}")
         selected = self._normalize_selected(self._load_selected(), descriptors)
         selected.add(plugin_id)
-        desired = self._expand_dependencies(selected, allow_missing=True)
+        desired = self._expand_dependencies(selected, descriptors, allow_missing=True)
         # Only validate the plugin requested by this operation and its actual
         # dependency chain. Unrelated configured plugins may be unavailable
         # because of their own missing dependencies and must not block this
         # enable request.
-        validation_ids = self._expand_dependencies({plugin_id})
+        validation_ids = self._expand_dependencies({plugin_id}, descriptors)
         self._validate_descriptor_dependency_graph(
             {
                 enabled_id: descriptors[enabled_id]
@@ -292,7 +280,7 @@ class PluginManager:
             raise PluginManagerError(f"插件不存在：{plugin_id}")
         selected = self._normalize_selected(self._load_selected(), descriptors)
         selected.difference_update(self._dependent_closure(plugin_id, descriptors))
-        desired = self._expand_dependencies(selected, allow_missing=True)
+        desired = self._expand_dependencies(selected, descriptors, allow_missing=True)
         self._save_selected(selected)
         return desired
 
@@ -315,7 +303,9 @@ class PluginManager:
             raise PluginManagerError("插件路径不存在")
 
         self.plugin_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="fuckclassroom-plugin-") as temp_dir:
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory(prefix="fuckclassroom-plugin-") as temp_dir:
             temporary = Path(temp_dir)
             if source.is_dir():
                 root = self._locate_manifest_root(source)
@@ -541,7 +531,7 @@ class PluginManager:
             )
 
         selected = self._normalize_selected(self._load_selected(), descriptors)
-        if plugin_id in self._expand_dependencies(selected, allow_missing=True):
+        if plugin_id in self._expand_dependencies(selected, descriptors, allow_missing=True):
             raise PluginManagerError("插件仍被配置为启用，请先禁用")
 
         destination = self.plugin_dir / plugin_id
@@ -617,6 +607,9 @@ class PluginManager:
         app_version_satisfied = True
         app_version_message = ""
         if descriptor.app_requires:
+            from packaging.specifiers import InvalidSpecifier, SpecifierSet
+            from packaging.version import InvalidVersion, Version
+
             try:
                 app_spec = SpecifierSet(descriptor.app_requires)
                 current_version = Version(APP_VERSION)
@@ -785,6 +778,20 @@ class PluginManager:
     ) -> list[DependencySpec]:
         if not required and not optional:
             return []
+        from tempfile import TemporaryDirectory
+
+        from .dependency_resolver import (
+            add_constraint,
+            check_joint_constraints,
+            collect_joint_constraints,
+            detect_loaded_native_extensions,
+            loaded_native_files_changed,
+            native_distribution_state,
+            snapshot_loaded_native_files,
+            write_joint_constraints,
+        )
+        from .installer import PackageInstallerStrategy
+
         try:
             constraints = collect_joint_constraints(
                 PROJECT_ROOT / "requirements" / "core.txt",
@@ -804,7 +811,7 @@ class PluginManager:
         installer = PackageInstallerStrategy(self.config)
         installed_now: list[DependencySpec] = []
         restart_logged = False
-        with tempfile.TemporaryDirectory(prefix="fuckclassroom-constraints-") as temp:
+        with TemporaryDirectory(prefix="fuckclassroom-constraints-") as temp:
             directory = Path(temp)
             joint_file = write_joint_constraints(directory / "joint.txt", constraints)
             batches = []
@@ -888,6 +895,10 @@ class PluginManager:
     def _add_install_target_constraint(
         constraints: JointConstraints, plugin_id: str, dependency: DependencySpec,
     ) -> None:
+        from packaging.requirements import InvalidRequirement
+
+        from .dependency_resolver import add_constraint
+
         if dependency.install_target and dependency.install_target != dependency.requirement:
             try:
                 add_constraint(constraints, plugin_id, dependency.install_target)
@@ -917,6 +928,8 @@ class PluginManager:
             or os.getenv("FC_BROWSER_CHANNEL", "auto").strip().lower() == "chromium"
         ):
             return False
+        from ..auth import browser_launcher
+
         detected = browser_launcher.detect_system_chromium_browser()
         if detected is None:
             return False
@@ -1006,6 +1019,11 @@ class PluginManager:
         version = ""
         version_ok = True
         if dependency.requirement:
+            from importlib import metadata
+
+            from packaging.requirements import InvalidRequirement, Requirement
+            from packaging.version import InvalidVersion, Version
+
             try:
                 parsed = Requirement(dependency.requirement)
                 if parsed.marker is not None and not parsed.marker.evaluate():
@@ -1019,8 +1037,8 @@ class PluginManager:
                         "skipped": True,
                     }
                 try:
-                    version = importlib.metadata.version(parsed.name)
-                except importlib.metadata.PackageNotFoundError:
+                    version = metadata.version(parsed.name)
+                except metadata.PackageNotFoundError:
                     version = ""
                 if module_available and version and parsed.specifier:
                     try:
@@ -1046,18 +1064,19 @@ class PluginManager:
 
     def status_rows(self, current_enabled: Iterable[str]) -> list[dict[str, object]]:
         current = set(current_enabled)
-        desired = self.desired_enabled()
         descriptor_map = self.descriptor_map()
+        desired = self._desired_enabled(descriptor_map)
         sidecar_restart_required = self.sidecar_restart_required_plugins
         rows: list[dict[str, object]] = []
+        dependents_by_id: dict[str, set[str]] = {}
+        for descriptor in descriptor_map.values():
+            for dependency in descriptor.requires:
+                dependents_by_id.setdefault(dependency, set()).add(descriptor.id)
         for item in descriptor_map.values():
-            dependents = sorted(
-                other.id for other in descriptor_map.values() if item.id in other.requires
-            )
             missing_plugin_dependencies = sorted(
                 dependency for dependency in item.requires if dependency not in descriptor_map
             )
-            dependencies = self.dependency_status(item.id)
+            dependencies = [self._dependency_status(dependency) for dependency in item.python_requirements]
             compatibility = self.compatibility_status(item)
             missing_required = [
                 dependency for dependency in dependencies
@@ -1074,7 +1093,7 @@ class PluginManager:
                     "description": item.description,
                     "version": item.version,
                     "requires": item.requires,
-                    "dependents": dependents,
+                    "dependents": sorted(dependents_by_id.get(item.id, ())),
                     "missing_plugin_dependencies": missing_plugin_dependencies,
                     "plugin_dependency_issue": bool(missing_plugin_dependencies),
                     "builtin": item.builtin,
@@ -1109,13 +1128,7 @@ class PluginManager:
                     "app_version": compatibility["app_version"],
                 }
             )
-        return sorted(
-            rows,
-            key=lambda item: (
-                descriptor_map[str(item["id"])].order,
-                str(item["id"]),
-            ),
-        )
+        return rows
 
     def _load_selected(self) -> set[str]:
         if not self.state_path.exists():
@@ -1154,10 +1167,10 @@ class PluginManager:
     def _expand_dependencies(
         self,
         selected: Iterable[str],
+        descriptors: dict[str, PluginDescriptor],
         *,
         allow_missing: bool = False,
     ) -> set[str]:
-        descriptors = self.descriptor_map()
         enabled = set(selected)
         enabled.add("core_ui")
         unknown = enabled.difference(descriptors)
@@ -1206,11 +1219,17 @@ class PluginManager:
             raise PluginManagerError("当前由 create_app(enabled_plugins=...) 控制插件，网页不能修改")
 
     def _external_descriptors(self) -> list[PluginDescriptor]:
-        if not self.plugin_dir.exists():
+        try:
+            children = sorted(self.plugin_dir.iterdir())
+        except FileNotFoundError:
             return []
-        self._cleanup_removing_plugin_dirs()
+        except OSError:
+            if not self.plugin_dir.exists():
+                return []
+            raise
+        self._cleanup_removing_plugin_dirs(children)
         items: list[PluginDescriptor] = []
-        for child in sorted(self.plugin_dir.iterdir()):
+        for child in children:
             if child.name.startswith("."):
                 continue
             if not child.is_dir() or not (child / "plugin.json").is_file():
@@ -1218,11 +1237,7 @@ class PluginManager:
             items.append(self._read_external_manifest(child))
         return items
 
-    def _cleanup_removing_plugin_dirs(self) -> None:
-        try:
-            children = tuple(self.plugin_dir.iterdir())
-        except OSError:
-            return
+    def _cleanup_removing_plugin_dirs(self, children: Iterable[Path]) -> None:
         for child in children:
             if not _REMOVING_PLUGIN_DIR_RE.fullmatch(child.name):
                 continue
@@ -1279,6 +1294,8 @@ class PluginManager:
 
         app_requires = str(payload.get("app_requires") or "").strip()
         if app_requires:
+            from packaging.specifiers import InvalidSpecifier, SpecifierSet
+
             try:
                 SpecifierSet(app_requires)
             except InvalidSpecifier as exc:
@@ -1428,6 +1445,8 @@ class PluginManager:
 
     @staticmethod
     def _parse_external_requirements(payload) -> tuple[DependencySpec, ...]:
+        from packaging.requirements import InvalidRequirement, Requirement
+
         if payload in (None, []):
             return ()
         if not isinstance(payload, list):
@@ -1484,6 +1503,8 @@ class PluginManager:
 
     @staticmethod
     def _safe_extract_zip(source: Path, destination: Path) -> None:
+        import zipfile
+
         try:
             with zipfile.ZipFile(source) as archive:
                 file_count = 0
@@ -1567,8 +1588,8 @@ def build_registry(
 ):
     if enabled is not None:
         manager.set_runtime_override(enabled)
-    desired = manager.desired_enabled()
     descriptors = manager.descriptor_map()
+    desired = manager._desired_enabled(descriptors)
 
     blocked = {
         plugin_id

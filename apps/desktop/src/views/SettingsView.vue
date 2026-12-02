@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { SettingFieldSchema, SettingsSectionSchema } from '../bridge'
+import { useRouter } from 'vue-router'
+import type { PluginSettingsSection, SettingFieldSchema, SettingsSectionSchema } from '../bridge'
+import MigrationCard from '../components/MigrationCard.vue'
+import { usePluginHostStore } from '../stores/pluginHost'
 import { useRuntimeStore } from '../stores/runtime'
 import { useSettingsStore } from '../stores/settings'
 
+const MIGRATION_SECTION_ID = 'desktop-migration'
+
+const router = useRouter()
 const runtime = useRuntimeStore()
 const settingsStore = useSettingsStore()
+const pluginHost = usePluginHostStore()
 
 const settingsPageRef = ref<HTMLElement | null>(null)
 const activeSectionId = ref('')
@@ -16,6 +23,48 @@ let rafId: number | null = null
 let lockUntil = 0
 
 const sections = computed<SettingsSectionSchema[]>(() => settingsStore.schema)
+
+type ExtraPluginSettingsSection = PluginSettingsSection & {
+  navKey: string
+}
+
+const extraPluginSections = computed<ExtraPluginSettingsSection[]>(() => {
+  const existingIds = new Set(sections.value.map((item) => item.id))
+  const existingPluginIds = new Set(
+    sections.value.flatMap((section) => section.fields.map((field) => `${field.plugin_id}:${section.id}`)),
+  )
+  return pluginHost.settingsSections
+    .filter(
+      (section) =>
+        !existingIds.has(section.id) &&
+        !existingPluginIds.has(`${section.plugin_id}:${section.id}`),
+    )
+    .map((section) => ({
+      ...section,
+      navKey: `plugin-ext-${section.plugin_id}-${section.id}`,
+    }))
+})
+
+const allNavSectionIds = computed<string[]>(() => [
+  ...sections.value.map((item) => item.id),
+  ...extraPluginSections.value.map((item) => item.navKey),
+  MIGRATION_SECTION_ID,
+])
+
+function formatExtraFieldValue(field: Record<string, unknown>): string {
+  const name = typeof field.name === 'string' ? field.name : ''
+  if (name && name in settingsStore.savedValues) {
+    const val = settingsStore.savedValues[name]
+    if (typeof val === 'boolean') return val ? '已开启' : '未开启'
+    if (Array.isArray(val)) return val.length ? val.join(', ') : '空列表'
+    if (val === null || val === undefined || val === '') return '—'
+    return String(val)
+  }
+  if (field.default !== undefined && field.default !== null && field.default !== '') {
+    return String(field.default)
+  }
+  return '由插件托管'
+}
 
 function isReadOnly(field: SettingFieldSchema): boolean {
   return Boolean(field.read_only || field.type === 'read_only')
@@ -92,7 +141,8 @@ function resolveScrollContainer(): HTMLElement | null {
 }
 
 function updateActiveSectionFromScroll() {
-  if (!sections.value.length) return
+  const ids = allNavSectionIds.value
+  if (!ids.length) return
   if (performance.now() < lockUntil) return
   const container = scrollContainer ?? resolveScrollContainer()
   if (!container) return
@@ -104,17 +154,17 @@ function updateActiveSectionFromScroll() {
   const scrollHeight = container.scrollHeight
 
   if (scrollTop + clientHeight >= scrollHeight - 8 && scrollHeight > clientHeight + 8) {
-    activeSectionId.value = sections.value[sections.value.length - 1].id
+    activeSectionId.value = ids[ids.length - 1]
     return
   }
 
   const threshold = containerTop + 96
-  let current = sections.value[0].id
-  for (const section of sections.value) {
-    const el = document.getElementById(`setting-section-${section.id}`)
+  let current = ids[0]
+  for (const id of ids) {
+    const el = document.getElementById(`setting-section-${id}`)
     if (!el) continue
     if (el.getBoundingClientRect().top <= threshold) {
-      current = section.id
+      current = id
     } else {
       break
     }
@@ -163,12 +213,12 @@ function scrollToSection(sectionId: string) {
 }
 
 watch(
-  sections,
-  (list) => {
-    if (list.length && !list.some((item) => item.id === activeSectionId.value)) {
-      activeSectionId.value = list[0].id
+  allNavSectionIds,
+  (ids) => {
+    if (ids.length && !ids.includes(activeSectionId.value)) {
+      activeSectionId.value = ids[0]
     }
-    if (list.length) {
+    if (ids.length) {
       void nextTick(() => attachScrollSpy())
     }
   },
@@ -203,20 +253,7 @@ onUnmounted(() => {
       <button type="button" class="btn-ghost" @click="settingsStore.fetchSettings()">重试</button>
     </div>
 
-    <div v-if="settingsStore.loading && !sections.length" class="card empty-state">
-      <h3>正在加载设置清单…</h3>
-      <p>正在从当前已启用的插件收集声明式配置 Schema 与本地配置值。</p>
-    </div>
-
-    <div v-else-if="!sections.length" class="card empty-state">
-      <h3>暂无可配置的设置项</h3>
-      <p>请确认本地后端已连接且至少启用了一个声明设置面板的插件。</p>
-      <button type="button" class="btn-subtle" :disabled="!runtime.ready" @click="settingsStore.fetchSettings()">
-        重新加载
-      </button>
-    </div>
-
-    <div v-else class="settings-layout">
+    <div class="settings-layout">
       <!-- Sticky Section Navigation -->
       <aside class="settings-nav-wrap" aria-label="设置分组导航">
         <nav class="settings-nav card">
@@ -249,11 +286,55 @@ onUnmounted(() => {
               {{ settingsStore.dirtyBySection[section.id] }}
             </span>
           </button>
+
+          <template v-if="extraPluginSections.length">
+            <div class="settings-nav-divider" />
+            <div class="settings-nav-subhead">插件扩展声明</div>
+            <button
+              v-for="extra in extraPluginSections"
+              :key="extra.navKey"
+              type="button"
+              class="settings-nav-item"
+              :class="{ active: activeSectionId === extra.navKey }"
+              @click="scrollToSection(extra.navKey)"
+            >
+              <span class="settings-nav-label">{{ extra.label }}</span>
+            </button>
+          </template>
+
+          <div class="settings-nav-divider" />
+          <div class="settings-nav-subhead">数据与维护</div>
+          <button
+            type="button"
+            class="settings-nav-item"
+            :class="{ active: activeSectionId === MIGRATION_SECTION_ID }"
+            @click="scrollToSection(MIGRATION_SECTION_ID)"
+          >
+            <span class="settings-nav-label">旧版数据迁移</span>
+          </button>
         </nav>
       </aside>
 
       <!-- Declarative Settings Sections -->
       <div class="settings-content">
+        <div
+          v-if="settingsStore.loading && !sections.length && !extraPluginSections.length"
+          class="card empty-state"
+        >
+          <h3>正在加载设置清单…</h3>
+          <p>正在从当前已启用的插件收集声明式配置 Schema 与本地配置值。</p>
+        </div>
+
+        <div
+          v-else-if="!sections.length && !extraPluginSections.length"
+          class="card empty-state"
+        >
+          <h3>暂无可配置的设置项</h3>
+          <p>请确认本地后端已连接且至少启用了一个声明设置面板的插件。</p>
+          <button type="button" class="btn-subtle" :disabled="!runtime.ready" @click="settingsStore.fetchSettings()">
+            重新加载
+          </button>
+        </div>
         <section
           v-for="section in sections"
           :id="`setting-section-${section.id}`"
@@ -497,6 +578,67 @@ onUnmounted(() => {
             </div>
           </div>
         </section>
+
+        <!-- Extra Declarative Plugin Settings Sections from /api/v1/host/ui-extensions -->
+        <section
+          v-for="extra in extraPluginSections"
+          :id="`setting-section-${extra.navKey}`"
+          :key="extra.navKey"
+          class="card settings-section-card"
+        >
+          <div class="card-head">
+            <div>
+              <div class="plugin-title-line">
+                <h2>{{ extra.label }}</h2>
+                <code class="plugin-id">{{ extra.plugin_id }}</code>
+                <span class="status-pill tone-primary">插件声明</span>
+              </div>
+              <p>来自插件 <code>{{ extra.plugin_id }}</code> 的声明式配置扩展分区（ID: {{ extra.id }}）。</p>
+            </div>
+            <button
+              v-if="pluginHost.hasPage(extra.plugin_id)"
+              type="button"
+              class="btn-subtle btn-compact"
+              @click="router.push(`/plugin/${extra.plugin_id}`)"
+            >
+              打开插件界面
+            </button>
+          </div>
+
+          <p v-if="!extra.fields || !extra.fields.length" class="settings-empty-note">
+            该插件扩展分区未声明额外字段，可在对应插件界面中进行配置。
+          </p>
+
+          <div v-else class="settings-fields">
+            <div
+              v-for="(field, idx) in extra.fields"
+              :key="`${extra.navKey}-${String(field.name ?? idx)}`"
+              class="setting-row"
+            >
+              <div class="setting-label-col">
+                <div class="field-label-row">
+                  <span class="field-label">{{ String(field.label || field.name || `字段 ${idx + 1}`) }}</span>
+                  <code v-if="typeof field.name === 'string'" class="dep-req">{{ field.name }}</code>
+                  <span v-if="typeof field.type === 'string'" class="status-pill tone-neutral">{{ field.type }}</span>
+                </div>
+                <p v-if="typeof field.description === 'string' && field.description" class="field-hint">
+                  {{ field.description }}
+                </p>
+              </div>
+              <div class="setting-control-col">
+                <div class="readonly-inline-value">
+                  <strong>{{ formatExtraFieldValue(field) }}</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 0.2.0 -> 0.3.0 Lossless Data Migration -->
+        <MigrationCard
+          :id="`setting-section-${MIGRATION_SECTION_ID}`"
+          class="settings-section-card"
+        />
 
         <!-- Sticky Unsaved Changes Bar -->
         <div

@@ -6,6 +6,7 @@ response. All modifications are serialized with an OS file lock.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import threading
@@ -52,14 +53,14 @@ def _locked_storage_file(path: Path, *, timeout_seconds: float | None = None):
             if os.name == "nt":
                 import msvcrt
 
+                # Windows can lock past EOF, and another process's byte lock
+                # would deny reading or writing a marker at this offset.
                 handle.seek(0)
-                if not handle.read(1):
-                    handle.seek(0)
-                    handle.write(b"0")
-                    handle.flush()
-                handle.seek(0)
+                contention_errors = {errno.EACCES}
             else:
                 import fcntl
+
+                contention_errors = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}
 
             while True:
                 try:
@@ -68,10 +69,16 @@ def _locked_storage_file(path: Path, *, timeout_seconds: float | None = None):
                     else:
                         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
-                except (OSError, BlockingIOError):
-                    if deadline is not None and time.monotonic() >= deadline:
-                        raise TimeoutError("等待共享会话文件锁超时") from None
-                    time.sleep(0.04)
+                except OSError as exc:
+                    if exc.errno not in contention_errors:
+                        raise
+                    delay = 0.04
+                    if deadline is not None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("等待共享会话文件锁超时") from None
+                        delay = min(delay, remaining)
+                    time.sleep(delay)
             try:
                 # Even if the file lock was just acquired, an operation already
                 # past its deadline must not commit a late logout.

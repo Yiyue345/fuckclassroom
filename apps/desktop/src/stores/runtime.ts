@@ -10,6 +10,8 @@ import type {
   EventEnvelope,
   HealthResponse,
   ManagedDirKind,
+  PopupMenuItem,
+  PopupMenuSelectedPayload,
   RuntimeInfo,
   SidecarConfig,
   TrayBehavior,
@@ -23,6 +25,8 @@ const MAX_EVENTS = 256
 const THEME_STORAGE_KEY = 'fc.desktop.theme'
 
 type EventSubscriber = (event: EventEnvelope, transport: Transport) => void
+type ThemeSubscriber = (next: Theme) => void
+type PopupMenuSubscriber = (id: string) => void
 
 export const useRuntimeStore = defineStore('runtime', () => {
   const bootstrap = shallowRef<BootstrapStatus>({
@@ -53,13 +57,19 @@ export const useRuntimeStore = defineStore('runtime', () => {
   const counts = ref({ Event: 0, Channel: 0 })
   const toasts = ref<ToastNotice[]>([])
   const overlayDepth = ref(0)
+  const pluginHostActive = ref(false)
 
   let unlistenBootstrap: (() => void) | undefined
   let unlistenEvent: (() => void) | undefined
+  let unlistenPopupMenu: (() => void) | undefined
   let started = false
   let connectPromise: Promise<void> | null = null
   let nextToastId = 1
   const subscribers = new Set<EventSubscriber>()
+  const themeSubscribers = new Set<ThemeSubscriber>()
+  const popupSubscribers = new Set<PopupMenuSubscriber>()
+  let pendingPopupResolve: ((id: string | null) => void) | null = null
+  let pendingPopupCleanup: (() => void) | null = null
 
   const isDesktopBackend = computed(() => health.value?.mode === 'desktop')
   const showBootstrapOverlay = computed(() => !ready.value || bootstrap.value.phase !== 'ready')
@@ -82,9 +92,21 @@ export const useRuntimeStore = defineStore('runtime', () => {
     } catch {
       // Ignore storage failures.
     }
+    for (const listener of themeSubscribers) {
+      try {
+        listener(next)
+      } catch {
+        // Never allow one theme subscriber to break updates.
+      }
+    }
   }
 
   applyTheme(theme.value)
+
+  function subscribeTheme(fn: ThemeSubscriber): () => void {
+    themeSubscribers.add(fn)
+    return () => themeSubscribers.delete(fn)
+  }
 
   function getTheme(): ThemeConfig {
     const styles = getComputedStyle(document.documentElement)
@@ -111,7 +133,132 @@ export const useRuntimeStore = defineStore('runtime', () => {
     const changedVisibility = (overlayDepth.value === 0) !== (next === 0)
     overlayDepth.value = next
     if (changedVisibility) {
-      await invoke('set_plugin_child_webview_visible', { visible: next === 0 }).catch(() => undefined)
+      const overlayCleared = next === 0
+      const showMultiPluginViews = overlayCleared && pluginHostActive.value
+      await Promise.all([
+        invoke('set_all_plugin_webviews_visible', { visible: showMultiPluginViews }).catch(() => undefined),
+        invoke('set_plugin_child_webview_visible', { visible: overlayCleared }).catch(() => undefined),
+      ])
+    }
+  }
+
+  async function setPluginHostActive(active: boolean) {
+    pluginHostActive.value = active
+    const visible = active && overlayDepth.value === 0
+    await invoke('set_all_plugin_webviews_visible', { visible }).catch(() => undefined)
+  }
+
+  function settlePendingPopup(selectedId: string | null) {
+    const resolve = pendingPopupResolve
+    const cleanup = pendingPopupCleanup
+    pendingPopupResolve = null
+    pendingPopupCleanup = null
+    cleanup?.()
+    resolve?.(selectedId)
+  }
+
+  async function ensurePopupListener() {
+    if (unlistenPopupMenu) return
+    try {
+      unlistenPopupMenu = await listen<PopupMenuSelectedPayload>('fc://popup-menu-selected', (event) => {
+        const selectedId = event.payload?.id
+        if (!selectedId) return
+        settlePendingPopup(selectedId)
+        for (const listener of popupSubscribers) {
+          try {
+            listener(selectedId)
+          } catch {
+            // Never allow one popup subscriber to break fan-out.
+          }
+        }
+      })
+    } catch {
+      // Ignore outside Tauri runtime.
+    }
+  }
+
+  function subscribePopupMenu(fn: PopupMenuSubscriber): () => void {
+    popupSubscribers.add(fn)
+    void ensurePopupListener()
+    return () => popupSubscribers.delete(fn)
+  }
+
+  async function showNativePopupMenu(
+    items: PopupMenuItem[],
+    position?: { x: number; y: number },
+  ): Promise<string | null> {
+    settlePendingPopup(null)
+    await ensurePopupListener()
+
+    const normalizedItems = items.map((item) => ({
+      id: item.separator ? '' : item.id,
+      label: item.separator ? '' : item.label,
+      enabled: item.enabled ?? true,
+      ...(typeof item.checked === 'boolean' ? { checked: item.checked } : {}),
+      separator: Boolean(item.separator),
+    }))
+
+    const payload: Record<string, unknown> = { items: normalizedItems }
+    if (
+      position &&
+      Number.isFinite(position.x) &&
+      Number.isFinite(position.y)
+    ) {
+      payload.x = Math.min(16_384, Math.max(0, position.x))
+      payload.y = Math.min(16_384, Math.max(0, position.y))
+    }
+
+    return new Promise<string | null>((resolve) => {
+      let dismissTimer: number | undefined
+      const onPointerOrEscape = (event: Event) => {
+        if (event.type === 'keydown' && (event as KeyboardEvent).key !== 'Escape') return
+        settlePendingPopup(null)
+      }
+      const cleanup = () => {
+        window.clearTimeout(dismissTimer)
+        window.removeEventListener('pointerdown', onPointerOrEscape, true)
+        window.removeEventListener('keydown', onPointerOrEscape, true)
+      }
+      pendingPopupResolve = resolve
+      pendingPopupCleanup = cleanup
+
+      void invoke('show_native_popup_menu', payload)
+        .then(() => {
+          if (pendingPopupResolve !== resolve) return
+          dismissTimer = window.setTimeout(() => {
+            if (pendingPopupResolve !== resolve) return
+            window.addEventListener('pointerdown', onPointerOrEscape, true)
+            window.addEventListener('keydown', onPointerOrEscape, true)
+          }, 120)
+        })
+        .catch((error) => {
+          if (pendingPopupResolve === resolve) {
+            settlePendingPopup(null)
+          }
+          if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+            pushToast(`无法打开原生菜单：${errorText(error)}`, 'error')
+          }
+        })
+    })
+  }
+
+  async function openExternalUrl(url: string): Promise<boolean> {
+    const trimmed = url.trim()
+    if (!trimmed.startsWith('https://')) {
+      pushToast('仅可打开有效的 HTTPS 链接', 'warning')
+      return false
+    }
+    try {
+      await invoke<{ ok: boolean }>('open_external_url', { url: trimmed })
+      return true
+    } catch (error) {
+      const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+      if (!isTauri) {
+        window.open(trimmed, '_blank', 'noopener,noreferrer')
+        return true
+      }
+      pushToast(`打开外部链接失败：${errorText(error)}`, 'error')
+      return false
     }
   }
 
@@ -245,6 +392,7 @@ export const useRuntimeStore = defineStore('runtime', () => {
       unlistenBootstrap = await listen<BootstrapStatus>('fc://bootstrap', (message) => {
         applyBootstrapUpdate(message.payload)
       })
+      await ensurePopupListener()
       const [status, tray] = await Promise.all([
         invoke<BootstrapStatus>('get_bootstrap_status'),
         invoke<TrayBehavior>('get_tray_behavior').catch(() => ({ minimizeToTrayOnClose: true })),
@@ -263,10 +411,13 @@ export const useRuntimeStore = defineStore('runtime', () => {
   }
 
   function dispose() {
+    settlePendingPopup(null)
     unlistenBootstrap?.()
     unlistenBootstrap = undefined
     unlistenEvent?.()
     unlistenEvent = undefined
+    unlistenPopupMenu?.()
+    unlistenPopupMenu = undefined
     started = false
     ready.value = false
   }
@@ -351,13 +502,19 @@ export const useRuntimeStore = defineStore('runtime', () => {
     counts,
     toasts,
     overlayDepth,
+    pluginHostActive,
     isDesktopBackend,
     showBootstrapOverlay,
     setTheme: applyTheme,
+    subscribeTheme,
     getTheme,
     pushToast,
     dismissToast,
     setOverlayOpen,
+    setPluginHostActive,
+    subscribePopupMenu,
+    showNativePopupMenu,
+    openExternalUrl,
     subscribeEvents,
     loadSnapshot,
     refreshRuntimeInfo,

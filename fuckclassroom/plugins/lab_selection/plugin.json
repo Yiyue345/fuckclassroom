@@ -1,0 +1,46 @@
+{
+  "id": "lab_selection",
+  "name": "实验课选课",
+  "version": "0.1.0",
+  "api_version": 1,
+  "app_requires": ">=0.3.0.dev0",
+  "description": "查询实验课程、选择实验时段并管理候补。",
+  "requires": [],
+  "python_requires": [
+    "playwright>=1.45"
+  ],
+  "entry": "plugin.py",
+  "order": 21,
+  "execution": "in_process",
+  "rpc_permissions": [],
+  "ui_modes": [
+    "desktop",
+    "web"
+  ],
+  "ui": {
+    "api_version": 1,
+    "nav_items": [
+      {
+        "id": "lab-selection",
+        "label": "实验课选课",
+        "icon": "flask-conical",
+        "route": "/lab-selection"
+      }
+    ],
+    "micro_slots": [
+      {
+        "id": "lab-status",
+        "slot": "lab_selection.actions",
+        "label": "查看实验课选课状态",
+        "icon": "activity",
+        "rpc_method": "lab_selection.status"
+      }
+    ],
+    "settings_sections": [],
+    "page": {
+      "entry": "ui/index.html",
+      "keep_alive": false,
+      "media_capabilities": []
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": [],
+    "baseUrl": ".",
+    "paths": {
+      "@fuckclassroom/plugin-ui-sdk": ["../../packages/plugin-ui-sdk/src/index.ts"],
+      "@fuckclassroom/ui-kit": ["../../packages/ui-kit/dist/index.d.ts"],
+      "vue": ["./node_modules/vue", "../../apps/desktop/node_modules/vue"],
+      "hls.js": ["./node_modules/hls.js", "../../apps/desktop/node_modules/hls.js"],
+      "vite": ["./node_modules/vite", "../../apps/desktop/node_modules/vite"],
+      "@vitejs/plugin-vue": [
+        "./node_modules/@vitejs/plugin-vue",
+        "../../apps/desktop/node_modules/@vitejs/plugin-vue"
+      ]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.vue"]
+}

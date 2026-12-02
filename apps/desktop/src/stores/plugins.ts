@@ -48,6 +48,12 @@ export const usePluginsStore = defineStore('plugins', () => {
   const registryPlugins = computed<RegistryPluginRow[]>(() => registry.value?.plugins ?? [])
   const mutable = computed(() => overview.value?.mutable ?? true)
   const restartRequired = computed(() => overview.value?.restart_required ?? false)
+  const sidecarRestartRequired = computed(() =>
+    Boolean(
+      overview.value?.sidecar_restart_required ||
+      plugins.value.some((item) => item.sidecar_restart_required),
+    ),
+  )
   const reloading = computed(() =>
     Boolean(overview.value?.reload_status?.reloading || runtime.runtimeInfo?.reloading),
   )
@@ -177,6 +183,7 @@ export const usePluginsStore = defineStore('plugins', () => {
         hot_reload_available: res.hot_reload_available,
         reload_status: res.reload_status,
         restart_required: res.restart_required,
+        sidecar_restart_required: res.sidecar_restart_required,
       }
       const actionLabel = enabled ? '已启用' : '已禁用'
       const suffix = res.reloading
@@ -374,6 +381,7 @@ export const usePluginsStore = defineStore('plugins', () => {
     savingBeta,
     mutable,
     restartRequired,
+    sidecarRestartRequired,
     reloading,
     enabledCount,
     issueCount,

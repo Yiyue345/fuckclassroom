@@ -1,0 +1,32 @@
+{
+  "name": "@fuckclassroom/ui-kit",
+  "version": "1.0.0",
+  "description": "Shared Vue 3 design system and UI components for FuckClassroom desktop AppShell and plugin UIs.",
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./tokens.css": "./dist/styles/tokens.css",
+    "./styles.css": "./dist/styles/components.css"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vue": "^3.5.18"
+  }
+}

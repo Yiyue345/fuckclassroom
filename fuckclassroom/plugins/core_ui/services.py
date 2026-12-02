@@ -2,19 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ...auth.cas import LoginVerificationBroker, LoginVerificationError
-from ...auth.credentials import CredentialStoreError, SelectionCredentialStore
 from ...core.cache import JsonCache
 from ...core.plugins import PluginContext, PluginRegistry, PluginRuntime, ServiceContainer
 from ...core.settings import SettingsStore
 from ...core.tasks import TaskManager
 from ..manager import PluginManager
 from .settings_context import build_storage_settings_context
+
+if TYPE_CHECKING:
+    from ...auth.credentials import SelectionCredentialStore
 
 
 def _credential_path(config) -> Path:
@@ -32,26 +32,37 @@ def _credential_path(config) -> Path:
 
 def setup_services(context: PluginContext) -> None:
     config = context.config
-    context.services.add("settings_store", SettingsStore(config.data_dir / "settings.json"))
-    context.services.add("cache_store", JsonCache(config.cache_dir))
-    if not context.services.has("task_manager"):
-        context.services.add("task_manager", TaskManager())
-    context.services.add(
-        "credential_store",
-        SelectionCredentialStore(_credential_path(config)),
-    )
-    context.services.add("verification_broker", LoginVerificationBroker())
-    context.services.add("login_lock", threading.RLock())
-    from ...auth.webvpn import WebVpnSessionService
-    context.services.add(
-        "webvpn_session",
-        WebVpnSessionService(
+    services = context.services
+    services.add("settings_store", SettingsStore(config.data_dir / "settings.json"))
+    services.add("cache_store", JsonCache(config.cache_dir))
+    if not services.has("task_manager"):
+        services.add("task_manager", TaskManager())
+    credential_path = _credential_path(config)
+
+    def create_credential_store():
+        from ...auth.credentials import SelectionCredentialStore
+
+        return SelectionCredentialStore(credential_path)
+
+    def create_verification_broker():
+        from ...auth.cas import LoginVerificationBroker
+
+        return LoginVerificationBroker()
+
+    def create_webvpn_session():
+        from ...auth.webvpn import WebVpnSessionService
+
+        return WebVpnSessionService(
             config,
-            credential_store=context.services.get("credential_store"),
-            verification_broker=context.services.get("verification_broker"),
-            login_lock=context.services.get("login_lock"),
-        ),
-    )
+            credential_store=services.get("credential_store"),
+            verification_broker=services.get("verification_broker"),
+            login_lock=services.get("login_lock"),
+        )
+
+    services.add_factory("credential_store", create_credential_store)
+    services.add_factory("verification_broker", create_verification_broker)
+    services.add("login_lock", threading.RLock())
+    services.add_factory("webvpn_session", create_webvpn_session)
 
 
 def plugin_overview(manager: PluginManager, registry: PluginRegistry, services: ServiceContainer) -> dict[str, object]:
@@ -147,8 +158,9 @@ def settings_snapshot(registry: PluginRegistry, services: ServiceContainer) -> d
     for plugin_id, panel in panels:
         fields = []
         for field in _SETTINGS_FIELDS.get((plugin_id, panel.key), ()):
-            metadata = deepcopy(field)
-            metadata["plugin_id"] = plugin_id
+            metadata = dict(field, plugin_id=plugin_id)
+            if "options" in field:
+                metadata["options"] = field["options"].copy()
             if field.get("secret"):
                 metadata["has_value"] = values["has_ai_api_key"]
             fields.append(metadata)
@@ -216,6 +228,21 @@ def _session_summary(service: object | None, fields: tuple[str, ...]) -> dict[st
     return {name: getattr(status, name) for name in fields}
 
 
+def _webvpn_snapshot(services: ServiceContainer) -> dict[str, object]:
+    service = services.initialized("webvpn_session")
+    if service is None:
+        webvpn_dir = services.get("plugin_manager").config.data_dir / "webvpn"
+        # With no service or saved state, there is no session to probe.
+        # Check the directory on each request so external writes are visible.
+        if not webvpn_dir.exists():
+            return {
+                "state": "login_required", "reason": "尚未保存 WebVPN 网关会话",
+                "checked_at": None, "retry_after": 0,
+            }
+        service = services.get("webvpn_session")
+    return asdict(service.get_status())
+
+
 def accounts_snapshot(registry: PluginRegistry, services: ServiceContainer) -> dict[str, object]:
     selection_fields = ("is_saved", "is_valid", "saved_at", "checked_at", "message")
     classroom = _session_summary(
@@ -234,8 +261,7 @@ def accounts_snapshot(registry: PluginRegistry, services: ServiceContainer) -> d
             ("is_saved", "is_valid", "account", "login_method", "message"),
         ),
     }
-    gateway = services.get("webvpn_session").get_status()
-    gateway_dict = asdict(gateway)
+    gateway_dict = _webvpn_snapshot(services)
     plugin_sessions = {panel.key: plugin_sessions.get(panel.key) for panel in registry.account_panels}
     if registry.is_enabled("lab_selection"):
         plugin_sessions["lab_selection"] = gateway_dict
@@ -254,6 +280,9 @@ def accounts_snapshot(registry: PluginRegistry, services: ServiceContainer) -> d
 def update_credentials(
     services: ServiceContainer, *, username: str = "", password: str = "", clear: bool = False,
 ) -> dict[str, object]:
+    from ...auth.cas import LoginVerificationError
+    from ...auth.credentials import CredentialStoreError
+
     store = services.get("credential_store")
     if not clear:
         username = username.strip()

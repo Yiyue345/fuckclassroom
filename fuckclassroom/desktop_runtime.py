@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import hmac
 import json
 import logging
 import os
-import platform
 import queue
 import re
-import socket
 import sys
 import tempfile
 import threading
@@ -19,12 +16,14 @@ import time
 from contextlib import AsyncExitStack, closing
 from dataclasses import asdict
 from datetime import datetime, timezone
+from functools import cached_property
 from http.client import HTTPConnection, HTTPException as HTTPClientError
 from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-import uvicorn
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from starlette.datastructures import Headers, MutableHeaders
@@ -34,12 +33,11 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__
 from .core.config import AppConfig
-from .core.logging_setup import build_uvicorn_log_config, configure_startup_logging
 from .core.tasks import TaskManager, TaskProgressReporter
-from .desktop_api import build_desktop_api_router
-from .desktop_media import MEDIA_SIGN_PATH, MEDIA_STREAM_PREFIX, DesktopMediaRouter
-from .desktop_plugin_ui import ASSET_PREFIX, BRIDGE_PREFIX, DesktopPluginUi
-from .web.reloadable import ReloadableApplication, create_reloadable_app
+
+if TYPE_CHECKING:
+    from .desktop_plugin_ui import DesktopPluginUi
+    from .web.reloadable import ReloadableApplication
 
 
 HOST_ORIGINS = frozenset({
@@ -48,7 +46,20 @@ HOST_ORIGINS = frozenset({
 })
 _LOOPBACK_HOST = "127.0.0.1"
 _HOST_HEADER = re.compile(r"127\.0\.0\.1(?::[0-9]{1,5})?")
+# Recognize the media routes at the boundary before loading their handlers.
+_MEDIA_SIGN_PATH = "/api/v1/media/sign"
+_MEDIA_STREAM_PREFIX = "/api/v1/media/stream/"
 logger = logging.getLogger(__name__)
+
+
+class _MediaRoot:
+    """Provide the path that was resolved when the sidecar started."""
+
+    def __init__(self, path: Path) -> None:
+        self._resolved = path.resolve()
+
+    def resolve(self) -> Path:
+        return self._resolved
 
 
 class HostBridgePublisher:
@@ -155,14 +166,24 @@ class _DesktopBoundary:
         publisher: HostBridgePublisher,
         session_token: str,
         plugin_ui: DesktopPluginUi,
-        media: DesktopMediaRouter,
+        config: AppConfig | None,
     ) -> None:
+        from .desktop_plugin_ui import ASSET_PREFIX, BRIDGE_PREFIX
+
         self._app = app
         self._reloadable = reloadable
         self._publisher = publisher
         self._session_token = session_token.encode("utf-8")
         self._plugin_ui = plugin_ui
-        self._media = media
+        # Pin the roots at startup, as before, even though the media routes
+        # are built on first use. A later link change must not move a root.
+        self._media_roots = SimpleNamespace(
+            downloads_dir=_MediaRoot(config.downloads_dir),
+            outputs_dir=_MediaRoot(config.outputs_dir),
+            cache_dir=_MediaRoot(config.cache_dir),
+        ) if config is not None else None
+        self._asset_prefix = ASSET_PREFIX
+        self._bridge_prefix = BRIDGE_PREFIX
         self._cors = CORSMiddleware(
             self._authorized,
             allow_origins=sorted(HOST_ORIGINS),
@@ -170,6 +191,14 @@ class _DesktopBoundary:
             allow_headers=["Authorization", "Content-Type", "Range"],
             expose_headers=["Accept-Ranges", "Content-Range", "Content-Disposition"],
         )
+
+    @cached_property
+    def _media_app(self) -> ASGIApp:
+        from .desktop_media import DesktopMediaRouter
+
+        media = DesktopMediaRouter(self._media_roots)
+        media.stream_app.include_router(media.router)
+        return media.stream_app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
@@ -198,10 +227,11 @@ class _DesktopBoundary:
         values = headers.getlist("authorization")
         path = scope["path"]
         is_http = scope["type"] == "http"
-        if is_http and scope["method"] in {"GET", "HEAD"} and path.startswith(MEDIA_STREAM_PREFIX):
-            await self._media.stream_app(scope, receive, send)
+        if is_http and scope["method"] in {"GET", "HEAD"} and path.startswith(_MEDIA_STREAM_PREFIX):
+            await self._media_app(scope, receive, send)
             return
-        is_asset = is_http and scope["method"] in {"GET", "HEAD"} and path.startswith(ASSET_PREFIX)
+        is_asset = is_http and scope["method"] in {"GET", "HEAD"} and path.startswith(self._asset_prefix)
+        is_media_sign = is_http and scope["method"] == "POST" and path == _MEDIA_SIGN_PATH
         if not values and is_asset:
             await self._plugin_ui.child_app(scope, receive, send)
             return
@@ -210,20 +240,23 @@ class _DesktopBoundary:
             return
         scheme, _, token = values[0].partition(" ")
         if len(values) == 1 and scheme.lower() == "bearer" and token:
-            if is_http and scope["method"] == "GET" and path.startswith(BRIDGE_PREFIX):
+            if is_http and scope["method"] == "GET" and path.startswith(self._bridge_prefix):
                 await self._plugin_ui.child_app(scope, receive, send)
                 return
             origin = headers.get("origin")
             host_origin = origin is None or (origin in HOST_ORIGINS and origin != f"http://{headers['host']}")
             if host_origin and hmac.compare_digest(token.encode("utf-8"), self._session_token):
+                if is_media_sign:
+                    await self._media_app(scope, receive, send)
+                    return
                 target = self._plugin_ui.child_app if is_asset else self._app
                 await target(scope, receive, send)
                 return
-            if is_http and scope["method"] == "POST" and path == MEDIA_SIGN_PATH:
+            if is_media_sign:
                 plugin_id = self._plugin_ui.scoped_plugin_id(token)
                 if plugin_id is not None:
                     scoped = {**scope, "state": {**scope.get("state", {}), "desktop_scoped_plugin_id": plugin_id}}
-                    await self._app(scoped, receive, send)
+                    await self._media_app(scoped, receive, send)
                     return
             if await self._plugin_ui.serve_scoped_api(scope, receive, send, token):
                 return
@@ -291,6 +324,12 @@ def create_desktop_runtime_app(
     host_bridge_url: str | None = None,
     host_bridge_token: str | None = None,
 ) -> ASGIApp:
+    from platform import python_version
+
+    from .desktop_api import build_desktop_api_router
+    from .desktop_plugin_ui import DesktopPluginUi
+    from .web.reloadable import create_reloadable_app
+
     if not session_token:
         raise ValueError("FC_SESSION_TOKEN is required")
     app_config = config if config is not None else AppConfig.from_env()
@@ -312,8 +351,16 @@ def create_desktop_runtime_app(
     )
     desktop_api = build_desktop_api_router(reloadable)
     plugin_ui = DesktopPluginUi(reloadable, desktop_api)
-    media = DesktopMediaRouter(app_config)
     app = FastAPI(title="FuckClassroom Desktop", docs_url=None, redoc_url=None, openapi_url=None)
+    runtime_identity = {
+        "app_version": __version__,
+        "python_version": python_version(),
+        "python_executable": sys.executable,
+        "paths": {
+            attribute: str(getattr(app_config, attribute))
+            for attribute in ("data_dir", "plugins_dir", "models_dir", "logs_dir", "uv_cache_dir")
+        },
+    }
 
     @app.get("/api/v1/health")
     async def health():
@@ -329,15 +376,9 @@ def create_desktop_runtime_app(
     @app.get("/api/v1/runtime/info")
     async def runtime_info():
         runtime = reloadable.runtime_summary()
-        return {
-            "app_version": __version__,
-            "python_version": platform.python_version(),
-            "python_executable": sys.executable,
+        return JSONResponse({
+            **runtime_identity,
             **_installer_info(app_config),
-            "paths": {
-                attribute: str(getattr(app_config, attribute))
-                for attribute in ("data_dir", "plugins_dir", "models_dir", "logs_dir", "uv_cache_dir")
-            },
             "runtime_generation": runtime["runtime_generation"],
             "reloading": runtime["reloading"],
             "last_reload_error": runtime["last_error"],
@@ -346,11 +387,11 @@ def create_desktop_runtime_app(
                 status: tasks.count_by_status(status)
                 for status in ("running", "succeeded", "failed", "cancelled")
             },
-        }
+        })
 
     @app.get("/api/v1/tasks")
     async def list_tasks():
-        return {"tasks": [asdict(state) for state in tasks.list_for_overview()]}
+        return JSONResponse({"tasks": [asdict(state) for state in tasks.list_for_overview()]})
 
     @app.post("/api/v1/tasks/{task_id}/cancel")
     async def cancel_task(task_id: str):
@@ -385,9 +426,8 @@ def create_desktop_runtime_app(
 
     app.include_router(desktop_api)
     app.include_router(plugin_ui.host_router)
-    app.include_router(media.router)
     app.mount("/", reloadable)
-    return _DesktopBoundary(app, reloadable, publisher, session_token, plugin_ui, media)
+    return _DesktopBoundary(app, reloadable, publisher, session_token, plugin_ui, app_config)
 
 
 def _write_handshake(path: Path, port: int, session_id: str) -> None:
@@ -403,6 +443,13 @@ def _write_handshake(path: Path, port: int, session_id: str) -> None:
 
 
 def main() -> None:
+    import argparse
+    import socket
+
+    import uvicorn
+
+    from .core.logging_setup import build_uvicorn_log_config, configure_startup_logging
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--handshake-file", type=Path, required=True)
     parser.add_argument("--host", default=_LOOPBACK_HOST, choices=[_LOOPBACK_HOST])
