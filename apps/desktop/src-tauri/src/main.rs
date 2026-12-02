@@ -3,6 +3,7 @@
 mod commands;
 mod event_hub;
 mod host_bridge;
+mod plugin_views;
 mod runtime_bootstrap;
 mod sidecar;
 mod tray;
@@ -12,7 +13,7 @@ mod windows_job;
 use sidecar::SidecarManager;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
@@ -53,6 +54,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             app.manage(AppBehavior::default());
+            app.manage(Mutex::new(plugin_views::PluginViewPool::<tauri::Webview>::default()));
             tray::install(app.handle())?;
             let hub = Arc::new(event_hub::EventHub::default());
             let bridge_token = sidecar::random_token()?;
@@ -90,6 +92,13 @@ fn main() {
             commands::resize_plugin_child_webview,
             commands::set_plugin_child_webview_visible,
             commands::unmount_plugin_child_webview,
+            commands::mount_or_activate_plugin_webview,
+            commands::resize_active_plugin_webview,
+            commands::set_plugin_webview_keep_alive,
+            commands::set_all_plugin_webviews_visible,
+            commands::close_plugin_webview,
+            commands::list_plugin_webviews,
+            commands::set_plugin_view_cache_limit,
             commands::get_bootstrap_status,
             commands::restart_sidecar,
             commands::get_tray_behavior,

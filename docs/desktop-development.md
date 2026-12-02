@@ -5,8 +5,8 @@
 | 目录 | 职责 |
 | --- | --- |
 | `apps/desktop/src/` | Vue 3 AppShell，负责启动引导、运行概览、插件与市场、任务中心、声明式设置、统一账户与认证弹窗。通过 Tauri IPC 调用窗口/托盘/通知等桌面能力，通过本地 HTTP Bearer 控制面调用 Sidecar `/api/v1/*`。 |
-| `apps/desktop/src-tauri/` | Rust Tauri Core，负责窗口、托盘、单实例、托管运行时离线引导、Sidecar 启动握手与进程树回收，以及 Host Bridge 和 Event Hub。 |
-| `fuckclassroom/` | Python Sidecar，默认入口为 `desktop_runtime.py` + `desktop_api.py`，复用 `core_ui/services.py` 提供 FastAPI 业务接口、任务与插件管理。Phase 0 原型入口为 `desktop_sidecar.py`。 |
+| `apps/desktop/src-tauri/` | Rust Tauri Core，负责窗口、托盘、单实例、托管运行时离线引导、Sidecar 启动握手与进程树回收、多插件子 WebView LRU 容器（`plugin_views.rs`），以及 Host Bridge 和 Event Hub。 |
+| `fuckclassroom/` | Python Sidecar，默认入口为 `desktop_runtime.py` + `desktop_api.py` + `desktop_plugin_ui.py`，复用 `core_ui/services.py` 提供 FastAPI 业务接口、插件 UI 托管/Scoped Token、任务与插件管理。Phase 0 原型入口为 `desktop_sidecar.py`。 |
 | `schemas/` & `packages/contracts/` | ADR-05 冻结的 Event v1 / Desktop API v1 / Plugin UI v1 JSON Schema 与零依赖 TypeScript 契约包 `@fuckclassroom/contracts`。 |
 
 分层和数据所有权见 [Tauri + Vue 迁移 ADR](tauri-vue-migration-adr.md)。
@@ -44,6 +44,7 @@ $desktopTests = @(
     'tests.test_desktop_runtime'
     'tests.test_desktop_sidecar_proto'
     'tests.test_desktop_core_api'
+    'tests.test_desktop_plugin_ui'
     'tests.test_plugin_installer_strategy'
     'tests.test_desktop_bundle_scripts'
     'tests.test_protocol_schemas'

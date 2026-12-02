@@ -21,6 +21,13 @@
     "allow-mount-plugin-child-webview",
     "allow-resize-plugin-child-webview",
     "allow-set-plugin-child-webview-visible",
-    "allow-unmount-plugin-child-webview"
+    "allow-unmount-plugin-child-webview",
+    "allow-mount-or-activate-plugin-webview",
+    "allow-resize-active-plugin-webview",
+    "allow-set-plugin-webview-keep-alive",
+    "allow-set-all-plugin-webviews-visible",
+    "allow-close-plugin-webview",
+    "allow-list-plugin-webviews",
+    "allow-set-plugin-view-cache-limit"
   ]
 }

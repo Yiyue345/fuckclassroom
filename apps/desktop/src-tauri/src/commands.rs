@@ -1,11 +1,12 @@
 use crate::{
     event_hub::{EventEnvelope, EventHub},
+    plugin_views::{with_plugin_views, PluginViewPool, PluginViewPoolSnapshot},
     runtime_bootstrap::{BootstrapStatus, RuntimePlan},
     sidecar::{SidecarConfig, SidecarManager},
     AppBehavior,
 };
 use serde::Serialize;
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::{atomic::Ordering, Arc, Mutex};
 use tauri::{
     ipc::Channel, webview::NewWindowResponse, AppHandle, LogicalPosition, LogicalSize, Manager,
     Rect, State, Url, Webview, WebviewBuilder, WebviewUrl,
@@ -14,6 +15,13 @@ use tauri::{
 use tauri_plugin_notification::NotificationExt;
 
 const CHILD: &str = "plugin-sandbox-hello";
+
+fn phase0_child(app: &AppHandle) -> Result<Option<Webview>, String> {
+    let state = app.state::<Mutex<PluginViewPool>>();
+    let pool = state.try_lock().map_err(|_| "Plugin WebView pool is unavailable")?;
+    // A plugin named `hello` uses the same native label as the Phase 0 lab.
+    Ok(if pool.contains("hello") { None } else { app.get_webview(CHILD) })
+}
 
 fn require_main(webview: &Webview) -> Result<(), String> {
     if webview.label() == "main" {
@@ -153,7 +161,7 @@ pub fn resize_plugin_child_webview(
     height: f64,
 ) -> Result<(), String> {
     require_main(&webview)?;
-    if let Some(child) = app.get_webview(CHILD) {
+    if let Some(child) = phase0_child(&app)? {
         child
             .set_bounds(bounds(x, y, width, height)?)
             .map_err(|error| error.to_string())?;
@@ -168,7 +176,7 @@ pub fn set_plugin_child_webview_visible(
     visible: bool,
 ) -> Result<(), String> {
     require_main(&webview)?;
-    if let Some(child) = app.get_webview(CHILD) {
+    if let Some(child) = phase0_child(&app)? {
         if visible {
             child.show().map_err(|error| error.to_string())?;
         } else {
@@ -181,10 +189,94 @@ pub fn set_plugin_child_webview_visible(
 #[tauri::command]
 pub fn unmount_plugin_child_webview(app: AppHandle, webview: Webview) -> Result<(), String> {
     require_main(&webview)?;
-    if let Some(child) = app.get_webview(CHILD) {
+    if let Some(child) = phase0_child(&app)? {
         child.close().map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn mount_or_activate_plugin_webview(
+    app: AppHandle,
+    webview: Webview,
+    plugin_id: String,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    keep_alive: Option<bool>,
+) -> Result<PluginViewPoolSnapshot, String> {
+    require_main(&webview)?;
+    let rect = bounds(x, y, width, height)?;
+    with_plugin_views(app, move |app, pool| {
+        let sidecar = app.state::<Arc<SidecarManager>>().inner().clone();
+        pool.mount(app, sidecar, plugin_id, &url, rect, keep_alive)
+    }).await
+}
+
+#[tauri::command]
+pub async fn resize_active_plugin_webview(
+    app: AppHandle,
+    webview: Webview,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    let rect = bounds(x, y, width, height)?;
+    with_plugin_views(app, move |_, pool| pool.resize_active(rect)).await
+}
+
+#[tauri::command]
+pub async fn set_plugin_webview_keep_alive(
+    app: AppHandle,
+    webview: Webview,
+    plugin_id: String,
+    keep_alive: bool,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    with_plugin_views(app, move |_, pool| pool.set_keep_alive(&plugin_id, keep_alive)).await
+}
+
+#[tauri::command]
+pub async fn set_all_plugin_webviews_visible(
+    app: AppHandle,
+    webview: Webview,
+    visible: bool,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    with_plugin_views(app, move |_, pool| pool.set_visible(visible)).await
+}
+
+#[tauri::command]
+pub async fn close_plugin_webview(
+    app: AppHandle,
+    webview: Webview,
+    plugin_id: String,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    with_plugin_views(app, move |_, pool| pool.close(&plugin_id)).await
+}
+
+#[tauri::command]
+pub async fn list_plugin_webviews(
+    app: AppHandle,
+    webview: Webview,
+) -> Result<PluginViewPoolSnapshot, String> {
+    require_main(&webview)?;
+    with_plugin_views(app, |_, pool| Ok(pool.snapshot())).await
+}
+
+#[tauri::command]
+pub async fn set_plugin_view_cache_limit(
+    app: AppHandle,
+    webview: Webview,
+    max_cached: usize,
+) -> Result<PluginViewPoolSnapshot, String> {
+    require_main(&webview)?;
+    with_plugin_views(app, move |_, pool| pool.set_limit(max_cached)).await
 }
 
 #[derive(Serialize)]
@@ -208,13 +300,15 @@ pub fn get_bootstrap_status(
 }
 
 #[tauri::command]
-pub fn restart_sidecar(
+pub async fn restart_sidecar(
     app: AppHandle,
     webview: Webview,
-    sidecar: State<'_, Arc<SidecarManager>>,
 ) -> Result<BootstrapStatus, String> {
     require_main(&webview)?;
-    Ok(sidecar.inner().restart_async(app))
+    with_plugin_views(app, |app, pool| {
+        pool.close_all()?;
+        Ok(app.state::<Arc<SidecarManager>>().inner().restart_async(app.clone()))
+    }).await
 }
 
 #[tauri::command]

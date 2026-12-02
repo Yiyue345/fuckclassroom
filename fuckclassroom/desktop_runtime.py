@@ -37,6 +37,7 @@ from .core.config import AppConfig
 from .core.logging_setup import build_uvicorn_log_config, configure_startup_logging
 from .core.tasks import TaskManager, TaskProgressReporter
 from .desktop_api import build_desktop_api_router
+from .desktop_plugin_ui import ASSET_PREFIX, BRIDGE_PREFIX, DesktopPluginUi
 from .web.reloadable import ReloadableApplication, create_reloadable_app
 
 
@@ -152,11 +153,13 @@ class _DesktopBoundary:
         reloadable: ReloadableApplication,
         publisher: HostBridgePublisher,
         session_token: str,
+        plugin_ui: DesktopPluginUi,
     ) -> None:
         self._app = app
         self._reloadable = reloadable
         self._publisher = publisher
         self._session_token = session_token.encode("utf-8")
+        self._plugin_ui = plugin_ui
         self._cors = CORSMiddleware(
             self._authorized,
             allow_origins=sorted(HOST_ORIGINS),
@@ -180,25 +183,38 @@ class _DesktopBoundary:
             await self._reject(scope, receive, send_no_store, 400, "Invalid Host header")
             return
         origins = headers.getlist("origin")
-        if origins and (len(origins) != 1 or origins[0] not in HOST_ORIGINS):
+        local_origin = f"http://{hosts[0]}"
+        if origins and (len(origins) != 1 or (origins[0] != local_origin and origins[0] not in HOST_ORIGINS)):
             await self._reject(scope, receive, send_no_store, 403, "Untrusted origin")
             return
         await self._cors(scope, receive, send_no_store)
 
     async def _authorized(self, scope: Scope, receive: Receive, send: Send) -> None:
-        values = Headers(scope=scope).getlist("authorization")
+        headers = Headers(scope=scope)
+        values = headers.getlist("authorization")
+        path = scope["path"]
+        is_http = scope["type"] == "http"
+        is_asset = is_http and scope["method"] in {"GET", "HEAD"} and path.startswith(ASSET_PREFIX)
+        if not values and is_asset:
+            await self._plugin_ui.child_app(scope, receive, send)
+            return
         if not values:
             await self._reject(scope, receive, send, 401, "Bearer token required")
             return
         scheme, _, token = values[0].partition(" ")
-        if (
-            len(values) != 1
-            or scheme.lower() != "bearer"
-            or not hmac.compare_digest(token.encode("utf-8"), self._session_token)
-        ):
-            await self._reject(scope, receive, send, 403, "Invalid bearer token")
-            return
-        await self._app(scope, receive, send)
+        if len(values) == 1 and scheme.lower() == "bearer" and token:
+            if is_http and scope["method"] == "GET" and path.startswith(BRIDGE_PREFIX):
+                await self._plugin_ui.child_app(scope, receive, send)
+                return
+            origin = headers.get("origin")
+            host_origin = origin is None or (origin in HOST_ORIGINS and origin != f"http://{headers['host']}")
+            if host_origin and hmac.compare_digest(token.encode("utf-8"), self._session_token):
+                target = self._plugin_ui.child_app if is_asset else self._app
+                await target(scope, receive, send)
+                return
+            if await self._plugin_ui.serve_scoped_api(scope, receive, send, token):
+                return
+        await self._reject(scope, receive, send, 403, "Invalid bearer token")
 
     @staticmethod
     async def _reject(
@@ -271,6 +287,7 @@ def create_desktop_runtime_app(
     tasks = TaskManager()
 
     def on_reloaded(generation: int, last_error: str) -> None:
+        plugin_ui.invalidate(generation)
         publisher.publish("plugin_runtime", generation, {
             "type": "runtime.reloaded",
             "task_id": None,
@@ -280,6 +297,7 @@ def create_desktop_runtime_app(
     reloadable = create_reloadable_app(
         app_config, headless=True, shared_task_manager=tasks, on_reloaded=on_reloaded,
     )
+    plugin_ui = DesktopPluginUi(reloadable)
     app = FastAPI(title="FuckClassroom Desktop", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.get("/api/v1/health")
@@ -351,8 +369,9 @@ def create_desktop_runtime_app(
         return {"ok": True, "task": asdict(state)}
 
     app.include_router(build_desktop_api_router(reloadable))
+    app.include_router(plugin_ui.host_router)
     app.mount("/", reloadable)
-    return _DesktopBoundary(app, reloadable, publisher, session_token)
+    return _DesktopBoundary(app, reloadable, publisher, session_token, plugin_ui)
 
 
 def _write_handshake(path: Path, port: int, session_id: str) -> None:

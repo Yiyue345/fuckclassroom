@@ -15,6 +15,13 @@ fn main() {
         "resize_plugin_child_webview",
         "set_plugin_child_webview_visible",
         "unmount_plugin_child_webview",
+        "mount_or_activate_plugin_webview",
+        "resize_active_plugin_webview",
+        "set_plugin_webview_keep_alive",
+        "set_all_plugin_webviews_visible",
+        "close_plugin_webview",
+        "list_plugin_webviews",
+        "set_plugin_view_cache_limit",
     ];
     tauri_build::try_build(
         tauri_build::Attributes::new()

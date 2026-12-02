@@ -78,6 +78,7 @@ jobs:
           tests.test_desktop_runtime
           tests.test_desktop_sidecar_proto
           tests.test_desktop_core_api
+          tests.test_desktop_plugin_ui
           tests.test_plugin_installer_strategy
           tests.test_desktop_bundle_scripts
           tests.test_protocol_schemas
