@@ -22,6 +22,13 @@ fn main() {
         "close_plugin_webview",
         "list_plugin_webviews",
         "set_plugin_view_cache_limit",
+        "show_native_popup_menu",
+        "get_updater_status",
+        "check_app_update",
+        "download_app_update",
+        "install_app_update",
+        "close_all_plugin_webviews",
+        "open_external_url",
     ];
     tauri_build::try_build(
         tauri_build::Attributes::new()

@@ -310,6 +310,104 @@
       },
       "required": ["minimizeToTrayOnClose"]
     },
+    "PopupMenuItem": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "checked": { "type": ["boolean", "null"] },
+        "separator": { "type": "boolean" }
+      },
+      "required": ["id", "label"],
+      "additionalProperties": false
+    },
+    "ShowNativePopupMenuRequest": {
+      "type": "object",
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/$defs/PopupMenuItem" } },
+        "x": { "type": ["number", "null"], "minimum": 0, "maximum": 16384 },
+        "y": { "type": ["number", "null"], "minimum": 0, "maximum": 16384 }
+      },
+      "required": ["items"],
+      "additionalProperties": false
+    },
+    "PopupMenuSelection": {
+      "description": "Payload of the fc://popup-menu-selected event.",
+      "type": "object",
+      "properties": { "id": { "type": "string", "minLength": 1 } },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "UpdaterStatus": {
+      "description": "Updater command response and payload of the fc://updater-status event.",
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": ["idle", "checking", "available", "up_to_date", "downloading", "downloaded", "installing",
+            "unconfigured", "error"]
+        },
+        "configured": { "type": "boolean" },
+        "currentVersion": { "type": "string" },
+        "availableVersion": { "type": ["string", "null"] },
+        "notes": { "type": ["string", "null"] },
+        "pubDate": { "type": ["string", "null"] },
+        "downloadedBytes": { "type": "integer", "minimum": 0 },
+        "totalBytes": { "type": ["integer", "null"], "minimum": 0 },
+        "readyToInstall": { "type": "boolean" },
+        "error": { "type": ["string", "null"] }
+      },
+      "required": ["state", "configured", "currentVersion", "availableVersion", "notes", "pubDate",
+        "downloadedBytes", "totalBytes", "readyToInstall", "error"],
+      "additionalProperties": false
+    },
+    "InstallAppUpdateRequest": {
+      "type": "object",
+      "properties": {
+        "hasRunningTasks": { "type": ["boolean", "null"] },
+        "force": { "type": ["boolean", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "PluginViewSnapshot": {
+      "type": "object",
+      "properties": {
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "label": { "type": "string" },
+        "keepAlive": { "type": "boolean" },
+        "visible": { "type": "boolean" }
+      },
+      "required": ["pluginId", "label", "keepAlive", "visible"],
+      "additionalProperties": false
+    },
+    "PluginViewPoolSnapshot": {
+      "type": "object",
+      "properties": {
+        "maxCached": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "activePluginId": {
+          "anyOf": [{ "$ref": "#/$defs/PluginId" }, { "type": "null" }]
+        },
+        "globalOverlayHidden": { "type": "boolean" },
+        "views": { "type": "array", "items": { "$ref": "#/$defs/PluginViewSnapshot" } }
+      },
+      "required": ["maxCached", "activePluginId", "globalOverlayHidden", "views"],
+      "additionalProperties": false
+    },
+    "CloseAllPluginWebviewsResponse": { "$ref": "#/$defs/PluginViewPoolSnapshot" },
+    "OpenExternalUrlRequest": {
+      "type": "object",
+      "properties": {
+        "url": { "type": "string", "pattern": "^https://[^/?#]+" }
+      },
+      "required": ["url"],
+      "additionalProperties": false
+    },
+    "OpenExternalUrlResponse": {
+      "type": "object",
+      "properties": { "ok": { "const": true } },
+      "required": ["ok"],
+      "additionalProperties": false
+    },
     "SidecarConfig": {
       "type": "object",
       "properties": {
@@ -326,6 +424,287 @@
         }
       },
       "required": ["baseUrl", "sessionToken", "sessionId"]
+    },
+    "MediaRoot": {
+      "enum": ["downloads", "outputs", "cache"]
+    },
+    "MediaPurpose": {
+      "enum": ["video", "audio", "image", "download", "hls"]
+    },
+    "MediaSignRequest": {
+      "type": "object",
+      "properties": {
+        "root": { "$ref": "#/$defs/MediaRoot" },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|(?![\\s\\S])))[^\\\\:\\u0000-\\u001f\\u007f-\\u009f]+(?![\\s\\S])",
+          "description": "Relative POSIX path within the selected media root. Parent traversal, backslashes, drive letters and control characters are forbidden."
+        },
+        "purpose": { "$ref": "#/$defs/MediaPurpose" },
+        "ttl_seconds": {
+          "type": "integer",
+          "description": "Defaults to 300 seconds. The Sidecar clamps supplied values to 15–3600 seconds."
+        }
+      },
+      "required": ["root", "path", "purpose"]
+    },
+    "MediaSignResponse": {
+      "type": "object",
+      "properties": {
+        "url": { "type": "string", "pattern": "^/api/v1/media/stream/[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}(?![\\s\\S])" },
+        "token": { "type": "string", "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}(?![\\s\\S])" },
+        "expires_at": { "type": "integer", "minimum": 0, "description": "Unix timestamp in seconds." },
+        "purpose": { "$ref": "#/$defs/MediaPurpose" },
+        "content_type": { "type": "string", "minLength": 1 },
+        "size": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["url", "token", "expires_at", "purpose", "content_type", "size"]
+    },
+    "UiExtensionsResponse": {
+      "type": "object",
+      "properties": {
+        "nav_items": { "type": "array", "items": { "$ref": "#/$defs/UiNavItem" } },
+        "micro_slots": {
+          "type": "object",
+          "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/UiMicroSlot" } }
+        },
+        "pages": { "type": "array", "items": { "$ref": "#/$defs/UiPluginPage" } },
+        "settings_sections": { "type": "array", "items": { "$ref": "#/$defs/UiSettingsSection" } }
+      },
+      "required": ["nav_items", "micro_slots", "pages", "settings_sections"]
+    },
+    "UiNavItem": {
+      "type": "object",
+      "properties": {
+        "plugin_id": { "$ref": "#/$defs/PluginId" },
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "icon": { "type": "string" },
+        "route": { "type": "string" }
+      },
+      "required": ["plugin_id", "id", "label"]
+    },
+    "UiMicroSlot": {
+      "type": "object",
+      "properties": {
+        "plugin_id": { "$ref": "#/$defs/PluginId" },
+        "id": { "type": "string", "minLength": 1 },
+        "slot": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "rpc_method": { "type": "string", "minLength": 1 },
+        "icon": { "type": "string" },
+        "confirm": { "type": "string" }
+      },
+      "required": ["plugin_id", "id", "slot", "label", "rpc_method"]
+    },
+    "UiPluginPage": {
+      "type": "object",
+      "properties": {
+        "plugin_id": { "$ref": "#/$defs/PluginId" },
+        "entry": { "type": "string", "pattern": "^ui/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*(?![\\s\\S])" },
+        "keep_alive": { "type": "boolean" },
+        "media_capabilities": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      },
+      "required": ["plugin_id", "entry", "keep_alive"]
+    },
+    "UiSettingsSection": {
+      "type": "object",
+      "properties": {
+        "plugin_id": { "$ref": "#/$defs/PluginId" },
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "fields": { "type": "array", "items": { "type": "object" } }
+      },
+      "required": ["plugin_id", "id", "label"]
+    },
+    "PluginId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{1,63}(?![\\s\\S])"
+    },
+    "PluginDependencyStatus": {
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "requirement": { "type": "string" },
+        "import_name": { "type": "string" },
+        "installed": { "type": "boolean" },
+        "version": { "type": "string" },
+        "optional": { "type": "boolean" },
+        "skipped": { "type": "boolean" }
+      },
+      "required": ["label", "requirement", "import_name", "installed", "version", "optional", "skipped"],
+      "additionalProperties": false
+    },
+    "PluginStatusRow": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/PluginId" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "version": { "type": "string" },
+        "requires": { "type": "array", "items": { "$ref": "#/$defs/PluginId" } },
+        "dependents": { "type": "array", "items": { "$ref": "#/$defs/PluginId" } },
+        "missing_plugin_dependencies": { "type": "array", "items": { "$ref": "#/$defs/PluginId" } },
+        "plugin_dependency_issue": { "type": "boolean" },
+        "builtin": { "type": "boolean" },
+        "source_label": { "type": "string" },
+        "execution": { "enum": ["in_process", "process"] },
+        "isolated": { "type": "boolean" },
+        "route_prefix": { "type": "string" },
+        "rpc_api_version": { "type": "integer" },
+        "rpc_permissions": { "type": "array", "items": { "type": "string" } },
+        "current_enabled": { "type": "boolean" },
+        "desired_enabled": { "type": "boolean" },
+        "restart_required": { "type": "boolean" },
+        "sidecar_restart_required": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "dependencies": { "type": "array", "items": { "$ref": "#/$defs/PluginDependencyStatus" } },
+        "missing_required_dependencies": { "type": "array", "items": { "$ref": "#/$defs/PluginDependencyStatus" } },
+        "missing_optional_dependencies": { "type": "array", "items": { "$ref": "#/$defs/PluginDependencyStatus" } },
+        "dependency_issue": { "type": "boolean" },
+        "compatible": { "type": "boolean" },
+        "compatibility_state": { "type": "string" },
+        "compatibility_label": { "type": "string" },
+        "compatibility_severity": { "type": "string" },
+        "compatibility_message": { "type": "string" },
+        "plugin_api_compatible": { "type": "boolean" },
+        "rpc_api_compatible": { "type": "boolean" },
+        "app_version_satisfied": { "type": "boolean" },
+        "api_version": { "type": "integer" },
+        "current_api_version": { "type": "integer" },
+        "current_rpc_api_version": { "type": "integer" },
+        "app_requires": { "type": "string" },
+        "app_version": { "type": "string" }
+      },
+      "required": ["id", "name", "description", "version", "requires", "dependents", "missing_plugin_dependencies",
+        "plugin_dependency_issue", "builtin", "source_label", "execution", "isolated", "route_prefix",
+        "rpc_api_version", "rpc_permissions", "current_enabled", "desired_enabled", "restart_required",
+        "sidecar_restart_required", "locked", "dependencies", "missing_required_dependencies",
+        "missing_optional_dependencies", "dependency_issue", "compatible", "compatibility_state",
+        "compatibility_label", "compatibility_severity", "compatibility_message", "plugin_api_compatible",
+        "rpc_api_compatible", "app_version_satisfied", "api_version", "current_api_version",
+        "current_rpc_api_version", "app_requires", "app_version"],
+      "additionalProperties": false
+    },
+    "PluginsOverview": {
+      "type": "object",
+      "properties": {
+        "status_rows": { "type": "array", "items": { "$ref": "#/$defs/PluginStatusRow" } },
+        "selection_source": { "type": "string" },
+        "mutable": { "type": "boolean" },
+        "api_version": { "type": "integer" },
+        "app_version": { "type": "string" },
+        "hot_reload_available": { "type": "boolean" },
+        "reload_status": { "type": "object" },
+        "restart_required": { "type": "boolean" }
+      },
+      "required": ["status_rows", "selection_source", "mutable", "api_version", "app_version",
+        "hot_reload_available", "reload_status", "restart_required"],
+      "additionalProperties": false
+    },
+    "RegistryUiSupport": { "enum": ["web", "desktop", "headless_only", "none"] },
+    "RegistryPluginRow": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/PluginId" },
+        "name": { "type": "string" },
+        "summary": { "type": "string" },
+        "publisher": { "type": "string" },
+        "official": { "type": "boolean" },
+        "status": { "type": "string" },
+        "installed_version": { "type": "string" },
+        "target_version": { "type": "string" },
+        "action": { "enum": ["install", "update", "installed", "blocked", "unavailable"] },
+        "update_blocked": { "type": "boolean" },
+        "compatibility_state": { "type": "string" },
+        "compatibility_label": { "type": "string" },
+        "compatibility_message": { "type": "string" },
+        "compatibility_severity": { "type": "string" },
+        "app_version_satisfied": { "type": "boolean" },
+        "channel": { "type": "string" },
+        "released_at": { "type": "string" },
+        "changelog_url": { "type": "string" },
+        "signed": { "type": "boolean" },
+        "required_plugins": { "type": "array", "items": { "$ref": "#/$defs/PluginId" } },
+        "missing_plugin_dependencies": { "type": "array", "items": { "$ref": "#/$defs/PluginId" } },
+        "ui_support": { "$ref": "#/$defs/RegistryUiSupport" }
+      },
+      "required": ["id", "name", "summary", "publisher", "official", "status", "installed_version",
+        "target_version", "action", "update_blocked", "compatibility_state", "compatibility_label",
+        "compatibility_message", "compatibility_severity", "app_version_satisfied", "channel", "released_at",
+        "changelog_url", "signed", "required_plugins", "missing_plugin_dependencies", "ui_support"],
+      "additionalProperties": false
+    },
+    "RegistryCatalogResponse": {
+      "type": "object",
+      "properties": {
+        "registry_url": { "type": "string" },
+        "include_beta": { "type": "boolean" },
+        "plugins": { "type": "array", "items": { "$ref": "#/$defs/RegistryPluginRow" } },
+        "install_tasks": { "type": "object", "additionalProperties": { "$ref": "#/$defs/TaskRecord" } }
+      },
+      "required": ["registry_url", "include_beta", "plugins", "install_tasks"],
+      "additionalProperties": false
+    },
+    "PluginViewSessionResponse": {
+      "type": "object",
+      "properties": {
+        "plugin_id": { "$ref": "#/$defs/PluginId" },
+        "runtime_generation": { "type": "integer", "minimum": 1 },
+        "plugin_ui_url": { "type": "string" },
+        "scoped_plugin_token": { "$ref": "#/$defs/PluginViewCredential" },
+        "view_id": { "$ref": "#/$defs/PluginViewCredential" },
+        "keep_alive": { "type": "boolean" }
+      },
+      "required": ["plugin_id", "runtime_generation", "plugin_ui_url", "scoped_plugin_token", "view_id", "keep_alive"],
+      "additionalProperties": false
+    },
+    "PluginViewCredential": { "type": "string", "pattern": "^[a-f0-9]{64}(?![\\s\\S])" },
+    "PluginUiBridgeConfig": {
+      "type": "object",
+      "properties": {
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "runtimeGeneration": { "type": "integer", "minimum": 1 },
+        "theme": { "enum": ["light", "dark"] },
+        "tokens": { "type": "object", "additionalProperties": { "type": "string" } },
+        "scopedToken": { "$ref": "#/$defs/PluginViewCredential" }
+      },
+      "required": ["pluginId", "runtimeGeneration", "theme", "tokens", "scopedToken"],
+      "additionalProperties": false
+    },
+    "MicroSlotInvokeRequest": {
+      "type": "object",
+      "properties": {
+        "params": { "type": "object" }
+      }
+    },
+    "MicroSlotInvokeResponse": {
+      "type": "object",
+      "properties": {
+        "ok": { "const": true },
+        "plugin_id": { "$ref": "#/$defs/PluginId" },
+        "slot_id": { "type": "string", "minLength": 1 },
+        "method": { "type": "string", "minLength": 1 },
+        "result": true
+      },
+      "required": ["ok", "plugin_id", "slot_id", "method", "result"]
+    },
+    "PluginRpcInvokeRequest": {
+      "type": "object",
+      "properties": {
+        "method": { "type": "string", "minLength": 1 },
+        "params": { "type": "object" }
+      },
+      "required": ["method"]
+    },
+    "PluginRpcInvokeResponse": {
+      "type": "object",
+      "properties": {
+        "ok": { "const": true },
+        "result": true
+      },
+      "required": ["ok", "result"]
     }
   }
 }

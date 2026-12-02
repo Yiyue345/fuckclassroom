@@ -185,17 +185,7 @@ class ClassroomClientProcessProxy:
         lesson_id: str,
         export_kind: str,
     ) -> ExportedFile:
-        payload = self._dict(
-            self._call(
-                "classroom.export.download",
-                {
-                    "course_id": course_id,
-                    "lesson_id": lesson_id,
-                    "export_kind": export_kind,
-                },
-                timeout=10 * 60,
-            )
-        )
+        payload = self._save_export(course_id, lesson_id, export_kind)
         saved_path = Path(str(payload["saved_path"]))
         return ExportedFile(
             filename=str(payload["filename"]),
@@ -204,6 +194,36 @@ class ClassroomClientProcessProxy:
             saved_path=saved_path,
             from_cache=bool(payload.get("from_cache")),
         )
+
+    def save_lesson_export(self, course_id: str, lesson_id: str, export_kind: str) -> Path:
+        payload = self._save_export(course_id, lesson_id, export_kind, validate_path=True)
+        return Path(str(payload["saved_path"]))
+
+    def _save_export(self, course_id: str, lesson_id: str, export_kind: str, *, validate_path: bool = False):
+        return self._dict(
+            self._call(
+                "classroom.export.download",
+                {
+                    "course_id": course_id,
+                    "lesson_id": lesson_id,
+                    "export_kind": export_kind,
+                    "validate_path": validate_path,
+                },
+                timeout=10 * 60,
+            )
+        )
+
+    def save_recording(self, course_id: str, lesson_id: str, resource_index: int, progress) -> Path:
+        try:
+            result = self.host.call_sync(
+                "classroom.recording.download",
+                {"course_id": course_id, "lesson_id": lesson_id, "resource_index": resource_index},
+                progress=progress,
+                timeout=8 * 60 * 60,
+            )
+        except ProcessPluginError as exc:
+            raise ClassroomClientError(str(exc)) from exc
+        return Path(str(result))
 
     @staticmethod
     def _dict(value: object) -> dict[str, Any]:
@@ -279,6 +299,9 @@ def setup_services(context: PluginContext) -> None:
     services.add("semester_sync", semester_sync)
     services.add("auth_service", auth_service)
     services.add("download_library", DownloadLibrary(config.downloads_dir))
+    from .desktop import register_rpc
+
+    register_rpc(context)
 
 
 async def startup(context: PluginContext) -> None:

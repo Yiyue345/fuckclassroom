@@ -37,6 +37,7 @@ from .core.config import AppConfig
 from .core.logging_setup import build_uvicorn_log_config, configure_startup_logging
 from .core.tasks import TaskManager, TaskProgressReporter
 from .desktop_api import build_desktop_api_router
+from .desktop_media import MEDIA_SIGN_PATH, MEDIA_STREAM_PREFIX, DesktopMediaRouter
 from .desktop_plugin_ui import ASSET_PREFIX, BRIDGE_PREFIX, DesktopPluginUi
 from .web.reloadable import ReloadableApplication, create_reloadable_app
 
@@ -154,17 +155,20 @@ class _DesktopBoundary:
         publisher: HostBridgePublisher,
         session_token: str,
         plugin_ui: DesktopPluginUi,
+        media: DesktopMediaRouter,
     ) -> None:
         self._app = app
         self._reloadable = reloadable
         self._publisher = publisher
         self._session_token = session_token.encode("utf-8")
         self._plugin_ui = plugin_ui
+        self._media = media
         self._cors = CORSMiddleware(
             self._authorized,
             allow_origins=sorted(HOST_ORIGINS),
-            allow_methods=["GET", "POST", "PUT", "DELETE"],
+            allow_methods=["GET", "HEAD", "POST", "PUT", "DELETE"],
             allow_headers=["Authorization", "Content-Type", "Range"],
+            expose_headers=["Accept-Ranges", "Content-Range", "Content-Disposition"],
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -194,6 +198,9 @@ class _DesktopBoundary:
         values = headers.getlist("authorization")
         path = scope["path"]
         is_http = scope["type"] == "http"
+        if is_http and scope["method"] in {"GET", "HEAD"} and path.startswith(MEDIA_STREAM_PREFIX):
+            await self._media.stream_app(scope, receive, send)
+            return
         is_asset = is_http and scope["method"] in {"GET", "HEAD"} and path.startswith(ASSET_PREFIX)
         if not values and is_asset:
             await self._plugin_ui.child_app(scope, receive, send)
@@ -212,6 +219,12 @@ class _DesktopBoundary:
                 target = self._plugin_ui.child_app if is_asset else self._app
                 await target(scope, receive, send)
                 return
+            if is_http and scope["method"] == "POST" and path == MEDIA_SIGN_PATH:
+                plugin_id = self._plugin_ui.scoped_plugin_id(token)
+                if plugin_id is not None:
+                    scoped = {**scope, "state": {**scope.get("state", {}), "desktop_scoped_plugin_id": plugin_id}}
+                    await self._app(scoped, receive, send)
+                    return
             if await self._plugin_ui.serve_scoped_api(scope, receive, send, token):
                 return
         await self._reject(scope, receive, send, 403, "Invalid bearer token")
@@ -297,7 +310,9 @@ def create_desktop_runtime_app(
     reloadable = create_reloadable_app(
         app_config, headless=True, shared_task_manager=tasks, on_reloaded=on_reloaded,
     )
-    plugin_ui = DesktopPluginUi(reloadable)
+    desktop_api = build_desktop_api_router(reloadable)
+    plugin_ui = DesktopPluginUi(reloadable, desktop_api)
+    media = DesktopMediaRouter(app_config)
     app = FastAPI(title="FuckClassroom Desktop", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.get("/api/v1/health")
@@ -368,10 +383,11 @@ def create_desktop_runtime_app(
         state = tasks.start(settings.title, worker, notify_on_complete=settings.notify)
         return {"ok": True, "task": asdict(state)}
 
-    app.include_router(build_desktop_api_router(reloadable))
+    app.include_router(desktop_api)
     app.include_router(plugin_ui.host_router)
+    app.include_router(media.router)
     app.mount("/", reloadable)
-    return _DesktopBoundary(app, reloadable, publisher, session_token, plugin_ui)
+    return _DesktopBoundary(app, reloadable, publisher, session_token, plugin_ui, media)
 
 
 def _write_handshake(path: Path, port: int, session_id: str) -> None:

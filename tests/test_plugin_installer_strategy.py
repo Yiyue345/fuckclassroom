@@ -34,6 +34,7 @@ class PluginInstallerStrategyTests(unittest.TestCase):
             "FC_UV_BIN",
             "FC_UV_INDEX_URL",
             "FC_UV_FIND_LINKS",
+            "FC_SKIP_UV_DRY_RUN",
         ):
             os.environ.pop(name, None)
         self.binary_name = "uv.exe" if os.name == "nt" else "uv"
@@ -60,6 +61,18 @@ class PluginInstallerStrategyTests(unittest.TestCase):
         self.assertEqual(command[7:], [
             "--index-url", index_url, "--find-links", find_links, "package",
         ])
+
+    def test_constraints_and_dry_run_arguments_in_both_modes(self) -> None:
+        constraints_file = self.root / "joint constraints.txt"
+        os.environ["FC_UV_BIN"] = str(self.uv_bin)
+        for mode in ("pip", "uv"):
+            with self.subTest(mode=mode):
+                os.environ["FC_INSTALLER_MODE"] = mode
+                strategy = PackageInstallerStrategy(self.config)
+                self.assertEqual(strategy.mode, mode)
+                self.assertEqual(strategy.build_install_command(
+                    ["package"], constraints_file=constraints_file, dry_run=True,
+                )[-4:], ["-c", str(constraints_file), "--dry-run", "package"])
 
     def test_forced_pip_overrides_explicit_uv(self) -> None:
         os.environ.update(FC_INSTALLER_MODE=" PiP ", FC_UV_BIN=str(self.uv_bin))
@@ -158,10 +171,17 @@ class PluginInstallerStrategyTests(unittest.TestCase):
         )
         pending = [{"installed": False, "optional": flag} for flag in (False, True)]
         installed = [{"installed": True, "optional": flag} for flag in (False, True)]
+        constraints_paths = {}
 
         def start_process(command, **kwargs):
             self.assertTrue(self.config.data_dir.is_dir())
             self.assertTrue(self.config.uv_cache_dir.is_dir())
+            path = Path(command[command.index("-c") + 1])
+            constraints_paths[command[-1]] = path
+            constraints = path.read_text(encoding="utf-8").splitlines()
+            self.assertIn("required>=1", constraints)
+            if command[-1] == "addon==2":
+                self.assertIn("addon==2,>=1", constraints)
             process = Mock(returncode=0)
             process.communicate.return_value = ("", None)
             return process
@@ -181,11 +201,15 @@ class PluginInstallerStrategyTests(unittest.TestCase):
         ]
         self.assertEqual(
             [call.args[0] for call in popen.call_args_list],
-            [[*prefix, "required>=1"], [*prefix, "addon==2"]],
+            [
+                [*prefix, "-c", str(constraints_paths[target]), *dry_run, target]
+                for dry_run in (["--dry-run"], [])
+                for target in ("required>=1", "addon==2")
+            ],
         )
         for call in popen.call_args_list:
             self.assertEqual(call.kwargs["cwd"], str(self.config.data_dir))
-        self.assertEqual(progress.log.call_count, 2)
+        self.assertEqual(progress.log.call_count, 4)
         for call in progress.log.call_args_list:
             self.assertIn("--index-url <redacted>", call.args[0])
             self.assertNotIn(index_url, call.args[0])

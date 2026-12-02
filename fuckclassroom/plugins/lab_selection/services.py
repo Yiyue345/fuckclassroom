@@ -55,20 +55,42 @@ def slot_reason(slot):
     return "" if slot.get("list") else "没有可选时间"
 
 
-def find_subject(groups, subject_id):
+def _find_group(groups, group_id):
+    return next(
+        (group for group in groups if str((group.get("groupInfo") or {}).get("id")) == group_id),
+        None,
+    )
+
+
+def _find_subject(groups, subject_id):
     for group in groups:
         for subject in rows(group.get("list", []), "实验项目"):
             if str(subject.get("id")) == subject_id:
-                if subject.get("selectItemString"):
-                    raise LabSelectionError("该实验已经选课，请刷新查看")
-                try:
-                    eligible = int(group["needComplete"]) > int(group["selectCount"])
-                except (KeyError, TypeError, ValueError):
-                    eligible = False
-                if not eligible:
-                    raise LabSelectionError("该类实验已达到要求或选课条件不完整")
-                return subject
+                return group, subject
     raise LabSelectionError("实验项目已不可用，请刷新")
+
+
+def find_subject(groups, subject_id):
+    group, subject = _find_subject(groups, subject_id)
+    if subject.get("selectItemString"):
+        raise LabSelectionError("该实验已经选课，请刷新查看")
+    try:
+        eligible = int(group["needComplete"]) > int(group["selectCount"])
+    except (KeyError, TypeError, ValueError):
+        eligible = False
+    if not eligible:
+        raise LabSelectionError("该类实验已达到要求或选课条件不完整")
+    return subject
+
+
+def _submit(client, operation, **params):
+    try:
+        client.request(operation, **params)
+    except LabRejected:
+        raise
+    except Exception as exc:
+        # Upstream may have applied the change before the connection failed.
+        raise LabSubmissionUncertain("提交未确认，请先刷新已选状态，再决定是否重试。" + str(exc)[:300]) from exc
 
 
 class LabSelectionService:
@@ -129,7 +151,7 @@ class LabSelectionService:
 
             groups = rows(client.request("subjects", taskId=identifier(task_id)), "实验项目")
             if group_id:
-                group = next((g for g in groups if str((g.get("groupInfo") or {}).get("id")) == group_id), None)
+                group = _find_group(groups, group_id)
                 if group is None:
                     raise LabSelectionError("实验分组已不可用，请刷新")
                 if flag(group.get("hasSelect")):
@@ -164,7 +186,7 @@ class LabSelectionService:
                 raise LabSelectionError("教务账号已变化，请核对候补任务")
             groups = rows(client.request("subjects", taskId=task_id), "实验项目")
             if group_id:
-                group = next((g for g in groups if str((g.get("groupInfo") or {}).get("id")) == group_id), None)
+                group = _find_group(groups, group_id)
                 if group is None:
                     raise LabSelectionError("实验分组已不可用，请刷新")
                 reason = group_reason(group)
@@ -182,14 +204,7 @@ class LabSelectionService:
                 operation, params = "select_items", {"itemIds": item_ids, "stuId": identifier(subject.get("stuId"))}
             if before_submit is not None:
                 before_submit()
-            try:
-                client.request(operation, taskId=task_id, selectWey=1, **params)
-            except LabRejected:
-                raise
-            except Exception as exc:
-                # A GET mutation may have reached the server even if its response
-                # is lost. Never automatically retry an enrollment request.
-                raise LabSubmissionUncertain("提交未确认，请先刷新已选状态，再决定是否重试。" + str(exc)[:300]) from exc
+            _submit(client, operation, taskId=task_id, selectWey=1, **params)
             try:
                 after = rows(client.request("subjects", taskId=task_id), "实验项目")
                 if group_id:
@@ -201,9 +216,77 @@ class LabSelectionService:
             return {"verified": verified, "message": "选课成功，已核验已选状态" if verified else "教务已接受提交，但尚未核验已选状态，请刷新确认，勿重复提交"}
 
 
+    def drop(self, task_id, *, group_id="", subject_id=""):
+        task_id = identifier(task_id)
+        if bool(group_id) == bool(subject_id):
+            raise LabSelectionError("请选择一个已选分组或实验")
+        with self._action_lock, connect(self.session) as client:
+            groups = rows(client.request("subjects", taskId=task_id), "实验项目")
+            if group_id:
+                group_id = identifier(group_id)
+                group = _find_group(groups, group_id)
+                if group is None or not flag(group.get("hasSelect")):
+                    raise LabSelectionError("未找到已选分组，请刷新")
+                operation, params = "drop_group", {"groupId": group_id}
+            else:
+                subject_id = identifier(subject_id)
+                _, subject = _find_subject(groups, subject_id)
+                if not subject.get("selectItemString"):
+                    raise LabSelectionError("未找到已选实验时间，请刷新")
+                operation, params = "drop_subject", {
+                    "subjectId": subject_id, "stuId": identifier(subject.get("stuId")),
+                }
+
+            _submit(client, operation, taskId=task_id, **params)
+            try:
+                after = rows(client.request("subjects", taskId=task_id), "实验项目")
+                if group_id:
+                    group = _find_group(after, group_id)
+                    verified = group is not None and group.get("hasSelect") in (False, "0", "false")
+                else:
+                    _, subject = _find_subject(after, subject_id)
+                    verified = not subject.get("selectItemString")
+            except Exception:
+                verified = False
+            message = (
+                "退课成功，已核验已选状态" if verified
+                else "教务已接受退课提交，但尚未核验已选状态，请刷新确认，勿重复提交"
+            )
+            return {"verified": verified, "message": message}
+
+
+def lab_session_status(lab):
+    with lab.session.defer_hy2_start():
+        return lab.session.get_session_status()
+
+
+def lab_status(lab, waitlist):
+    status = lab_session_status(lab)
+    jobs = waitlist.list_jobs()
+    return {
+        "session": {
+            "is_saved": status.is_saved,
+            "is_valid": status.is_valid,
+            "saved_at": status.saved_at,
+            "checked_at": status.checked_at,
+            "message": status.message.partition("无效：")[0] + "无效，请重新登录"
+            if "无效：" in status.message else status.message,
+        },
+        "waitlist": {
+            "total": len(jobs),
+            "active": sum(bool(job.get("is_active")) for job in jobs),
+            "selected": sum(job.get("status") == "selected" for job in jobs),
+        },
+    }
+
+
 def setup_services(context):
     from .waitlist import LabWaitlist
 
     lab = LabSelectionService(get_academic_session(context))
     context.services.add("lab_selection", lab)
-    context.services.add("lab_waitlist", LabWaitlist(lab, context.config.data_dir / "lab_selection" / "waitlist.json"))
+    waitlist = LabWaitlist(lab, context.config.data_dir / "lab_selection" / "waitlist.json")
+    context.services.add("lab_waitlist", waitlist)
+    registry = context.services.maybe("plugin_rpc")
+    if registry is not None:
+        registry.register("lab_selection.status", lambda _call, _params: lab_status(lab, waitlist))

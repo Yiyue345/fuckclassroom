@@ -254,7 +254,7 @@ def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
         client = getattr(state, "desktop_registry_catalog", None)
         if client is None or refresh:
             # The Registry client's catalog cache is instance-local.
-            client = state.desktop_registry_catalog = PluginRegistryClient(state.plugin_manager)
+            client = state.desktop_registry_catalog = PluginRegistryClient(state.plugin_manager, client_mode="desktop")
         channels = await asyncio.to_thread(_registry_channels, state, include_beta)
         rows = await asyncio.to_thread(
             client.catalog, current_enabled=state.plugin_registry.plugin_ids, channels=channels,
@@ -292,12 +292,16 @@ def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
         if body.version is None:
             client = getattr(state, "desktop_registry_installer", None)
             if client is None:
-                client = state.desktop_registry_installer = PluginRegistryClient(state.plugin_manager)
+                client = state.desktop_registry_installer = PluginRegistryClient(
+                    state.plugin_manager, client_mode="desktop",
+                )
             install = client.install
         else:
             client = getattr(state, "desktop_pinned_registry_installer", None)
             if client is None:
-                client = state.desktop_pinned_registry_installer = _RegistryInstaller(state.plugin_manager)
+                client = state.desktop_pinned_registry_installer = _RegistryInstaller(
+                    state.plugin_manager, client_mode="desktop",
+                )
             install = partial(client.install_requested, version=body.version)
         current_enabled = state.plugin_registry.plugin_ids
         transaction = services.get("plugin_update_transaction")

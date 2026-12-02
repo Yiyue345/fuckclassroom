@@ -558,6 +558,12 @@ class LocalTranscriptionService:
         cache_identity = f"repo:{repo_id}"
         with _model_maintenance_window():
             with _MODEL_LOCK:
+                root = self.config.asr_models_dir.resolve()
+                if (
+                    repo_cache.resolve() != root / cache_name
+                    or lock_cache.resolve() != root / ".locks" / cache_name
+                ):
+                    raise LocalTranscriptionError("语音模型缓存路径非法")
                 for key in [
                     key
                     for key in _MODEL_CACHE

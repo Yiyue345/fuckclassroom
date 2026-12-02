@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 from dataclasses import asdict
 
-from fuckclassroom.classroom import ClassroomClient, Course, Term
+from fuckclassroom.classroom import ClassroomClient, ClassroomClientError, Course, Term
 from fuckclassroom.core.config import AppConfig
 
 
@@ -110,16 +110,28 @@ def handle_call(method, params, context, progress):
         result["path"] = str(result["path"])
         return result
     if method == "classroom.export.download":
-        result = client.download_lesson_export(
+        arguments = (
             str(params.get("course_id") or ""),
             str(params.get("lesson_id") or ""),
             str(params.get("export_kind") or ""),
         )
+        if params.get("validate_path"):
+            target = client.get_lesson_export_target(*arguments).path
+            if not target.resolve().is_relative_to(client.config.downloads_dir.resolve()):
+                raise ClassroomClientError("导出保存路径非法")
+        result = client.download_lesson_export(*arguments)
         return {
             "filename": result.filename,
             "content_type": result.content_type,
             "saved_path": str(result.saved_path),
             "from_cache": result.from_cache,
         }
+    if method == "classroom.recording.download":
+        from .recording import save_recording
+
+        return str(save_recording(
+            client, str(params["course_id"]), str(params["lesson_id"]),
+            int(params["resource_index"]), progress,
+        ))
 
     raise ValueError(f"未知 Classroom Worker 方法：{method}")

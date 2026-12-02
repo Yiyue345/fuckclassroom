@@ -15,10 +15,15 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from pydantic import BaseModel, Field, StrictStr, StringConstraints, TypeAdapter
 from starlette.datastructures import State
 from starlette.responses import FileResponse, JSONResponse
+from starlette.routing import Match
 from starlette.types import Receive, Scope, Send
 from typing_extensions import NotRequired, TypedDict
 
 from .desktop_api import _generation_state
+from .plugins.manager import PluginDescriptor
+from .plugins.rpc import (
+    PluginRpcError, PluginRpcInvalidParams, PluginRpcMethodNotFound, PluginRpcPermissionError,
+)
 from .web.reloadable import ReloadableApplication
 
 
@@ -76,6 +81,14 @@ class _ThemeConfig(BaseModel):
     tokens: dict[StrictStr, StrictStr]
 
 
+class _MicroSlotInvokeRequest(BaseModel):
+    params: object = Field(default_factory=dict)
+
+
+class _PluginRpcInvokeRequest(_MicroSlotInvokeRequest):
+    method: _NonEmpty
+
+
 @dataclass(slots=True)
 class PluginViewSession:
     plugin_id: str
@@ -111,15 +124,23 @@ def _ui_file(root: Path, path: str) -> Path:
     raise HTTPException(404, "Plugin UI file not found")
 
 
+def _enabled_descriptors(state: State) -> dict[str, PluginDescriptor]:
+    descriptors = getattr(state, "desktop_plugin_descriptors", None)
+    if descriptors is None:
+        enabled = set(state.plugin_registry.plugin_ids)
+        descriptors = {item.id: item for item in state.plugin_manager.descriptors() if item.id in enabled}
+        state.desktop_plugin_descriptors = descriptors
+    return descriptors
+
+
 def _discover(state: State) -> dict[str, _PluginUi]:
     catalog = getattr(state, "desktop_plugin_ui_catalog", None)
     if catalog is not None:
         return catalog
     catalog = {}
-    enabled = set(state.plugin_registry.plugin_ids)
-    for descriptor in state.plugin_manager.descriptors():
+    for descriptor in _enabled_descriptors(state).values():
         root = descriptor.root
-        if descriptor.id not in enabled or root is None or not _PLUGIN_ID.fullmatch(descriptor.id):
+        if root is None or not _PLUGIN_ID.fullmatch(descriptor.id):
             continue
         try:
             manifest = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
@@ -132,9 +153,36 @@ def _discover(state: State) -> dict[str, _PluginUi]:
     return catalog
 
 
+async def _call_rpc(state: State, plugin_id: str, method: str, params: object) -> object:
+    descriptor = _enabled_descriptors(state).get(plugin_id)
+    if descriptor is None:
+        raise HTTPException(404, "Plugin not found")
+    rpc = state.plugin_rpc
+    permissions = descriptor.rpc_permissions
+    try:
+        if method not in permissions:
+            if descriptor.execution != "in_process" or not method.startswith(f"{plugin_id}."):
+                raise PluginRpcPermissionError(f"RPC method is not permitted: {method}")
+            if method not in rpc.methods:
+                raise PluginRpcMethodNotFound(f"RPC method not found: {method}")
+            permissions = (*permissions, method)
+        if not isinstance(params, dict):
+            raise PluginRpcInvalidParams("RPC params must be a JSON object")
+        return await rpc.call(plugin_id=plugin_id, permissions=permissions, method=method, params=params)
+    except PluginRpcPermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except PluginRpcMethodNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except PluginRpcInvalidParams as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except PluginRpcError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 class DesktopPluginUi:
-    def __init__(self, reloadable: ReloadableApplication) -> None:
+    def __init__(self, reloadable: ReloadableApplication, desktop_api: APIRouter) -> None:
         self._reloadable = reloadable
+        self._desktop_api = desktop_api
         self._generation = reloadable.runtime_generation
         self._views: dict[str, PluginViewSession] = {}
         self.host_router, self.child_app = self._build_routes()
@@ -162,15 +210,32 @@ class DesktopPluginUi:
         plugin_id, _, route = path[len(_PLUGIN_API_PREFIX):].partition("/")
         if not route or "\\" in route or any(part in {".", ".."} for part in route.split("/")):
             return None
+        # Reserve host paths even when the runtime would redirect a trailing slash.
+        host_scope = {**scope, "path": path.rstrip("/")}
+        if any(entry.matches(host_scope)[0] is not Match.NONE for entry in self._desktop_api.routes):
+            return None
         view = self._view(plugin_id)
         if view and hmac.compare_digest(view.scoped_plugin_token.encode(), token.encode()):
             return view
+        return None
+
+    def scoped_plugin_id(self, token: str) -> str | None:
+        self.invalidate(self._reloadable.runtime_generation)
+        for view in self._views.values():
+            if hmac.compare_digest(view.scoped_plugin_token.encode(), token.encode()):
+                return view.plugin_id
         return None
 
     async def serve_scoped_api(self, scope: Scope, receive: Receive, send: Send, token: str) -> bool:
         view = self._scoped_view(scope, token)
         if view is None:
             return False
+        if scope["path"] == f"{_PLUGIN_API_PREFIX}{view.plugin_id}/_rpc":
+            if scope["method"] != "POST":
+                return False
+            child_scope = {**scope, "state": {**scope.get("state", {}), "desktop_plugin_view": view}}
+            await self.child_app(child_scope, receive, send)
+            return True
         try:
             async with _generation_state(self._reloadable):
                 if self._scoped_view(scope, token) is not view:
@@ -199,14 +264,47 @@ class DesktopPluginUi:
             nav_items = []
             micro_slots: dict[str, list[dict[str, str]]] = {}
             pages = []
+            settings_sections = []
             for plugin_id, plugin in _discover(state).items():
                 nav_items.extend({**item, "plugin_id": plugin_id} for item in plugin.spec.get("nav_items", []))
+                settings_sections.extend(
+                    {**section, "plugin_id": plugin_id} for section in plugin.spec.get("settings_sections", [])
+                )
                 for item in plugin.spec.get("micro_slots", []):
                     micro_slots.setdefault(item["slot"], []).append({**item, "plugin_id": plugin_id})
                 page = plugin.spec.get("page")
                 if page is not None:
                     pages.append({**page, "plugin_id": plugin_id, "keep_alive": page.get("keep_alive", False)})
-            return {"nav_items": nav_items, "micro_slots": micro_slots, "pages": pages}
+            return {
+                "nav_items": nav_items, "micro_slots": micro_slots, "pages": pages,
+                "settings_sections": settings_sections,
+            }
+
+        @router.post("/api/v1/host/plugins/{plugin_id}/micro-slots/{slot_id}/invoke")
+        async def invoke_micro_slot(
+            plugin_id: str, slot_id: str, body: _MicroSlotInvokeRequest | None = None,
+            state: State = Depends(runtime_state),
+        ):
+            plugin = _discover(state).get(plugin_id)
+            if plugin is None:
+                raise HTTPException(404, "Plugin UI not found")
+            slot = next((item for item in plugin.spec.get("micro_slots", []) if item["id"] == slot_id), None)
+            if slot is None:
+                raise HTTPException(404, "Micro-slot not found")
+            method = slot["rpc_method"]
+            result = await _call_rpc(state, plugin_id, method, body.params if body is not None else {})
+            return {"ok": True, "plugin_id": plugin_id, "slot_id": slot_id, "method": method, "result": result}
+
+        @router.post(f"{_PLUGIN_API_PREFIX}{{plugin_id}}/_rpc")
+        @child_app.post(f"{_PLUGIN_API_PREFIX}{{plugin_id}}/_rpc")
+        async def invoke_plugin_rpc(
+            plugin_id: str, body: _PluginRpcInvokeRequest, request: Request,
+            state: State = Depends(runtime_state),
+        ):
+            view = getattr(request.state, "desktop_plugin_view", None)
+            if view is not None and self._view(plugin_id) is not view:
+                raise HTTPException(403, "Invalid plugin view")
+            return {"ok": True, "result": await _call_rpc(state, plugin_id, body.method, body.params)}
 
         @router.post("/api/v1/host/plugins/{plugin_id}/view")
         async def create_view(plugin_id: str, request: Request, state: State = Depends(runtime_state)):

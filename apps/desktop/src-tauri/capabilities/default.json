@@ -28,6 +28,13 @@
     "allow-set-all-plugin-webviews-visible",
     "allow-close-plugin-webview",
     "allow-list-plugin-webviews",
-    "allow-set-plugin-view-cache-limit"
+    "allow-set-plugin-view-cache-limit",
+    "allow-show-native-popup-menu",
+    "allow-get-updater-status",
+    "allow-check-app-update",
+    "allow-download-app-update",
+    "allow-install-app-update",
+    "allow-close-all-plugin-webviews",
+    "allow-open-external-url"
   ]
 }

@@ -1,0 +1,323 @@
+from __future__ import annotations
+
+import asyncio
+import io
+import os
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
+
+from fastapi.testclient import TestClient
+
+from fuckclassroom.classroom import ClassroomClientError, Course, CourseDetail, Lesson
+from fuckclassroom.core.config import AppConfig
+from fuckclassroom.core.plugins import PluginRegistry
+from fuckclassroom.plugins.ai_summary.client import AIClient
+from fuckclassroom.plugins.ai_summary.errors import AIClientError
+from fuckclassroom.plugins.ai_summary.plugin import build_plugin as ai_plugin
+from fuckclassroom.plugins.ai_summary.routes import register_rpc as register_ai_rpc
+from fuckclassroom.plugins.classroom.plugin import build_plugin as classroom_plugin
+from fuckclassroom.plugins.core_ui.plugin import build_plugin as core_plugin
+from fuckclassroom.plugins.ocr.plugin import build_plugin as ocr_plugin
+from fuckclassroom.plugins.ocr.routes import register_rpc as register_ocr_rpc
+from fuckclassroom.plugins.ocr.services import OcrService
+from fuckclassroom.plugins.ocr.worker import handle_call as ocr_worker
+from fuckclassroom.plugins.processing.desktop import register_rpc as register_processing_rpc
+from fuckclassroom.plugins.processing.plugin import build_plugin as processing_plugin
+from fuckclassroom.plugins.rpc import PluginRpcError, PluginRpcInvalidParams
+from fuckclassroom.plugins.transcription.engine import LocalTranscriptionService
+from fuckclassroom.plugins.transcription.environment import AsrRuntimeCapabilities
+from fuckclassroom.plugins.transcription.errors import LocalTranscriptionError
+from fuckclassroom.plugins.transcription.plugin import build_plugin as transcription_plugin
+from fuckclassroom.plugins.transcription.routes import register_rpc as register_transcription_rpc
+from fuckclassroom.web.app import create_app
+
+
+PREFIX = "/api/v1/plugins"
+LESSON = "/courses/course-1/lessons/lesson-1"
+OUTPUT_URL = LESSON + "/outputs"
+SECRET = "test-api-key-must-never-be-returned"
+
+
+class PipelineDesktopApiTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.config = AppConfig(data_dir=root)
+        self.enterContext(patch.dict(os.environ, {
+            "FUCKCLASSROOM_AI_API_KEY": SECRET,
+            "FUCKCLASSROOM_AI_BASE_URL": f"https://example.invalid/{SECRET}",
+            "FUCKCLASSROOM_AI_MODEL": "test-ai",
+            "FUCKCLASSROOM_OCR_ENGINE": "auto",
+            "FUCKCLASSROOM_OCR_CACHE_ENABLED": "1",
+            "FUCKCLASSROOM_ASR_MODEL": "small",
+            "FUCKCLASSROOM_ASR_DEVICE": "cuda",
+            "FUCKCLASSROOM_ASR_COMPUTE_TYPE": "float16",
+        }))
+        self.registry = PluginRegistry([
+            core_plugin(), *(
+                replace(build(), startup=None, shutdown=None)
+                for build in (classroom_plugin, processing_plugin, transcription_plugin, ocr_plugin, ai_plugin)
+            ),
+        ])
+        self.enterContext(patch("fuckclassroom.web.app.build_plugin_registry", return_value=self.registry))
+        self.app = create_app(self.config, headless=True)
+        self.client = self.enterContext(TestClient(self.app))
+        self.rpc = self.app.state.plugin_rpc
+        self.runtime = self.app.state.plugin_runtime
+        self.services = self.runtime.services
+        self.extraction = self.services.get("extraction_service")
+        self.tasks = self.services.get("task_manager")
+        self.transcription = self.services.get("transcription_service")
+        self.detail = CourseDetail(
+            Course("course-1", "Course", "Teacher", "", "", "", ""),
+            [Lesson("lesson-1", "Lesson", "", "", "", 120, "Teacher", [])],
+        )
+        self.classroom = self.enterContext(patch.object(
+            self.services.get("classroom_client"), "get_course_detail", return_value=self.detail,
+        ))
+        self.outputs = self.config.outputs_dir / "Course" / "Lesson"
+        self.workers = []
+        self.enterContext(patch.object(self.tasks, "start", side_effect=self.capture_task))
+
+    def capture_task(self, title, worker, **kwargs):
+        self.workers.append(worker)
+        return self.tasks.create_external(title, **kwargs)
+
+    def api(self, method, plugin, path, code=200, **kwargs):
+        response = self.client.request(method, f"{PREFIX}/{plugin}{path}", **kwargs)
+        self.assertEqual(response.status_code, code, response.text)
+        self.assertNotIn(SECRET, response.text)
+        return response.json()
+
+    def call(self, method, params=None):
+        return asyncio.run(self.rpc.call(
+            plugin_id=method.split(".", 1)[0], permissions=(method,), method=method, params=params,
+        ))
+
+    def lesson_params(self, **extra):
+        return {"course_id": "course-1", "lesson_id": "lesson-1", **extra}
+
+    def output(self, name, text):
+        self.outputs.mkdir(parents=True, exist_ok=True)
+        output = self.outputs / name
+        output.write_text(text, encoding="utf-8")
+        return output
+
+    def test_processing_extract_and_outputs_use_the_existing_pipeline(self):
+        self.assertEqual(self.api("GET", "processing", OUTPUT_URL)["outputs"], {})
+        payload = self.api("POST", "processing", LESSON + "/extract", json={"run_ocr": False})
+        self.assertTrue(payload["ok"])
+        self.assertIn("id", payload["task"])
+        self.assertEqual(self.workers[-1](Mock()), OUTPUT_URL)
+        self.output("local_transcript.txt", "Plain transcript")
+        self.output("summary.md", "# Summary")
+        result = self.api("GET", "processing", OUTPUT_URL)
+        self.assertEqual(result["course_title"], "Course")
+        self.assertEqual(result["lesson_id"], "lesson-1")
+        outputs = result["outputs"]
+        self.assertIn("暂无可用", outputs["transcript.md"]["markdown"])
+        self.assertIn("OCR", outputs["ppt_ocr.md"]["markdown"])
+        self.assertIn("Course", outputs["combined.md"]["markdown"])
+        self.assertEqual(outputs["summary.md"]["markdown"], "# Summary")
+        self.assertEqual(outputs["local_transcript.txt"]["text"], "Plain transcript")
+        self.assertEqual(outputs["transcript.md"]["relative_path"], "Course/Lesson/transcript.md")
+        self.assertEqual(outputs["transcript.md"]["root"], "outputs")
+        self.assertTrue(outputs["transcript.md"]["modified_at"].endswith("+00:00"))
+        self.assertGreater(outputs["transcript.md"]["size_bytes"], 0)
+        self.assertEqual(result, self.call("processing.get_outputs", self.lesson_params()))
+        legacy = self.client.get(OUTPUT_URL)
+        self.assertEqual(legacy.status_code, 200)
+        self.assertEqual(legacy.template.name, "processing/lesson_outputs.html")
+
+    def test_processing_validation_ocr_selection_and_rpc(self):
+        self.api("POST", "processing", LESSON + "/extract", 400, json={"run_ocr": "false"})
+        self.api("GET", "processing", OUTPUT_URL.replace("lesson-1", "missing"), 404)
+        self.api("POST", "processing", LESSON.replace("lesson-1", "missing") + "/extract", 404)
+        with patch.object(self.registry, "is_enabled", return_value=False):
+            self.api("POST", "processing", LESSON + "/extract", 409, json={"run_ocr": True})
+        with patch.object(self.extraction, "extract_lesson") as extract:
+            progress = Mock()
+            self.assertTrue(self.call("processing.extract_lesson", self.lesson_params(run_ocr=True))["ok"])
+            self.workers[-1](progress)
+            self.assertTrue(extract.call_args.kwargs["run_ocr"])
+            legacy = self.client.post(LESSON + "/extract", follow_redirects=False)
+            self.assertEqual(legacy.status_code, 303)
+            self.assertTrue(legacy.headers["location"].startswith("/tasks/"))
+        with self.assertRaises(PluginRpcInvalidParams):
+            self.call("processing.get_outputs", self.lesson_params(course_id="../x"))
+        self.classroom.side_effect = ClassroomClientError("provider offline")
+        self.api("GET", "processing", OUTPUT_URL, 502)
+        self.classroom.side_effect = ClassroomClientError("尚未保存登录会话，请先登录")
+        self.api("GET", "processing", OUTPUT_URL, 409)
+
+    def test_asr_status_download_delete_and_rpc(self):
+        runtime = AsrRuntimeCapabilities(
+            ("int8",), ("float16",), True, "", 1, "cuda", "test-version",
+        )
+        with (
+            patch("fuckclassroom.plugins.transcription.environment.detect_asr_runtime", return_value=runtime),
+            patch.object(self.transcription, "model_statuses", return_value=[
+                {"model": "small", "installed": True, "size_bytes": 123},
+            ]),
+            patch.object(self.transcription, "download_model") as download,
+            patch.object(self.transcription, "delete_model", return_value={"deleted": True, "model": "small"}) as delete,
+        ):
+            status = self.api("GET", "transcription", "/status")
+            self.assertTrue(status["cpu_available"])
+            self.assertTrue(status["cuda_available"])
+            self.assertEqual((status["model"], status["device"], status["compute_type"]), ("small", "cuda", "float16"))
+            self.assertEqual(status["installed_models"], ["small"])
+            self.assertEqual(status, self.call("transcription.status"))
+            task = self.api("POST", "transcription", "/models/download")["task"]
+            progress = Mock()
+            self.assertEqual(self.workers[-1](progress), "/settings#transcription")
+            download.assert_called_once_with("small", progress=progress)
+            active = self.api("GET", "transcription", "/status")["active_download_tasks"]
+            self.assertEqual(active[0]["id"], task["id"])
+            self.assertTrue(self.call("transcription.download_model", {"model": "small"})["ok"])
+            self.assertTrue(self.api("DELETE", "transcription", "/models/small")["deleted"])
+            delete.assert_called_once_with("small")
+            delete.return_value = {"deleted": False}
+            self.api("DELETE", "transcription", "/models/small", 404)
+            delete.side_effect = LocalTranscriptionError("正在转写")
+            self.api("DELETE", "transcription", "/models/small", 409)
+            for operation in ("download", "delete"):
+                legacy = self.client.post(f"/settings/transcription/models/small/{operation}", follow_redirects=False)
+                self.assertEqual(legacy.status_code, 303)
+        for name in ("unknown", "%2e%2e%2Fsmall", "D%3A%5Csmall"):
+            self.api("DELETE", "transcription", f"/models/{name}", 400)
+        self.api("POST", "transcription", "/models/download", 400, json={"model": "../small"})
+        self.api("POST", "transcription", "/models/download", 400, json={"model": 123})
+        with self.assertRaises(PluginRpcInvalidParams):
+            self.call("transcription.download_model", {"model": "../small"})
+
+    def test_asr_cache_delete_rejects_redirected_lock_directory(self):
+        root = self.config.asr_models_dir
+        root.mkdir(parents=True)
+        outside = self.config.data_dir / "outside"
+        model_dir = outside / "models--test--small"
+        model_dir.mkdir(parents=True)
+        sentinel = model_dir / "keep.txt"
+        sentinel.write_text("keep", encoding="utf-8")
+        resolve = type(root).resolve
+        locks = root / ".locks"
+
+        def redirect(path, *args, **kwargs):
+            if path.is_relative_to(locks):
+                return outside / path.relative_to(locks)
+            return resolve(path, *args, **kwargs)
+
+        with (
+            patch.object(type(root), "resolve", redirect),
+            patch.object(LocalTranscriptionService, "_model_repo_id", return_value="test/small"),
+        ):
+            with self.assertRaises(LocalTranscriptionError):
+                LocalTranscriptionService(self.config).delete_model("small")
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep")
+
+    def test_ocr_status_and_cache_clear_use_worker_and_preserve_other_files(self):
+        local = OcrService(self.config, ai_ocr=Mock(), ai_available=lambda: True)
+        cache = local._rapidocr_cache_path(b"slide")
+        cache.parent.mkdir(parents=True)
+        cache.write_bytes(b"abc")
+        temporary = cache.with_suffix(".tmp")
+        temporary.write_text("uncommitted", encoding="utf-8")
+        unrelated = self.config.cache_dir / "keep.txt"
+        unrelated.write_text("keep", encoding="utf-8")
+        host = self.services.get("ocr_process_host")
+        with (
+            patch("fuckclassroom.plugins.ocr.worker._get_service", return_value=local),
+            patch.object(host, "call_sync", side_effect=lambda method, params, **_: ocr_worker(method, params, None, None)),
+            patch.object(local, "_can_use_rapidocr", return_value=True),
+            patch("fuckclassroom.plugins.ocr.services.shutil.which", return_value="tesseract"),
+        ):
+            status = self.api("GET", "ocr", "/status")
+            self.assertEqual(status, self.call("ocr.status"))
+            self.assertTrue(status["rapidocr_available"])
+            self.assertTrue(status["tesseract_available"])
+            self.assertTrue(status["ai_available"])
+            self.assertEqual(status["cache"], {"enabled": True, "entries": 1, "size_bytes": 3})
+            self.assertEqual(self.api("POST", "ocr", "/cache/clear"), {"ok": True, "deleted": 1})
+            self.assertEqual(self.api("GET", "ocr", "/status")["cache"]["entries"], 0)
+            self.assertEqual(self.api("POST", "ocr", "/cache/clear")["deleted"], 0)
+        self.assertFalse(cache.exists())
+        self.assertTrue(temporary.exists())
+        self.assertTrue(unrelated.exists())
+        with self.assertRaises(PluginRpcInvalidParams):
+            self.call("ocr.status", {"path": str(unrelated)})
+
+    def test_ai_configuration_summary_task_and_summary_read(self):
+        status = self.api("GET", "ai_summary", "/status")
+        self.assertEqual(status, {
+            "configured": True, "api_key_configured": True, "endpoint_configured": True, "model_configured": True,
+        })
+        self.api("GET", "ai_summary", LESSON + "/summary", 404)
+        self.api("POST", "ai_summary", LESSON + "/summarize", 409)
+        self.output("combined.md", "Lecture text")
+        with patch.dict(os.environ, {"FUCKCLASSROOM_AI_API_KEY": ""}):
+            self.assertFalse(self.api("GET", "ai_summary", "/status")["api_key_configured"])
+            self.api("POST", "ai_summary", LESSON + "/summarize", 409)
+        ai = self.services.get("ai_summary_service")
+        with patch.object(ai, "summarize_course_text", return_value="Class notes") as summarize:
+            task = self.api("POST", "ai_summary", LESSON + "/summarize")
+            self.assertTrue(task["ok"])
+            self.assertEqual(self.workers[-1](Mock()), OUTPUT_URL)
+            summarize.assert_called_once_with("Lecture text")
+            self.assertTrue(self.call("ai_summary.summarize_lesson", self.lesson_params())["ok"])
+        result = self.api("GET", "ai_summary", LESSON + "/summary")
+        self.assertEqual(result["lesson_id"], "lesson-1")
+        self.assertIn("Class notes", result["markdown"])
+        self.assertEqual(result["relative_path"], "Course/Lesson/summary.md")
+        self.output("summary.md", f"Previous provider response {SECRET}")
+        self.assertIn("[已隐藏]", self.api("GET", "ai_summary", LESSON + "/summary")["markdown"])
+        self.api("GET", "ai_summary", LESSON.replace("lesson-1", "missing") + "/summary", 404)
+        self.api("POST", "ai_summary", LESSON.replace("lesson-1", "bad%3Aid") + "/summarize", 400)
+        legacy = self.client.post(LESSON + "/summarize", follow_redirects=False)
+        self.assertEqual(legacy.status_code, 303)
+        self.classroom.side_effect = ClassroomClientError("provider offline")
+        self.api("POST", "ai_summary", LESSON + "/summarize", 502)
+        with self.assertRaises(PluginRpcError):
+            self.call("ai_summary.summarize_lesson", self.lesson_params())
+
+    def test_ai_provider_echoes_are_redacted_before_entering_task_logs_or_outputs(self):
+        error = HTTPError(
+            self.config.ai_base_url, 400, "error", None, io.BytesIO(f"upstream echoed {SECRET}".encode()),
+        )
+        client = AIClient(self.config)
+        with patch("fuckclassroom.plugins.ai_summary.client.urlopen", side_effect=error):
+            with self.assertRaises(AIClientError) as raised:
+                client.summarize_course_text("Lecture text")
+        self.assertNotIn(SECRET, str(raised.exception))
+        self.assertIn("[已隐藏]", str(raised.exception))
+        response = Mock()
+        response.read.return_value = (
+            '{"choices":[{"message":{"content":"echo ' + SECRET + '"}}]}'
+        ).encode()
+        manager = Mock()
+        manager.__enter__ = Mock(return_value=response)
+        manager.__exit__ = Mock(return_value=False)
+        with patch("fuckclassroom.plugins.ai_summary.client.urlopen", return_value=manager):
+            self.assertEqual(client.summarize_course_text("Lecture text"), "echo [已隐藏]")
+
+    def test_rpc_registration_is_idempotent_and_repeated_in_a_fresh_app(self):
+        registrations = {
+            "processing": register_processing_rpc, "transcription": register_transcription_rpc,
+            "ocr": register_ocr_rpc, "ai_summary": register_ai_rpc,
+        }
+        methods = {
+            "processing.extract_lesson", "processing.get_outputs", "transcription.status",
+            "transcription.download_model", "ocr.status", "ai_summary.summarize_lesson",
+        }
+        for plugin, register in registrations.items():
+            register(self.runtime._context(plugin))
+        self.assertTrue(methods.issubset(self.rpc.methods))
+        fresh = create_app(self.config, headless=True).state.plugin_rpc
+        self.assertIsNot(fresh, self.rpc)
+        self.assertTrue(methods.issubset(fresh.methods))
+
+
+if __name__ == "__main__":
+    unittest.main()

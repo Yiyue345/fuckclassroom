@@ -236,3 +236,273 @@ async function checkHostCommand(
     window.clearTimeout(timer)
   }
 }
+
+/** Apply the host palette to the current document. */
+export function applyThemeConfig(config: ThemeConfig): void {
+  const root = document.documentElement
+  root.dataset.theme = config.theme
+  for (const name of THEME_TOKENS) {
+    const value = config.tokens[name]
+    if (value && CSS.supports('color', value)) root.style.setProperty(name, value)
+    else root.style.removeProperty(name)
+  }
+}
+
+export function runSecurityProbe(bridge: PluginBridgeClient): Promise<SecurityReport> {
+  return bridge.runSecurityChecks()
+}
+
+export type PluginUiIdentity = { pluginId: string; runtimeGeneration: number; theme: Theme }
+export type PluginUiClientOptions = { pluginId?: string; baseUrl?: string }
+export type MediaSignRequest = {
+  root: 'downloads' | 'outputs' | 'cache'
+  path: string
+  purpose: 'video' | 'audio' | 'image' | 'download' | 'hls'
+  ttl_seconds?: number
+}
+export type SignedMedia = {
+  url: string
+  fullUrl: string
+  expiresAt: number
+  contentType: string
+  size: number
+}
+
+export interface PluginUiClient {
+  init(): Promise<void>
+  onThemeChange(listener: (config: ThemeConfig) => void): () => void
+  apiFetch<T = unknown>(subpath: string, init?: RequestInit): Promise<T>
+  rpc<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>
+  signMedia(request: MediaSignRequest): Promise<SignedMedia>
+  getIdentity(): PluginUiIdentity | undefined
+  getScopedToken(): string | undefined
+  destroy(): void
+}
+
+export class PluginApiError extends Error {
+  constructor(readonly status: number, readonly detail: unknown) {
+    super(typeof detail === 'string' ? detail : 'Plugin API returned HTTP ' + status)
+    this.name = 'PluginApiError'
+  }
+}
+
+async function fetchJson(url: URL, token: string, init?: RequestInit): Promise<unknown> {
+  const headers = new Headers(init?.headers)
+  headers.set('Authorization', 'Bearer ' + token)
+  const response = await fetch(url, {
+    ...init, headers, credentials: 'omit', redirect: 'error', cache: 'no-store', mode: 'cors',
+  })
+  if (response.ok && response.status === 204) return undefined
+  const text = await response.text()
+  let body: unknown
+  try {
+    body = JSON.parse(text)
+  } catch {
+    throw new PluginApiError(response.status, response.ok ? 'Expected a JSON response' : text || response.statusText)
+  }
+  if (!response.ok) {
+    throw new PluginApiError(response.status, isRecord(body) && 'detail' in body ? body.detail : body)
+  }
+  return body
+}
+
+function isThemeUpdate(value: unknown): value is ThemeConfig {
+  return isRecord(value) && (value.theme === 'light' || value.theme === 'dark')
+    && isRecord(value.tokens) && !Array.isArray(value.tokens)
+    && Object.values(value.tokens).every((token) => typeof token === 'string')
+}
+
+function checkedPluginUrl(subpath: string, base: URL, prefix: string): URL {
+  const path = subpath.split(/[?#]/, 1)[0]
+  if (!path || path.startsWith('//') || subpath.includes('#')
+    || /[\\\x00-\x20\x7f]/.test(subpath)) {
+    throw new TypeError('Invalid plugin API path')
+  }
+  for (const raw of path.split('/')) {
+    // Check each decoding level before URL removes dot segments, including encoded separators.
+    let segment = raw
+    while (true) {
+      if (segment === '.' || segment === '..' || /[/\\\x00-\x1f\x7f]/.test(segment)) {
+        throw new TypeError('Invalid plugin API path')
+      }
+      if (!/%[0-9a-f]{2}/i.test(segment)) break
+      segment = decodeURIComponent(segment)
+    }
+  }
+  const absolute = path.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(path)
+  const url = new URL(absolute ? subpath : prefix + subpath, base)
+  if (url.origin !== base.origin || url.username || url.password || !url.pathname.startsWith(prefix)) {
+    throw new TypeError('Request is outside the plugin API scope')
+  }
+  return url
+}
+
+export function createPluginUiClient(options: PluginUiClientOptions = {}): PluginUiClient {
+  const location = new URL(window.location.href)
+  const base = new URL(options.baseUrl ?? location.origin)
+  if (base.protocol !== 'http:' || base.hostname !== '127.0.0.1'
+    || base.username || base.password || base.pathname !== '/' || base.search || base.hash
+    || (location.hostname === '127.0.0.1' && base.origin !== location.origin)) {
+    throw new TypeError('Expected the child WebView loopback origin')
+  }
+  const pathPlugin = /^\/plugin-ui\/([a-z][a-z0-9_-]{1,63})\//.exec(location.pathname)?.[1]
+  const candidate = options.pluginId ?? pathPlugin
+  if (!candidate || !/^[a-z][a-z0-9_-]{1,63}$/.test(candidate) || (pathPlugin && candidate !== pathPlugin)) {
+    throw new TypeError('Invalid plugin ID for this view')
+  }
+  const pluginId: string = candidate
+  const prefix = '/api/v1/plugins/' + pluginId + '/'
+  const controller = new AbortController()
+  const listeners = new Set<(config: ThemeConfig) => void>()
+  let scopedToken: string | undefined
+  let identity: PluginUiIdentity | undefined
+  let themeKey: string | undefined
+  let lastBridgeTheme: string | undefined
+  let viewId: string | undefined
+  let initializing: Promise<void> | undefined
+  let timer: number | undefined
+
+  function themeFingerprint(config: ThemeConfig): string {
+    return JSON.stringify([config.theme, Object.entries(config.tokens).sort()])
+  }
+
+  function updateTheme(config: ThemeConfig, key: string): void {
+    if (!identity || key === themeKey) return
+    themeKey = key
+    identity.theme = config.theme
+    const theme = { theme: config.theme, tokens: { ...config.tokens } }
+    applyThemeConfig(theme)
+    for (const listener of listeners) {
+      try {
+        listener({ theme: theme.theme, tokens: { ...theme.tokens } })
+      } catch (error) {
+        globalThis.reportError?.(error)
+      }
+    }
+  }
+
+  function receive(event: MessageEvent<unknown>): void {
+    const message = event.data
+    if (!identity || event.source !== window || event.origin !== location.origin
+      || !isRecord(message) || message.protocol !== PROTOCOL || message.type !== 'host.config'
+      || message.pluginId !== pluginId || message.viewId !== viewId || !isThemeUpdate(message.config)) return
+    updateTheme(message.config, themeFingerprint(message.config))
+  }
+
+  async function refresh(ticket: string): Promise<void> {
+    const config = await fetchJson(new URL('/desktop-bridge/plugins/' + pluginId, base), ticket, {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+    })
+    if (controller.signal.aborted) throw controller.signal.reason
+    if (!isRecord(config)) throw new TypeError('Invalid desktop bridge configuration')
+    const runtimeGeneration = config.runtimeGeneration
+    if (config.pluginId !== pluginId || typeof runtimeGeneration !== 'number'
+      || !Number.isSafeInteger(runtimeGeneration) || runtimeGeneration < 0 || !isConfig(config)) {
+      throw new TypeError('Invalid desktop bridge configuration')
+    }
+    const key = themeFingerprint(config)
+    scopedToken = config.scopedToken
+    identity = { pluginId, runtimeGeneration, theme: identity?.theme ?? config.theme }
+    if (key !== lastBridgeTheme) {
+      lastBridgeTheme = key
+      updateTheme(config, key)
+    }
+  }
+
+  function schedule(ticket: string): void {
+    if (controller.signal.aborted) return
+    timer = window.setTimeout(async () => {
+      try {
+        await refresh(ticket)
+      } catch (error) {
+        if (error instanceof PluginApiError && [401, 403, 404, 410].includes(error.status)) {
+          destroy()
+          return
+        }
+      }
+      schedule(ticket)
+    }, 700)
+  }
+
+  function destroy(): void {
+    controller.abort()
+    window.clearTimeout(timer)
+    window.removeEventListener('message', receive)
+    window.removeEventListener('pagehide', destroy)
+    listeners.clear()
+    scopedToken = undefined
+    identity = undefined
+    viewId = undefined
+  }
+
+  function authorized(url: URL, init?: RequestInit): Promise<unknown> {
+    if (!scopedToken) throw new Error('Plugin UI client is disconnected')
+    const signal = init?.signal
+    return fetchJson(url, scopedToken, {
+      ...init, signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+    })
+  }
+
+  const jsonPost = (pending: unknown): RequestInit => ({
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pending),
+  })
+
+  return {
+    async init() {
+      if (controller.signal.aborted) throw controller.signal.reason
+      if (initializing) return initializing
+      const ticket = new URLSearchParams(location.hash.slice(1)).get('child')
+      if (!ticket || !/^[a-f0-9]{64}$/.test(ticket)) throw new TypeError('Missing or invalid child view ID')
+      viewId = ticket
+      window.addEventListener('pagehide', destroy)
+      initializing = refresh(ticket).then(() => {
+        if (controller.signal.aborted) throw controller.signal.reason
+        window.addEventListener('message', receive)
+        schedule(ticket)
+      }).catch((error: unknown) => {
+        window.removeEventListener('pagehide', destroy)
+        initializing = undefined
+        throw error
+      })
+      return initializing
+    },
+    onThemeChange(listener) {
+      if (controller.signal.aborted) throw controller.signal.reason
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    async apiFetch<T>(subpath: string, init?: RequestInit): Promise<T> {
+      return await authorized(checkedPluginUrl(subpath, base, prefix), init) as T
+    },
+    async rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+      if (!isRecord(params) || Array.isArray(params)) throw new TypeError('RPC params must be a JSON object')
+      const response = await authorized(new URL(prefix + '_rpc', base), jsonPost({ method, params }))
+      if (!isRecord(response) || response.ok !== true || !('result' in response)) {
+        throw new PluginApiError(200, 'Invalid plugin RPC response')
+      }
+      return response.result as T
+    },
+    async signMedia(request) {
+      const response = await authorized(new URL('/api/v1/media/sign', base), jsonPost(request))
+      if (!isRecord(response) || typeof response.url !== 'string'
+        || !/^\/api\/v1\/media\/stream\/[A-Za-z0-9_.-]+$/.test(response.url)
+        || typeof response.expires_at !== 'number' || typeof response.content_type !== 'string'
+        || typeof response.size !== 'number') {
+        throw new PluginApiError(200, 'Invalid signed media response')
+      }
+      return {
+        url: response.url, fullUrl: new URL(response.url, base).href, expiresAt: response.expires_at,
+        contentType: response.content_type, size: response.size,
+      }
+    },
+    getIdentity: () => identity && { ...identity },
+    getScopedToken: () => scopedToken,
+    destroy,
+  }
+}
+
+export async function bootstrapChildBridge(options?: PluginUiClientOptions): Promise<PluginUiClient> {
+  const client = createPluginUiClient(options)
+  await client.init()
+  return client
+}

@@ -85,7 +85,8 @@ class AIClient:
         )
 
     def _chat(self, messages: list[dict[str, Any]], model: str) -> str:
-        if not self.config.ai_api_key:
+        api_key = self.config.ai_api_key
+        if not api_key:
             raise AIClientError("缺少 FUCKCLASSROOM_AI_API_KEY，无法调用 AI")
 
         payload = {
@@ -99,7 +100,7 @@ class AIClient:
             data=body,
             method="POST",
             headers={
-                "Authorization": f"Bearer {self.config.ai_api_key}",
+                "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
             },
         )
@@ -107,14 +108,16 @@ class AIClient:
             with urlopen(request, timeout=120) as response:
                 data = json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise AIClientError(f"AI 请求失败：{exc.code} {detail[:300]}") from exc
+            with exc:
+                detail = exc.read().decode("utf-8", errors="replace")
+            safe_detail = detail.replace(api_key, "[已隐藏]")
+            raise AIClientError(f"AI 请求失败：{exc.code} {safe_detail[:300]}") from exc
 
         try:
             content = data["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
             raise AIClientError("AI 响应格式不符合预期") from exc
-        return str(content).strip()
+        return str(content).replace(api_key, "[已隐藏]").strip()
 
 
 def _chunk_text(text: str, max_chars: int) -> list[str]:

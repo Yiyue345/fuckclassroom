@@ -10,11 +10,14 @@ import unittest
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 from uuid import UUID, uuid4
 
 from fuckclassroom.core.config import AppConfig
+from fuckclassroom.core.plugins import PLUGIN_API_VERSION
 from fuckclassroom.desktop_runtime import create_desktop_runtime_app
+from fuckclassroom.plugins.manager import PluginManager
+from fuckclassroom.plugins.registry_client import PluginRegistryClient
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +32,12 @@ EXPECTED_DEFINITIONS = {
     "desktop": {
         "HealthResponse", "RuntimeInfoResponse", "TaskRecord", "TaskLogEntry", "TaskListResponse",
         "TaskCancelResponse", "RuntimeReloadResponse", "DemoTaskRequest", "TrayBehavior", "SidecarConfig",
+        "MediaSignRequest", "MediaSignResponse", "UiExtensionsResponse", "MicroSlotInvokeRequest",
+        "MicroSlotInvokeResponse", "PluginRpcInvokeRequest", "PluginRpcInvokeResponse",
+        "PopupMenuItem", "PopupMenuSelection", "ShowNativePopupMenuRequest", "UpdaterStatus",
+        "InstallAppUpdateRequest", "CloseAllPluginWebviewsResponse", "OpenExternalUrlRequest",
+        "OpenExternalUrlResponse", "PluginsOverview", "RegistryCatalogResponse",
+        "PluginViewSessionResponse", "PluginUiBridgeConfig",
     },
     "plugin-ui": {
         "PluginUiSpec", "MicroSlotSpec", "NavItemSpec", "SettingsSectionSpec", "PluginPageSpec",
@@ -290,6 +299,56 @@ class ProtocolSchemasTest(unittest.IsolatedAsyncioTestCase):
         theme["config"]["tokens"]["--bg"] = 1
         self.assertTrue(self.validation_errors(theme, "plugin-ui", "ThemeSyncMessage"))
 
+    def test_plugin_identifiers_match_the_python_runtime(self):
+        manifest = _read_json(ROOT / "examples" / "hello-desktop-plugin" / "plugin.json")
+        theme = {
+            "protocol": "fc.plugin-ui.v1", "type": "host.config", "viewId": "test-view",
+            "config": {"theme": "dark", "tokens": {}, "scopedToken": "test-token"},
+        }
+        for plugin_id in ("ai_summary", "course_selection", "lab_selection", "hello-desktop", "a1", "a" * 64):
+            self.assert_conforms({**manifest, "id": plugin_id}, "plugin-ui")
+            self.assert_conforms({**theme, "pluginId": plugin_id}, "plugin-ui", "ThemeSyncMessage")
+        for plugin_id in ("a", "_plugin", "0plugin", "Uppercase", "a" * 65, "plugin\n"):
+            self.assertTrue(self.validation_errors({**manifest, "id": plugin_id}, "plugin-ui"))
+            self.assertTrue(self.validation_errors({**theme, "pluginId": plugin_id}, "plugin-ui", "ThemeSyncMessage"))
+
+    def test_media_ui_and_rpc_contracts(self):
+        media = {"root": "downloads", "path": "course/clip.mp4", "purpose": "video", "ttl_seconds": 1}
+        self.assert_conforms(media, "desktop", "MediaSignRequest")
+        for patch_values in ({"root": "auth"}, {"purpose": "html"}, {"ttl_seconds": True}, {"ttl_seconds": 2.5}):
+            self.assertTrue(self.validation_errors({**media, **patch_values}, "desktop", "MediaSignRequest"))
+        for path in ("/clip.mp4", "../clip.mp4", "course/../clip.mp4", "course/..", "C:clip.mp4", "course\\clip.mp4", "clip\n.mp4"):
+            self.assertTrue(self.validation_errors({**media, "path": path}, "desktop", "MediaSignRequest"))
+
+        plugin_id = "course_selection"
+        slot = {"id": "open", "slot": "classroom.lesson.actions", "label": "Open", "rpc_method": f"{plugin_id}.open"}
+        extensions = {
+            "nav_items": [{"id": "home", "label": "Home", "plugin_id": plugin_id}],
+            "micro_slots": {slot["slot"]: [{**slot, "plugin_id": plugin_id}]},
+            "pages": [{"entry": "ui/index.html", "keep_alive": False, "plugin_id": plugin_id}],
+            "settings_sections": [{"id": "general", "label": "General", "plugin_id": plugin_id, "fields": [{}]}],
+        }
+        self.assert_conforms(extensions, "desktop", "UiExtensionsResponse")
+        missing_plugin_id = {**extensions, "settings_sections": [{"id": "general", "label": "General"}]}
+        self.assertTrue(self.validation_errors(missing_plugin_id, "desktop", "UiExtensionsResponse"))
+        self.assertTrue(self.validation_errors({**extensions, "micro_slots": []}, "desktop", "UiExtensionsResponse"))
+
+        self.assert_conforms({}, "desktop", "MicroSlotInvokeRequest")
+        self.assert_conforms({"params": {"lesson_id": 1}}, "desktop", "MicroSlotInvokeRequest")
+        for params in ([], None, "text"):
+            self.assertTrue(self.validation_errors({"params": params}, "desktop", "MicroSlotInvokeRequest"))
+            self.assertTrue(self.validation_errors(
+                {"method": slot["rpc_method"], "params": params}, "desktop", "PluginRpcInvokeRequest",
+            ))
+        self.assert_conforms({"method": slot["rpc_method"]}, "desktop", "PluginRpcInvokeRequest")
+        self.assertTrue(self.validation_errors({}, "desktop", "PluginRpcInvokeRequest"))
+        for result in (None, False, [1, "item"], {"id": 3}):
+            self.assert_conforms({"ok": True, "result": result}, "desktop", "PluginRpcInvokeResponse")
+            self.assert_conforms({
+                "ok": True, "plugin_id": plugin_id, "slot_id": slot["id"], "method": slot["rpc_method"], "result": result,
+            }, "desktop", "MicroSlotInvokeResponse")
+        self.assertTrue(self.validation_errors({"ok": True}, "desktop", "PluginRpcInvokeResponse"))
+
     def test_envelope_and_request_reject_invalid_values(self):
         envelope = {
             "schema_version": 1,
@@ -325,6 +384,30 @@ class ProtocolSchemasTest(unittest.IsolatedAsyncioTestCase):
         self.assert_conforms(None, "desktop", "DemoTaskRequest")
         for body in ({"steps": 0}, {"steps": True}, {"step_delay_ms": 2001}):
             self.assertTrue(self.validation_errors(body, "desktop", "DemoTaskRequest"))
+
+    def test_native_desktop_payloads_use_camel_case(self):
+        updater = {
+            "state": "downloading", "configured": True, "currentVersion": "0.3.0", "availableVersion": "0.3.1",
+            "notes": None, "pubDate": None, "downloadedBytes": 512, "totalBytes": None, "readyToInstall": False,
+            "error": None,
+        }
+        pool = {"maxCached": 2, "activePluginId": None, "globalOverlayHidden": True, "views": []}
+        for name, payload in (
+            ("ShowNativePopupMenuRequest", {"items": [{"id": "play", "label": "Play", "checked": None}], "x": 30}),
+            ("PopupMenuSelection", {"id": "play"}),
+            ("UpdaterStatus", updater),
+            ("InstallAppUpdateRequest", {"hasRunningTasks": True, "force": False}),
+            ("CloseAllPluginWebviewsResponse", pool),
+            ("OpenExternalUrlRequest", {"url": "https://example.org/help"}),
+            ("OpenExternalUrlResponse", {"ok": True}),
+        ):
+            self.assert_conforms(payload, "desktop", name)
+        for name, payload in (
+            ("UpdaterStatus", {**updater, "ready_to_install": False}),
+            ("CloseAllPluginWebviewsResponse", {**pool, "active_plugin_id": None}),
+            ("OpenExternalUrlRequest", {"url": "http://example.org/help"}),
+        ):
+            self.assertTrue(self.validation_errors(payload, "desktop", name))
 
     async def test_live_desktop_responses_and_publisher_envelopes(self):
         root = Path(tempfile.gettempdir()) / f"fc-protocol-{uuid4().hex}"
@@ -363,6 +446,52 @@ class ProtocolSchemasTest(unittest.IsolatedAsyncioTestCase):
             overview = await _request(app, "GET", "/api/v1/tasks")
             self.assert_conforms(overview, "desktop", "TaskListResponse")
             self.assertEqual(overview["tasks"], [])
+
+            extensions = await _request(app, "GET", "/api/v1/host/ui-extensions")
+            self.assert_conforms(extensions, "desktop", "UiExtensionsResponse")
+            plugins = await _request(app, "GET", "/api/v1/plugins")
+            self.assert_conforms(plugins, "desktop", "PluginsOverview")
+            core, = plugins["status_rows"]
+            self.assertIs(core["sidecar_restart_required"], False)
+            with patch.object(PluginManager, "sidecar_restart_required_plugins",
+                              new_callable=PropertyMock, return_value=frozenset({"core_ui"})):
+                plugins = await _request(app, "GET", "/api/v1/plugins")
+            self.assert_conforms(plugins, "desktop", "PluginsOverview")
+            self.assertIs(plugins["status_rows"][0]["sidecar_restart_required"], True)
+            self.assertIs(plugins["restart_required"], False)
+
+            registry_base = "https://registry.example/api/v1/"
+            registry = {
+                registry_base + "registry.json": {"schema_version": 1, "index": "index.json"},
+                registry_base + "index.json": {
+                    "schema_version": 1, "plugins": [{"id": "legacy", "detail": "legacy.json"}],
+                },
+                registry_base + "legacy.json": {"id": "legacy", "versions": [
+                    {"version": "1.0.0", "channel": "stable", "detail": "version.json"},
+                ]},
+                registry_base + "version.json": {
+                    "plugin_id": "legacy", "version": "1.0.0", "channel": "stable",
+                    "runtime": {"api_version": PLUGIN_API_VERSION},
+                },
+            }
+            with (
+                patch.dict("os.environ", {"FUCKCLASSROOM_PLUGIN_REGISTRY_URL": registry_base + "registry.json"}),
+                patch.object(PluginRegistryClient, "_fetch_json", side_effect=registry.__getitem__),
+            ):
+                catalog = await _request(app, "GET", "/api/v1/plugins/registry")
+            self.assert_conforms(catalog, "desktop", "RegistryCatalogResponse")
+            entry, = catalog["plugins"]
+            self.assertEqual(entry["ui_support"], "headless_only")
+            self.assertTrue(self.validation_errors({**entry, "ui_support": "legacy"}, "desktop", "RegistryPluginRow"))
+
+            downloads = root / "data" / "downloads"
+            downloads.mkdir(parents=True, exist_ok=True)
+            (downloads / "clip.mp4").write_bytes(b"data")
+            signed = await _request(app, "POST", "/api/v1/media/sign", {
+                "root": "downloads", "path": "clip.mp4", "purpose": "video",
+            })
+            self.assert_conforms(signed, "desktop", "MediaSignResponse")
+            self.assertEqual(signed["url"], f"/api/v1/media/stream/{signed['token']}")
 
             options = {"steps": 1, "step_delay_ms": 10}
             self.assert_conforms(options, "desktop", "DemoTaskRequest")

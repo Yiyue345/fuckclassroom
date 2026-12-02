@@ -1,0 +1,443 @@
+from dataclasses import asdict, fields
+from datetime import datetime, timezone
+from functools import partial
+from pathlib import PurePosixPath
+from threading import Lock
+from typing import Annotated, Literal
+from unicodedata import category
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import Response
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+
+from ...classroom import ClassroomClientError
+from ...classroom.client import _is_allowed_classroom_asset, is_allowed_live_media_url
+from ..rpc import PluginRpcError, PluginRpcInvalidParams
+from .queries import (
+    AUTH_TASK_TITLES, LIVE_QUALITIES, ClassroomQueries, live_info_payload, live_media, live_playlist, live_ppt_payload,
+)
+from .recording import allowed_recording_url
+
+PREFIX = "/api/v1/plugins/classroom"
+LESSON = "/courses/{course_id}/lessons/{lesson_id}"
+Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
+TermIdentifier = Identifier | Literal[""] | None
+DOWNLOAD_KINDS = {"video", "ppt", "transcript"}
+
+
+class ClassroomRequestError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class _ClassroomRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request):
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                raise HTTPException(400, "请求参数无效") from exc
+            except ClassroomRequestError as exc:
+                raise HTTPException(exc.status, str(exc)) from exc
+            except ClassroomClientError as exc:
+                raise HTTPException(_upstream_status(exc), str(exc)) from exc
+
+        return handle
+
+
+def _upstream_status(exc):
+    # The classroom worker currently sends error messages across its process boundary.
+    message = str(exc)
+    if any(marker in message for marker in ("未找到指定", "信息不匹配", "HTTP 404")):
+        return 404
+    if any(marker in message for marker in ("请先登录", "请重新登录", "会话可能已失效", "当前不在直播中")):
+        return 409
+    return 502
+
+
+class _OverviewParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    term_id: TermIdentifier = None
+    refresh: bool = False
+
+
+class _DownloadOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    resource_kind: str | None = None
+    resource_id: str | None = None
+    download_all: bool = False
+
+
+class _DownloadParams(_DownloadOptions):
+    course_id: Identifier
+    lesson_id: Identifier
+
+
+class _DeleteOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    relative_path: str = Field(min_length=1)
+
+
+def _public_fields(record, *omitted):
+    return {field.name: getattr(record, field.name) for field in fields(record) if field.name not in omitted}
+
+
+def _task_summary(task):
+    return {
+        "id": task.id, "title": task.title, "status": task.status, "progress": task.progress,
+        "created_at": task.created_at, "updated_at": task.updated_at,
+    }
+
+
+def _valid_relative_path(value):
+    return all(
+        part and part != "." and not part.endswith((".", " "))
+        and not any(char in "\\:" or category(char) in {"Cc", "Cs"} for char in part)
+        for part in value.split("/")
+    )
+
+
+def _resources(lesson):
+    for index, resource in enumerate(lesson.resources):
+        yield index, resource, bool(
+            resource.is_downloadable and resource.kind in DOWNLOAD_KINDS
+            and (resource.kind != "video" or allowed_recording_url(resource.url))
+        )
+
+
+class ClassroomDesktopService:
+    def __init__(self, context):
+        services = context.services
+        self.config = context.config
+        self.registry = context.registry
+        self._auth_lock = Lock()
+        self._login_lock = services.get("login_lock")
+        self.queries = ClassroomQueries(
+            services.get("classroom_client"), services.get("semester_sync"),
+            services.get("auth_service"), services.get("download_library"), services.get("task_manager"),
+        )
+
+    def require_session(self):
+        if not self.queries.auth.get_session_status().is_logged_in:
+            raise ClassroomRequestError(409, "请先登录课程录播")
+
+    def _term_id(self, snapshot):
+        return self.config.default_term_id or snapshot.current_term_id or None
+
+    def _terms_payload(self, snapshot):
+        return {
+            "terms": [_public_fields(term, "raw") for term in snapshot.terms],
+            "default_term_id": self._term_id(snapshot),
+            "current_term_id": snapshot.current_term_id or None,
+            "updated_at": snapshot.updated_at.isoformat(),
+            "from_cache": snapshot.from_cache,
+            "stale": snapshot.stale,
+            "error": snapshot.error,
+        }
+
+    def _select_term(self, snapshot, term_id):
+        selected = term_id or self._term_id(snapshot)
+        term = next((term for term in snapshot.terms if term.id == selected), None)
+        if term is None and term_id:
+            raise ClassroomRequestError(404, "未找到指定学期")
+        return term
+
+    def overview(self, *, term_id=None, refresh=False):
+        session = self.queries.auth.get_session_status()
+        term_data = {"terms": [], "default_term_id": self.config.default_term_id or None}
+        term = None
+        if session.is_logged_in:
+            snapshot = self.queries.terms(refresh=refresh)
+            term_data = self._terms_payload(snapshot)
+            term = self._select_term(snapshot, term_id)
+        data = self.queries.overview(term=term, refresh=refresh, session=session, allow_partial=False)
+        files = data.pop("files")
+        return {
+            **data, **term_data,
+            "session": _public_fields(session, "final_url"),
+            "selected_term_id": term.id if term else None,
+            "courses": [_public_fields(course, "raw") for course in data["courses"]],
+            "live_lessons": [asdict(lesson) for lesson in data["live_lessons"]],
+            "recent_tasks": [_task_summary(task) for task in data["recent_tasks"]],
+            "file_summary": {"count": len(files), "size_bytes": sum(file.size_bytes for file in files)},
+        }
+
+    def terms(self, refresh):
+        self.require_session()
+        return self._terms_payload(self.queries.terms(refresh=refresh))
+
+    def courses(self, term_id, page, page_size, refresh):
+        self.require_session()
+        snapshot = self.queries.terms(refresh=refresh)
+        term = self._select_term(snapshot, term_id)
+        items = self.queries.courses(term=term, page=page, page_size=page_size, refresh=refresh)
+        return {
+            "courses": [_public_fields(course, "raw") for course in items],
+            "term_id": term.id if term else None, "page": page, "page_size": page_size,
+        }
+
+    def _course_detail(self, course_id, *, refresh=False, reconcile=False):
+        self.require_session()
+        detail = self.queries.course_detail(course_id, refresh=refresh, reconcile=reconcile)
+        if detail.course.id != course_id:
+            raise ClassroomRequestError(404, "未找到指定课程")
+        return detail
+
+    def course(self, course_id, refresh):
+        detail = self._course_detail(course_id, refresh=refresh, reconcile=True)
+        lessons = []
+        for lesson in detail.lessons:
+            resources = [
+                {
+                    **_public_fields(resource, "token", "url"),
+                    "id": str(index), "is_downloadable": downloadable,
+                    "url": resource.url if resource.url and (
+                        (resource.kind == "video" and downloadable)
+                        or (resource.kind == "cover" and _is_allowed_classroom_asset(resource.url, "/play/"))
+                    ) else None,
+                }
+                for index, resource, downloadable in _resources(lesson)
+            ]
+            actions = []
+            if any(resource["is_downloadable"] for resource in resources):
+                actions.append({"id": "download", "label": "下载", "rpc_method": "classroom.download_lesson"})
+            if self.registry.is_enabled("processing"):
+                actions.append({"id": "extract", "label": "提取文字", "rpc_method": "processing.extract_lesson"})
+            lessons.append({**_public_fields(lesson, "raw", "resources"), "resources": resources, "actions": actions})
+        return {"course": _public_fields(detail.course, "raw"), "lessons": lessons}
+
+    def live(self, course_id, lesson_id, after_id):
+        self.require_session()
+        client = self.queries.client
+        info = client.get_live_lesson_info(course_id, lesson_id)
+        return {
+            **live_info_payload(info, course_id, lesson_id, PREFIX),
+            **live_ppt_payload(client, course_id, lesson_id, after_id, PREFIX),
+        }
+
+    def download(self, course_id, lesson_id, options):
+        kind, resource_id = options.resource_kind, options.resource_id
+        if kind is not None and kind not in DOWNLOAD_KINDS:
+            raise ClassroomRequestError(400, "不支持该下载类型")
+        if resource_id is not None and (not resource_id.isascii() or not resource_id.isdecimal()):
+            raise ClassroomRequestError(400, "资源 ID 无效")
+        if options.download_all and (kind is not None or resource_id is not None):
+            raise ClassroomRequestError(400, "下载全部时不能指定单个资源")
+
+        detail = self._course_detail(course_id)
+        lesson = next((lesson for lesson in detail.lessons if lesson.id == lesson_id), None)
+        if lesson is None:
+            raise ClassroomRequestError(404, "未找到指定课次")
+        selected = [
+            (index, resource.kind) for index, resource, downloadable in _resources(lesson)
+            if downloadable and (kind is None or resource.kind == kind)
+            and (resource_id is None or str(index) == resource_id)
+        ]
+        if not selected:
+            raise ClassroomRequestError(404, "未找到可下载的资源")
+        if not options.download_all:
+            selected = selected[:1]
+
+        def worker(progress):
+            client = self.queries.client
+            for completed, (index, resource_kind) in enumerate(selected, start=1):
+                progress.raise_if_cancelled()
+                if resource_kind == "video":
+                    client.save_recording(course_id, lesson_id, index, progress)
+                else:
+                    client.save_lesson_export(course_id, lesson_id, resource_kind)
+                progress(completed * 100 // len(selected), f"已下载 {completed}/{len(selected)} 个资源")
+                progress.clear_detail()
+            return "/downloads"
+
+        task = self.queries.tasks.start(f"下载课次 · {lesson.title}", worker)
+        return self._task_payload(task)
+
+    def downloads(self):
+        library = self.queries.library
+        files, grouped = [], {}
+        for file in library.list_files():
+            path = file.relative_path
+            if not _valid_relative_path(path) or PurePosixPath(path).suffix == ".part":
+                continue
+            try:
+                resolved = library.resolve(path)
+                if resolved != library.root.resolve() / path:
+                    continue
+                modified_at = datetime.fromtimestamp(resolved.stat().st_mtime, timezone.utc).isoformat()
+            except (ValueError, FileNotFoundError, RuntimeError):
+                continue
+            parts = PurePosixPath(path).parts
+            course_title = parts[0] if len(parts) >= 2 else None
+            lesson_title = parts[1] if len(parts) >= 3 else None
+            row = {
+                **asdict(file), "root": "downloads", "modified_at": modified_at,
+                "course_title": course_title, "lesson_title": lesson_title,
+            }
+            files.append(row)
+            grouped.setdefault((course_title, lesson_title), []).append(row)
+        return {
+            "files": files,
+            "groups": [
+                {"course_title": course, "lesson_title": lesson, "files": group}
+                for (course, lesson), group in grouped.items()
+            ],
+        }
+
+    def delete(self, path):
+        if not _valid_relative_path(path) or PurePosixPath(path).suffix == ".part":
+            raise ClassroomRequestError(400, "文件路径非法")
+        try:
+            library = self.queries.library
+            if library.resolve(path) != library.root.resolve() / path:
+                raise ValueError("文件路径非法")
+            library.delete(path)
+        except (ValueError, RuntimeError) as exc:
+            raise ClassroomRequestError(400, "文件路径非法") from exc
+        except FileNotFoundError as exc:
+            raise ClassroomRequestError(404, "文件不存在") from exc
+        except OSError as exc:
+            raise ClassroomRequestError(409, "无法删除文件") from exc
+        return {"ok": True}
+
+    def auth_task(self, operation):
+        with self._auth_lock:
+            self._require_idle_auth()
+            # Verification can recover a missing session from saved credentials.
+            task = self.queries.start_auth_task(operation)
+        return self._task_payload(task)
+
+    def logout(self):
+        try:
+            with self._auth_lock:
+                self._require_idle_auth()
+                self.queries.auth.clear_session()
+                session = self.queries.auth.get_session_status()
+        except OSError as exc:
+            raise ClassroomRequestError(409, "无法清除课程录播会话") from exc
+        return {"ok": True, "session": _public_fields(session, "final_url")}
+
+    def _require_idle_auth(self):
+        if self._login_lock.locked() or any(
+            task.status in {"queued", "running"} and task.title in AUTH_TASK_TITLES.values()
+            for task in self.queries.tasks.list_for_overview()
+        ):
+            raise ClassroomRequestError(409, "登录正在进行")
+
+    def _task_payload(self, task):
+        snapshot = self.queries.tasks.as_dict(task.id) or asdict(task)
+        return {"ok": True, "task": snapshot}
+
+
+def build_desktop_router(context):
+    router = APIRouter(prefix=PREFIX, route_class=_ClassroomRoute)
+    service = ClassroomDesktopService(context)
+    client = service.queries.client
+
+    @router.get("/overview")
+    def overview(term_id: TermIdentifier = None, refresh: bool = False):
+        return service.overview(term_id=term_id, refresh=refresh)
+
+    @router.get("/terms")
+    def terms(refresh: bool = False):
+        return service.terms(refresh)
+
+    @router.get("/courses")
+    def courses(
+        term_id: TermIdentifier = None, page: Annotated[int, Query(ge=1)] = 1,
+        page_size: Annotated[int, Query(ge=1, le=100)] = 100, refresh: bool = False,
+    ):
+        return service.courses(term_id, page, page_size, refresh)
+
+    @router.get("/courses/{course_id}")
+    def course(course_id: Identifier, refresh: bool = False):
+        return service.course(course_id, refresh)
+
+    @router.get(LESSON + "/live")
+    def live(course_id: Identifier, lesson_id: Identifier, after_id: Annotated[int, Query(ge=0)] = 0):
+        return service.live(course_id, lesson_id, after_id)
+
+    @router.get(LESSON + "/live/playlist")
+    def playlist(course_id: Identifier, lesson_id: Identifier, quality: str = "original"):
+        if quality not in dict(LIVE_QUALITIES):
+            raise HTTPException(400, "不支持该清晰度")
+        service.require_session()
+        return Response(
+            live_playlist(client, course_id, lesson_id, quality, PREFIX),
+            media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"},
+        )
+
+    @router.get("/live/media")
+    def media(url: str):
+        if not is_allowed_live_media_url(url):
+            raise HTTPException(400, "不允许代理该媒体地址")
+        service.require_session()
+        content, content_type = live_media(client, url, PREFIX)
+        return Response(content, media_type=content_type.split(";", 1)[0], headers={"Cache-Control": "no-store"})
+
+    @router.get("/live/ppt-image")
+    def ppt_image(url: str):
+        if not _is_allowed_classroom_asset(url, "/play/"):
+            raise HTTPException(400, "不允许代理该课件图片地址")
+        service.require_session()
+        content, content_type = client.download_live_ppt_image(url)
+        return Response(content, media_type=content_type.split(";", 1)[0], headers={"Cache-Control": "private, max-age=10"})
+
+    @router.post(LESSON + "/download")
+    def download(course_id: Identifier, lesson_id: Identifier, options: _DownloadOptions | None = None):
+        return service.download(course_id, lesson_id, options or _DownloadOptions())
+
+    @router.get("/downloads")
+    def downloads():
+        return service.downloads()
+
+    @router.post("/downloads/delete")
+    def delete(options: _DeleteOptions):
+        return service.delete(options.relative_path)
+
+    @router.post("/auth/login")
+    def login():
+        return service.auth_task("login")
+
+    @router.post("/auth/verify")
+    def verify():
+        return service.auth_task("verify")
+
+    @router.post("/auth/logout")
+    def logout():
+        return service.logout()
+
+    return router
+
+
+def register_rpc(context):
+    registry = context.services.maybe("plugin_rpc")
+    if registry is None:
+        return
+
+    def invoke(model, operation, _call, params):
+        try:
+            options = model.model_validate(dict(params))
+            service = ClassroomDesktopService(context)
+            if operation == "overview":
+                return service.overview(**options.model_dump())
+            return service.download(options.course_id, options.lesson_id, options)
+        except ValidationError as exc:
+            raise PluginRpcInvalidParams("请求参数无效") from exc
+        except ClassroomRequestError as exc:
+            error = PluginRpcInvalidParams if exc.status == 400 else PluginRpcError
+            raise error(str(exc)) from exc
+        except ClassroomClientError as exc:
+            raise PluginRpcError(str(exc)) from exc
+
+    for method, model, operation in (
+        ("classroom.overview", _OverviewParams, "overview"),
+        ("classroom.download_lesson", _DownloadParams, "download"),
+    ):
+        if method not in registry.methods:
+            registry.register(method, partial(invoke, model, operation))

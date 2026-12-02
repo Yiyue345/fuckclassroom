@@ -1,37 +1,19 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from urllib.parse import parse_qs, quote
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from ...classroom import ClassroomClientError, CourseDetail, rewrite_live_playlist
-
-
-def _run_for_result(operation, result_url: str) -> str:
-    operation()
-    return result_url
-
-
-def _reconcile_live_status(detail: CourseDetail, live_ids: set[str]) -> CourseDetail:
-    lessons = []
-    for lesson in detail.lessons:
-        if lesson.id in live_ids:
-            lessons.append(replace(lesson, is_live=True, status_label="直播中"))
-            continue
-        if not lesson.is_live:
-            lessons.append(lesson)
-            continue
-        has_recording = any(
-            resource.kind == "video" and resource.is_downloadable
-            for resource in lesson.resources
-        )
-        status_label = lesson.status_label
-        if status_label == "直播中":
-            status_label = "录播已生成" if has_recording else ""
-        lessons.append(replace(lesson, is_live=False, status_label=status_label))
-    return CourseDetail(course=detail.course, lessons=lessons)
+from ...classroom import ClassroomClientError
+from .queries import (
+    ClassroomQueries,
+    _reconcile_live_status,
+    live_info_payload,
+    live_media,
+    live_playlist,
+    live_ppt_payload,
+)
 
 
 def register_routes(
@@ -48,74 +30,23 @@ def register_routes(
 ) -> None:
     app_config = config
 
-    def enrich_live_status(detail: CourseDetail) -> CourseDetail:
-        try:
-            live_ids = {
-                item.lesson_id
-                for item in classroom_client.list_current_live_lessons([detail.course])
-            }
-        except ClassroomClientError:
-            return detail
-        return _reconcile_live_status(detail, live_ids)
+    queries = ClassroomQueries(classroom_client, semester_sync, auth_service, download_library, task_manager)
 
     @router.get("/classroom", response_class=HTMLResponse)
     def classroom_home(request: Request) -> HTMLResponse:
-        session = auth_service.get_session_status()
-        courses = []
-        course_error = None
-        live_lessons = []
-        live_error = None
-        if session.is_logged_in:
-            try:
-                courses = classroom_client.list_courses(
-                    page_size=100,
-                    term_id=app_config.default_term_id or None,
-                )
-            except ClassroomClientError as exc:
-                course_error = str(exc)
-            if courses:
-                try:
-                    live_lessons = classroom_client.list_current_live_lessons(courses)
-                except ClassroomClientError as exc:
-                    live_error = str(exc)
-        files = download_library.list_files()
-        recent_tasks = task_manager.list_recent(4)
         return templates.TemplateResponse(
-            request,
-            "classroom/login.html",
-            {
-                "session": session,
-                "courses": courses,
-                "course_error": course_error,
-                "live_lessons": live_lessons,
-                "live_error": live_error,
-                "files": files,
-                "recent_tasks": recent_tasks,
-                "running_task_count": task_manager.count_by_status("running"),
-                "completed_task_count": task_manager.count_by_status("succeeded"),
-            },
+            request, "classroom/login.html",
+            queries.overview(term_id=app_config.default_term_id or None),
         )
 
     @router.post("/auth/start")
     def start_login(request: Request) -> Response:
-        task = task_manager.start(
-            "课程录播登录",
-            lambda progress: _run_for_result(
-                lambda: auth_service.login_for_web(progress),
-                "/accounts#classroom-session",
-            ),
-        )
+        task = queries.start_auth_task("login")
         return task_started_response(request, task, "/accounts#classroom-session")
 
     @router.post("/auth/verify")
     def verify_login(request: Request) -> Response:
-        task = task_manager.start(
-            "验证课程录播会话",
-            lambda progress: _run_for_result(
-                lambda: auth_service.verify_for_web(progress),
-                "/accounts#classroom-session",
-            ),
-        )
+        task = queries.start_auth_task("verify")
         return task_started_response(request, task, "/accounts#classroom-session")
 
     @router.post("/auth/logout")
@@ -132,7 +63,7 @@ def register_routes(
         selected_term_id = term_id if term_id is not None else ""
         selected_term = None
         try:
-            snapshot = semester_sync.sync(force=True)
+            snapshot = queries.terms(refresh=True)
             terms = list(snapshot.terms)
             if term_id is None:
                 selected_term_id = snapshot.current_term_id or app_config.default_term_id
@@ -143,7 +74,7 @@ def register_routes(
             term_error = f"学期列表加载失败：{exc}"
 
         try:
-            courses = classroom_client.list_courses(term=selected_term, force_refresh=True)
+            courses = queries.courses(term=selected_term, refresh=True)
         except ClassroomClientError as exc:
             error = str(exc)
 
@@ -165,7 +96,7 @@ def register_routes(
         error = None
         detail = None
         try:
-            detail = enrich_live_status(classroom_client.refresh_course_detail(course_id))
+            detail = queries.course_detail(course_id, refresh=True, reconcile=True)
         except ClassroomClientError as exc:
             error = str(exc)
         return templates.TemplateResponse(
@@ -288,7 +219,7 @@ def register_routes(
 
     @router.get("/api/courses")
     def api_courses(term_id: str | None = None) -> dict[str, object]:
-        courses = classroom_client.list_courses(term_id=term_id or None)
+        courses = queries.courses(term_id=term_id or None)
         return {"courses": [course.__dict__ for course in courses]}
 
     @router.get("/api/courses/{course_id}/lessons/{lesson_id}/live")
@@ -297,44 +228,12 @@ def register_routes(
             info = classroom_client.get_live_lesson_info(course_id, lesson_id)
         except ClassroomClientError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        qualities = [
-            {
-                "id": quality,
-                "label": label,
-                "playlist_url": (
-                    f"/api/courses/{quote(course_id, safe='')}/lessons/"
-                    f"{quote(lesson_id, safe='')}/live/playlist?quality={quality}"
-                ),
-            }
-            for quality, label in (
-                ("original", "原画"),
-                ("high", "高清"),
-                ("standard", "流畅"),
-            )
-            if quality in info.playlist_urls
-        ]
-        return {
-            "course_id": info.course_id,
-            "lesson_id": info.lesson_id,
-            "course_title": info.course_title,
-            "lesson_title": info.lesson_title,
-            "lecturer": info.lecturer,
-            "room_name": info.room_name,
-            "start_at": info.start_at,
-            "end_at": info.end_at,
-            "is_live": info.is_live,
-            "ppt_running": info.ppt_running,
-            "official_url": info.official_url,
-            "qualities": qualities,
-            "playlist_url": qualities[0]["playlist_url"] if qualities else "",
-        }
+        return live_info_payload(info, course_id, lesson_id, "/api")
 
     @router.get("/api/courses/{course_id}/lessons/{lesson_id}/live/playlist")
     def api_live_playlist(course_id: str, lesson_id: str, quality: str = "original") -> Response:
         try:
-            source_url = classroom_client.get_live_playlist_url(course_id, lesson_id, quality)
-            content, _ = classroom_client.download_live_media(source_url, max_bytes=2 * 1024 * 1024)
-            playlist = rewrite_live_playlist(content.decode("utf-8", errors="replace"), source_url)
+            playlist = live_playlist(classroom_client, course_id, lesson_id, quality, "/api")
         except ClassroomClientError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return Response(
@@ -347,42 +246,14 @@ def register_routes(
     @router.get("/api/courses/{course_id}/lessons/{lesson_id}/live/ppt")
     def api_live_ppt(course_id: str, lesson_id: str, after_id: int = 0) -> dict[str, object]:
         try:
-            slides = classroom_client.list_live_ppt_slides(
-                course_id,
-                lesson_id,
-                after_id=max(0, after_id),
-            )
+            return live_ppt_payload(classroom_client, course_id, lesson_id, after_id, "/api")
         except ClassroomClientError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {
-            "slides": [
-                {
-                    "id": slide.id,
-                    "image_url": f"/api/live/ppt-image?url={quote(slide.image_url, safe='')}",
-                    "thumbnail_url": (
-                        f"/api/live/ppt-image?url={quote(slide.thumbnail_url, safe='')}"
-                        if slide.thumbnail_url
-                        else ""
-                    ),
-                    "created_at": slide.created_at,
-                    "offset_seconds": slide.offset_seconds,
-                }
-                for slide in slides
-            ],
-            "total": len(slides),
-            "last_id": max((slide.id for slide in slides), default=max(0, after_id)),
-        }
 
     @router.get("/api/live/media")
     def api_live_media(url: str) -> Response:
         try:
-            content, content_type = classroom_client.download_live_media(url)
-            if "mpegurl" in content_type.lower() or url.split("?", 1)[0].lower().endswith(".m3u8"):
-                content = rewrite_live_playlist(
-                    content.decode("utf-8", errors="replace"),
-                    url,
-                ).encode("utf-8")
-                content_type = "application/vnd.apple.mpegurl"
+            content, content_type = live_media(classroom_client, url, "/api")
         except ClassroomClientError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return Response(
@@ -405,7 +276,7 @@ def register_routes(
 
     @router.get("/api/courses/{course_id}")
     def api_course_detail(course_id: str) -> dict[str, object]:
-        detail = enrich_live_status(classroom_client.get_course_detail(course_id))
+        detail = queries.course_detail(course_id, reconcile=True)
         return {
             "course": detail.course.__dict__,
             "lessons": [
@@ -420,6 +291,7 @@ def register_routes(
 
 def build_router(context) -> APIRouter:
     from ...web.responses import task_started_response
+    from .desktop import build_desktop_router
 
     services = context.services
     router = APIRouter()
@@ -434,6 +306,7 @@ def build_router(context) -> APIRouter:
         task_manager=services.get("task_manager"),
         task_started_response=task_started_response,
     )
+    router.include_router(build_desktop_router(context))
     return router
 
 

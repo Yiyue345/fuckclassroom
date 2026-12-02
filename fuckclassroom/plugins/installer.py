@@ -51,23 +51,30 @@ class PackageInstallerStrategy:
         if requested_mode == "uv" and self.uv_path is None:
             logger.warning("FC_INSTALLER_MODE requests uv, but uv is unavailable. Using pip.")
 
-    def build_install_command(self, targets: Sequence[str]) -> list[str]:
+    def build_install_command(
+        self, targets: Sequence[str], *, constraints_file: str | Path | None = None,
+        dry_run: bool = False,
+    ) -> list[str]:
         if self.uv_path is None:
-            return [self.python_executable, "-m", "pip", "install", *targets]
-
-        command = [
-            self.uv_path,
-            "pip",
-            "install",
-            "--python",
-            self.python_executable,
-            "--cache-dir",
-            str(self.config.uv_cache_dir),
-        ]
-        if index_url := os.getenv("FC_UV_INDEX_URL"):
-            command.extend(["--index-url", index_url])
-        if find_links := os.getenv("FC_UV_FIND_LINKS"):
-            command.extend(["--find-links", find_links])
+            command = [self.python_executable, "-m", "pip", "install"]
+        else:
+            command = [
+                self.uv_path,
+                "pip",
+                "install",
+                "--python",
+                self.python_executable,
+                "--cache-dir",
+                str(self.config.uv_cache_dir),
+            ]
+            if index_url := os.getenv("FC_UV_INDEX_URL"):
+                command.extend(["--index-url", index_url])
+            if find_links := os.getenv("FC_UV_FIND_LINKS"):
+                command.extend(["--find-links", find_links])
+        if constraints_file is not None:
+            command.extend(["-c", str(constraints_file)])
+        if dry_run:
+            command.append("--dry-run")
         return [*command, *targets]
 
     def describe(self) -> dict[str, object]:

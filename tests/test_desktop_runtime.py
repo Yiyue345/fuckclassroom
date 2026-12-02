@@ -276,7 +276,7 @@ class DesktopRuntimeTest(unittest.TestCase):
         self.assertEqual(response.headers["access-control-allow-origin"], DESKTOP_ORIGIN)
         self.assertEqual(
             {method.strip() for method in response.headers["access-control-allow-methods"].split(",")},
-            {"GET", "POST", "PUT", "DELETE"},
+            {"GET", "HEAD", "POST", "PUT", "DELETE"},
         )
         for header in ("authorization", "content-type", "range"):
             self.assertIn(header, response.headers["access-control-allow-headers"].lower())
@@ -286,6 +286,104 @@ class DesktopRuntimeTest(unittest.TestCase):
         forwarded_route = "/api/tasks/unknown"
         self.assertEqual(client.get(forwarded_route).status_code, 401)
         self.assertEqual(client.get(forwarded_route, headers=AUTH_HEADERS).status_code, 404)
+
+    def test_media_stream_is_the_only_public_media_route_and_keeps_host_origin_checks(self):
+        client = self.client()
+        self.config.downloads_dir.mkdir(parents=True, exist_ok=True)
+        (self.config.downloads_dir / "sample.mp4").write_bytes(b"desktop media")
+        sign_path = "/api/v1/media/sign"
+        body = {"root": "downloads", "path": "sample.mp4", "purpose": "video"}
+        self.assertEqual(client.post(sign_path, json=body).status_code, 401)
+        self.assertEqual(client.post(sign_path, headers={**AUTH_HEADERS, "Origin": "null"}, json=body).status_code, 403)
+        signed = client.post(sign_path, headers=AUTH_HEADERS, json=body)
+        self.assertEqual(signed.status_code, 200, signed.text)
+        url = signed.json()["url"]
+
+        for method in ("POST", "PUT", "DELETE"):
+            self.assertEqual(client.request(method, url).status_code, 401)
+        for path in (sign_path, "/api/v1/media/stream", url.replace("/stream/", "/stream-extra/")):
+            self.assertEqual(client.get(path).status_code, 401)
+        self.assertEqual(client.get(url + "/extra").status_code, 404)
+        self.assertEqual(client.get(url, headers={"Origin": "https://example.invalid"}).status_code, 403)
+
+        async def request_without_host():
+            messages = asyncio.Queue()
+            await self.app({"type": "http", "method": "GET", "path": url, "headers": []}, messages.get, messages.put)
+            return messages.get_nowait()["status"]
+
+        self.assertEqual(asyncio.run(request_without_host()), 400)
+
+        response = client.get(url, headers={"Origin": DESKTOP_ORIGIN, "Range": "bytes=0-2"})
+        self.assertEqual((response.status_code, response.content), (206, b"des"))
+        self.assertEqual(response.headers["access-control-allow-origin"], DESKTOP_ORIGIN)
+        self.assertIn("Content-Range", response.headers["access-control-expose-headers"])
+        self.assertEqual(client.options(url, headers={
+            "Origin": DESKTOP_ORIGIN, "Access-Control-Request-Method": "HEAD", "Access-Control-Request-Headers": "Range",
+        }).status_code, 200)
+
+        self.assertEqual(client.post("/api/v1/runtime/reload", headers=AUTH_HEADERS).status_code, 200)
+        self.assertEqual(self.wait_for_event("runtime.reloaded")["runtime_generation"], 2)
+        self.assertEqual(client.get(url).content, b"desktop media")
+
+    def test_reload_drains_rpc_calls_while_media_streaming_continues(self):
+        rpc_entered = threading.Event()
+        release_rpc = threading.Event()
+        stream_entered = threading.Event()
+        release_stream = threading.Event()
+
+        def build_app(*args, **kwargs):
+            app = create_app(*args, **kwargs)
+
+            async def wait_rpc(_context, _params):
+                rpc_entered.set()
+                return await asyncio.to_thread(release_rpc.wait, 10)
+
+            app.state.plugin_rpc.register("core_ui.wait", wait_rpc)
+            return app
+
+        self.enterContext(patch("fuckclassroom.web.reloadable.create_app", side_effect=build_app))
+        client = self.client()
+        self.config.cache_dir.mkdir(parents=True, exist_ok=True)
+        (self.config.cache_dir / "clip.mp4").write_bytes(b"clip")
+        response = client.post("/api/v1/media/sign", headers=AUTH_HEADERS, json={
+            "root": "cache", "path": "clip.mp4", "purpose": "video",
+        })
+        url = response.json()["url"]
+
+        async def hold_stream():
+            messages = asyncio.Queue()
+
+            async def send(message):
+                if message.get("more_body"):
+                    stream_entered.set()
+                    await asyncio.to_thread(release_stream.wait, 10)
+
+            await self.app({
+                "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "http_version": "1.1",
+                "scheme": "http", "method": "GET", "path": url, "query_string": b"",
+                "headers": [(b"host", b"127.0.0.1:18181")],
+            }, messages.get, send)
+
+        with ThreadPoolExecutor(max_workers=2) as requests:
+            stream = requests.submit(client.portal.call, hold_stream)
+            rpc = requests.submit(client.post, "/api/v1/plugins/core_ui/_rpc", headers=AUTH_HEADERS, json={
+                "method": "core_ui.wait",
+            })
+            try:
+                self.assertTrue(stream_entered.wait(5))
+                self.assertTrue(rpc_entered.wait(5))
+                self.assertEqual(client.post("/api/v1/runtime/reload", headers=AUTH_HEADERS).status_code, 200)
+                status = client.get("/api/v1/runtime/info", headers=AUTH_HEADERS).json()
+                self.assertTrue(status["reloading"])
+                self.assertFalse(rpc.done())
+                release_rpc.set()
+                self.assertEqual(rpc.result(timeout=5).json(), {"ok": True, "result": True})
+                self.assertEqual(self.wait_for_event("runtime.reloaded")["runtime_generation"], 2)
+                self.assertFalse(stream.done())
+            finally:
+                release_rpc.set()
+                release_stream.set()
+            stream.result(timeout=5)
 
     def test_health_runtime_info_and_empty_task_list(self):
         client = self.client()

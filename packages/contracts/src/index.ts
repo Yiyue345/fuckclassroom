@@ -163,6 +163,260 @@ export interface TrayBehavior {
   minimizeToTrayOnClose: boolean
 }
 
+// Tauri commands and events
+
+export const POPUP_MENU_SELECTED_EVENT = 'fc://popup-menu-selected'
+export const UPDATER_STATUS_EVENT = 'fc://updater-status'
+
+export interface PopupMenuItem {
+  id: string
+  label: string
+  enabled?: boolean
+  checked?: boolean | null
+  separator?: boolean
+}
+
+export interface ShowNativePopupMenuRequest {
+  items: PopupMenuItem[]
+  x?: number | null
+  y?: number | null
+}
+
+export interface PopupMenuSelection {
+  id: string
+}
+
+export type UpdaterPhase =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'up_to_date'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'unconfigured'
+  | 'error'
+
+export interface UpdaterStatus {
+  state: UpdaterPhase
+  configured: boolean
+  currentVersion: string
+  availableVersion: string | null
+  notes: string | null
+  pubDate: string | null
+  downloadedBytes: number
+  totalBytes: number | null
+  readyToInstall: boolean
+  error: string | null
+}
+
+export interface InstallAppUpdateRequest {
+  hasRunningTasks?: boolean | null
+  force?: boolean | null
+}
+
+export interface PluginViewSnapshot {
+  pluginId: string
+  label: string
+  keepAlive: boolean
+  visible: boolean
+}
+
+export interface PluginViewPoolSnapshot {
+  maxCached: number
+  activePluginId: string | null
+  globalOverlayHidden: boolean
+  views: PluginViewSnapshot[]
+}
+
+export type CloseAllPluginWebviewsResponse = PluginViewPoolSnapshot
+
+export interface OpenExternalUrlRequest {
+  url: string
+}
+
+export interface OpenExternalUrlResponse {
+  ok: true
+}
+
+// Desktop HTTP
+
+export type MediaRoot = 'downloads' | 'outputs' | 'cache'
+export type MediaPurpose = 'video' | 'audio' | 'image' | 'download' | 'hls'
+
+export interface MediaSignRequest {
+  root: MediaRoot
+  path: string
+  purpose: MediaPurpose
+  ttl_seconds?: number
+}
+
+export interface MediaSignResponse {
+  url: string
+  token: string
+  expires_at: number
+  purpose: MediaPurpose
+  content_type: string
+  size: number
+}
+
+export type PluginId = string
+
+export interface PluginDependencyStatus {
+  label: string
+  requirement: string
+  import_name: string
+  installed: boolean
+  version: string
+  optional: boolean
+  skipped: boolean
+}
+
+export interface PluginStatusRow {
+  id: PluginId
+  name: string
+  description: string
+  version: string
+  requires: PluginId[]
+  dependents: PluginId[]
+  missing_plugin_dependencies: PluginId[]
+  plugin_dependency_issue: boolean
+  builtin: boolean
+  source_label: string
+  execution: 'in_process' | 'process'
+  isolated: boolean
+  route_prefix: string
+  rpc_api_version: number
+  rpc_permissions: string[]
+  current_enabled: boolean
+  desired_enabled: boolean
+  restart_required: boolean
+  sidecar_restart_required: boolean
+  locked: boolean
+  dependencies: PluginDependencyStatus[]
+  missing_required_dependencies: PluginDependencyStatus[]
+  missing_optional_dependencies: PluginDependencyStatus[]
+  dependency_issue: boolean
+  compatible: boolean
+  compatibility_state: string
+  compatibility_label: string
+  compatibility_severity: string
+  compatibility_message: string
+  plugin_api_compatible: boolean
+  rpc_api_compatible: boolean
+  app_version_satisfied: boolean
+  api_version: number
+  current_api_version: number
+  current_rpc_api_version: number
+  app_requires: string
+  app_version: string
+}
+
+export interface PluginsOverview {
+  status_rows: PluginStatusRow[]
+  selection_source: string
+  mutable: boolean
+  api_version: number
+  app_version: string
+  hot_reload_available: boolean
+  reload_status: Record<string, unknown>
+  restart_required: boolean
+}
+
+export type RegistryUiSupport = 'web' | 'desktop' | 'headless_only' | 'none'
+
+export interface RegistryPluginRow {
+  id: PluginId
+  name: string
+  summary: string
+  publisher: string
+  official: boolean
+  status: string
+  installed_version: string
+  target_version: string
+  action: 'install' | 'update' | 'installed' | 'blocked' | 'unavailable'
+  update_blocked: boolean
+  compatibility_state: string
+  compatibility_label: string
+  compatibility_message: string
+  compatibility_severity: string
+  app_version_satisfied: boolean
+  channel: string
+  released_at: string
+  changelog_url: string
+  signed: boolean
+  required_plugins: PluginId[]
+  missing_plugin_dependencies: PluginId[]
+  ui_support: RegistryUiSupport
+}
+
+export interface RegistryCatalogResponse {
+  registry_url: string
+  include_beta: boolean
+  plugins: RegistryPluginRow[]
+  install_tasks: Record<string, TaskRecord>
+}
+
+export interface PluginViewSessionResponse {
+  plugin_id: PluginId
+  runtime_generation: number
+  plugin_ui_url: string
+  scoped_plugin_token: string
+  view_id: string
+  keep_alive: boolean
+}
+
+export interface PluginUiBridgeConfig {
+  pluginId: PluginId
+  runtimeGeneration: number
+  theme: 'light' | 'dark'
+  tokens: Record<string, string>
+  scopedToken: string
+}
+
+export interface UiNavItem extends NavItemSpec {
+  plugin_id: PluginId
+}
+
+export interface UiMicroSlot extends MicroSlotSpec {
+  plugin_id: PluginId
+}
+
+export interface UiPluginPage extends PluginPageSpec {
+  plugin_id: PluginId
+  keep_alive: boolean
+}
+
+export interface UiSettingsSection extends SettingsSectionSpec {
+  plugin_id: PluginId
+}
+
+export interface UiExtensionsResponse {
+  nav_items: UiNavItem[]
+  micro_slots: Record<string, UiMicroSlot[]>
+  pages: UiPluginPage[]
+  settings_sections: UiSettingsSection[]
+}
+
+export interface MicroSlotInvokeRequest {
+  params?: Record<string, unknown>
+}
+
+export interface PluginRpcInvokeResponse {
+  ok: true
+  result: unknown
+}
+
+export interface MicroSlotInvokeResponse extends PluginRpcInvokeResponse {
+  plugin_id: PluginId
+  slot_id: string
+  method: string
+}
+
+export interface PluginRpcInvokeRequest extends MicroSlotInvokeRequest {
+  method: string
+}
+
 // Plugin UI API v1
 
 export interface PluginUiManifest {

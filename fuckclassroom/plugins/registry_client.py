@@ -25,7 +25,7 @@ from packaging.version import InvalidVersion, Version
 
 from .. import __version__ as APP_VERSION
 from ..core.plugins import PLUGIN_API_VERSION
-from .manager import PluginDescriptor, PluginManager, PluginManagerError
+from .manager import PluginDescriptor, PluginManager, PluginManagerError, read_ui_capabilities
 from .rpc import PLUGIN_RPC_API_VERSION
 
 
@@ -84,6 +84,7 @@ class RegistryInstallPlan:
     required_plugins: tuple[str, ...]
     missing_plugin_dependencies: tuple[str, ...]
     version_record: Mapping[str, object] | None
+    ui_support: str = "none"
 
     def to_public_dict(self) -> dict[str, object]:
         return {
@@ -108,6 +109,7 @@ class RegistryInstallPlan:
             "signed": self.signed,
             "required_plugins": list(self.required_plugins),
             "missing_plugin_dependencies": list(self.missing_plugin_dependencies),
+            "ui_support": self.ui_support,
         }
 
 
@@ -116,8 +118,22 @@ class PluginRegistryClient:
         self,
         manager: PluginManager,
         registry_url: str | None = None,
+        *,
+        client_mode: str = "auto",
+        supported_ui_api_version: int = 1,
     ) -> None:
         self.manager = manager
+        if client_mode == "auto":
+            client_mode = (
+                "desktop"
+                if os.getenv("FC_CLIENT_MODE", "").strip().lower() == "desktop"
+                or os.getenv("FC_SESSION_TOKEN")
+                else "web"
+            )
+        if client_mode not in {"web", "desktop"}:
+            raise ValueError(f"Unsupported Registry client mode: {client_mode}")
+        self.client_mode = client_mode
+        self.supported_ui_api_version = supported_ui_api_version
         self.registry_url = (
             registry_url
             or os.getenv("FUCKCLASSROOM_PLUGIN_REGISTRY_URL")
@@ -192,6 +208,7 @@ class PluginRegistryClient:
                     "signed": False,
                     "required_plugins": [],
                     "missing_plugin_dependencies": [],
+                    "ui_support": "none",
                 }
 
         # Network-bound per-plugin lookups should not block one another.
@@ -342,13 +359,11 @@ class PluginRegistryClient:
         if str(detail.get("id") or "") != plugin_id:
             raise PluginRegistryError(f"Registry 插件详情 ID 不匹配：{plugin_id}")
 
-        chosen, rejected = self._select_version(
+        chosen, selected_compatibility = self._select_version(
             detail, channels=channels, fetch_json=fetch
         )
         compatibility = (
-            self._runtime_compatibility(chosen.get("runtime", {}))
-            if chosen is not None
-            else rejected
+            selected_compatibility
             or {
                 "compatible": False,
                 "state": "unavailable",
@@ -374,6 +389,7 @@ class PluginRegistryClient:
                 "label": "✕ 与内置插件冲突",
                 "severity": "error",
                 "message": "Registry 插件 ID 与内置插件相同，不能覆盖内置插件",
+                "ui_support": "none",
             }
         elif installed is not None:
             installed_version = installed.version
@@ -429,6 +445,7 @@ class PluginRegistryClient:
             required_plugins=required_plugins,
             missing_plugin_dependencies=missing_plugin_dependencies,
             version_record=chosen,
+            ui_support=str(compatibility.get("ui_support") or "none"),
         )
 
     def _select_version(
@@ -468,6 +485,7 @@ class PluginRegistryClient:
             }
 
         rejected: dict[str, object] | None = None
+        headless_fallback = None
         plugin_id = str(plugin_detail.get("id") or "")
         for _, summary in candidates:
             detail_ref = str(summary.get("detail") or "")
@@ -482,10 +500,13 @@ class PluginRegistryClient:
                 continue
             compatibility = self._runtime_compatibility(record.get("runtime", {}))
             if compatibility["compatible"]:
-                return record, compatibility
-            if rejected is None:
+                if self.client_mode == "web" or compatibility["ui_support"] == "desktop":
+                    return record, compatibility
+                if headless_fallback is None:
+                    headless_fallback = (record, compatibility)
+            elif rejected is None:
                 rejected = compatibility
-        return None, rejected
+        return headless_fallback if headless_fallback is not None else (None, rejected)
 
     @staticmethod
     def _changelog_url(version_record: Mapping[str, object]) -> str:
@@ -512,8 +533,7 @@ class PluginRegistryClient:
             return ""
         return url
 
-    @staticmethod
-    def _runtime_compatibility(runtime: object) -> dict[str, object]:
+    def _runtime_compatibility(self, runtime: object) -> dict[str, object]:
         if not isinstance(runtime, Mapping):
             return {
                 "compatible": False,
@@ -522,6 +542,7 @@ class PluginRegistryClient:
                 "severity": "error",
                 "message": "版本记录缺少有效 runtime",
                 "app_version_satisfied": True,
+                "ui_support": "none",
             }
         try:
             api_version = int(runtime.get("api_version"))
@@ -544,6 +565,7 @@ class PluginRegistryClient:
                     f"插件 API {api_version}，当前支持 API {PLUGIN_API_VERSION}"
                 ),
                 "app_version_satisfied": True,
+                "ui_support": "none",
             }
         if execution == "process" and rpc_api_version != PLUGIN_RPC_API_VERSION:
             return {
@@ -556,9 +578,54 @@ class PluginRegistryClient:
                     f"当前支持 RPC API {PLUGIN_RPC_API_VERSION}"
                 ),
                 "app_version_satisfied": True,
+                "ui_support": "none",
             }
 
+        try:
+            ui_api_version, ui_modes, desktop_only = read_ui_capabilities(runtime)
+        except PluginManagerError as exc:
+            return {
+                "compatible": False,
+                "state": "invalid_runtime",
+                "label": "✕ Registry 运行时声明无效",
+                "severity": "error",
+                "message": str(exc),
+                "app_version_satisfied": True,
+                "ui_support": "none",
+            }
+
+        ui_support = "web"
+        if self.client_mode == "web":
+            if desktop_only or (ui_modes is not None and "web" not in ui_modes):
+                return {
+                    "compatible": False,
+                    "state": "desktop_only_incompatible",
+                    "label": "✕ 仅支持桌面端",
+                    "severity": "error",
+                    "message": "0.2.0 Web 客户端不支持仅桌面端插件",
+                    "app_version_satisfied": True,
+                    "ui_support": "none",
+                }
+        else:
+            ui_support = "headless_only"
+            if ui_api_version is not None and (ui_modes is None or "desktop" in ui_modes):
+                if ui_api_version > self.supported_ui_api_version:
+                    return {
+                        "compatible": False,
+                        "state": "ui_api_incompatible",
+                        "label": "✕ 插件 UI API 不兼容",
+                        "severity": "error",
+                        "message": (
+                            f"插件 UI API {ui_api_version}，当前支持至 "
+                            f"UI API {self.supported_ui_api_version}"
+                        ),
+                        "app_version_satisfied": True,
+                        "ui_support": "none",
+                    }
+                ui_support = "desktop"
+
         app_requires = str(runtime.get("app_requires") or "")
+        satisfied = True
         if app_requires:
             try:
                 spec = SpecifierSet(app_requires)
@@ -566,17 +633,27 @@ class PluginRegistryClient:
                 satisfied = spec.contains(current, prereleases=current.is_prerelease)
             except (InvalidSpecifier, InvalidVersion):
                 satisfied = False
-            if not satisfied:
-                return {
-                    "compatible": True,
-                    "state": "app_version_mismatch",
-                    "label": "⚠ 主程序版本不满足",
-                    "severity": "warning",
-                    "message": (
-                        f"需要 FuckClassroom {app_requires}，当前为 {APP_VERSION}"
-                    ),
-                    "app_version_satisfied": False,
-                }
+
+        if ui_support == "headless_only":
+            return {
+                "compatible": True,
+                "state": "web_only_headless",
+                "label": "⚠ 仅无头服务（无桌面 UI）",
+                "severity": "warning",
+                "message": "该版本仅含旧版 Web 界面，在桌面端仅可运行后台服务/RPC 能力",
+                "app_version_satisfied": satisfied,
+                "ui_support": ui_support,
+            }
+        if not satisfied:
+            return {
+                "compatible": True,
+                "state": "app_version_mismatch",
+                "label": "⚠ 主程序版本不满足",
+                "severity": "warning",
+                "message": f"需要 FuckClassroom {app_requires}，当前为 {APP_VERSION}",
+                "app_version_satisfied": False,
+                "ui_support": ui_support,
+            }
 
         return {
             "compatible": True,
@@ -585,6 +662,7 @@ class PluginRegistryClient:
             "severity": "success",
             "message": "Plugin API、RPC API 与主程序版本声明均兼容",
             "app_version_satisfied": True,
+            "ui_support": ui_support,
         }
 
     def _cached_catalog_json(self, url: str) -> dict[str, object]:

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from .browser_launcher import launch_chromium
 from .cas import (
     LoginVerificationBroker,
     is_sms_verification_page,
@@ -156,7 +157,7 @@ class LoginSessionService:
 
         try:
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=headless)
+                browser = launch_chromium(playwright, headless=headless)
                 context = self._new_login_context(browser, reuse_saved_session=headless)
                 page = context.new_page()
                 page.goto(self.config.site_url, wait_until="domcontentloaded")
@@ -237,7 +238,7 @@ class LoginSessionService:
 
         try:
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=True)
+                browser = launch_chromium(playwright, headless=True)
                 context = browser.new_context(storage_state=str(self.config.storage_state_path))
                 page = context.new_page()
                 page.goto(self.config.site_url, wait_until="domcontentloaded", timeout=30_000)

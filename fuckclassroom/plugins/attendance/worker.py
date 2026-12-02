@@ -21,6 +21,8 @@ def _get_scanner(context) -> WxScanService:
 
 
 def handle_call(method, params, context, progress):
+    if method == "attendance.scanner_status":
+        return _get_scanner(context).get_status()
     if method != "attendance.scan_qr":
         raise ValueError(f"未知 Attendance Worker 方法：{method}")
     image_bytes = base64.b64decode(str(params.get("image_b64") or ""), validate=False)

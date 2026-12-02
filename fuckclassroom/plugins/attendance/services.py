@@ -8,12 +8,25 @@ from .ketangpai import KetangpaiClient, KetangpaiCredentialStore
 from ...core.plugins import PluginContext
 from .scanner import QRScannerError, QRScannerUnavailable
 from ..process_runtime import ProcessPluginError, ProcessPluginHost
-from ..rpc import PLUGIN_RPC_API_VERSION
+from ..rpc import PLUGIN_RPC_API_VERSION, PluginRpcRegistry
 
 
 class AttendanceScannerProcessProxy:
     def __init__(self, host: ProcessPluginHost) -> None:
         self.host = host
+
+    def get_status(self) -> dict[str, object]:
+        if self.host.running:
+            try:
+                result = self.host.call_sync("attendance.scanner_status", {}, timeout=5)
+                if isinstance(result, dict):
+                    return result
+            except ProcessPluginError:
+                pass
+        return {
+            "available": False, "engine": None, "initialized": False,
+            "message": "二维码识别子进程不可用",
+        }
 
     def scan_image(self, image_bytes: bytes) -> list[str]:
         try:
@@ -53,12 +66,15 @@ def setup_services(context: PluginContext) -> None:
         root=Path(__file__).resolve().parent,
         entry="worker.py",
         data_dir=Path(config.data_dir),
-        rpc_registry=services.get("plugin_rpc"),
+        rpc_registry=services.maybe("plugin_rpc") or PluginRpcRegistry(),
         rpc_api_version=PLUGIN_RPC_API_VERSION,
         rpc_permissions=(),
     )
     services.add("attendance_scanner_process_host", scanner_host)
     services.add("qr_scanner", AttendanceScannerProcessProxy(scanner_host))
+    from .desktop import register_rpc
+
+    register_rpc(services)
 
 
 async def startup(context: PluginContext) -> None:

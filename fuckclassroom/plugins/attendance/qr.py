@@ -132,6 +132,7 @@ def register_qr_assistant_routes(
     classroom_client: ClassroomClient | None = None,
     ketangpai_client: KetangpaiClient | None = None,
     scanner: WxScanService | None = None,
+    desktop_prefix: str = "",
 ) -> None:
     app_config = config or AppConfig()
     classroom_client = classroom_client or ClassroomClient(app_config)
@@ -206,3 +207,38 @@ def register_qr_assistant_routes(
             "matches": matches,
             "count": len(matches),
         }
+
+    if desktop_prefix:
+        @app.post(desktop_prefix + "/live/{course_id}/{lesson_id}/ppt/{slide_id}/qr")
+        def scan_desktop_ppt_qr(course_id: str, lesson_id: str, slide_id: int):
+            try:
+                result = scan_live_ppt_qr(course_id, lesson_id, slide_id)
+            except HTTPException as exc:
+                if exc.status_code in {404, 503}:
+                    message = "未找到这页直播 PPT" if exc.status_code == 404 else "二维码识别后端不可用"
+                else:
+                    message = "无法识别这页直播 PPT 的二维码"
+                raise HTTPException(exc.status_code, message) from exc
+            matches = []
+            for match in result["matches"]:
+                public_match = {"platform": match["platform"]}
+                if "sign" in match:
+                    sign = match["sign"]
+                    public_match["sign"] = {
+                        "attempted": sign["attempted"],
+                        "success": sign["success"],
+                        "state": sign["state"],
+                        "retryable": sign["retryable"],
+                        "message": {
+                            "success": "签到成功",
+                            "login_required": "请先登录课堂派",
+                            "expired": _SIGN_MESSAGES["QR_code_expired"],
+                            "closed": _SIGN_MESSAGES["rollcall_closed"],
+                            "device_conflict": _SIGN_MESSAGES["device_used"],
+                            "not_enrolled": _SIGN_MESSAGES["unknown_student"],
+                            "official_required": "请在官方页面继续操作",
+                        }.get(sign["state"], _SIGN_MESSAGES["failed"]),
+                    }
+                matches.append(public_match)
+            # QR payloads and URLs can contain sign-in tokens.
+            return {**result, "matches": matches}

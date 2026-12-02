@@ -15,6 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from urllib.request import HTTPRedirectHandler, HTTPCookieProcessor, ProxyHandler, Request, build_opener
 
+from ..auth.browser_launcher import launch_chromium
 from ..auth.cas import (
     LoginVerificationBroker,
     is_sms_verification_page,
@@ -473,7 +474,8 @@ class SelectionBrowserMixin:
         playwright = self._playwright()
         manager = playwright.__enter__()
         access = self._selection_access()
-        browser = manager.chromium.launch(
+        browser = launch_chromium(
+            manager,
             headless=True,
             **self._playwright_proxy_options(access),
         )

@@ -6,7 +6,7 @@
   "properties": {
     "id": {
       "type": "string",
-      "pattern": "^[a-z0-9-]+(?![\\s\\S])"
+      "pattern": "^[a-z][a-z0-9_-]{1,63}(?![\\s\\S])"
     },
     "name": {
       "type": "string",
@@ -156,7 +156,7 @@
         },
         "pluginId": {
           "type": "string",
-          "pattern": "^[a-z0-9-]+(?![\\s\\S])"
+          "pattern": "^[a-z][a-z0-9_-]{1,63}(?![\\s\\S])"
         },
         "viewId": {
           "type": "string",

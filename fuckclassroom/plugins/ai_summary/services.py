@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 
+from ..processing.services import lesson_outputs_url
 from .errors import AIClientError
 from ...core.plugins import PluginContext
 from ..process_runtime import ProcessPluginError, ProcessPluginHost
@@ -52,6 +53,30 @@ def setup_services(context: PluginContext) -> None:
     proxy = AiSummaryProcessProxy(host)
     context.services.add("ai_summary_process_host", host)
     context.services.add("ai_summary_service", proxy)
+    from .routes import register_rpc
+
+    register_rpc(context)
+
+
+def ai_status(config):
+    status = {
+        "endpoint_configured": bool(config.ai_base_url.strip()),
+        "model_configured": bool(config.ai_model.strip()),
+        "api_key_configured": bool(config.ai_api_key.strip()),
+    }
+    return {**status, "configured": all(status.values())}
+
+
+def start_summary(context, course_id, lesson_id, *, validate_path=False):
+    services = context.services
+    extraction = services.get("extraction_service")
+    options = {"validate_path": True} if validate_path else {}
+
+    def worker(progress):
+        extraction.summarize_lesson(course_id, lesson_id, progress=progress, **options)
+        return lesson_outputs_url(course_id, lesson_id)
+
+    return services.get("task_manager").start("生成 AI 总结", worker)
 
 
 async def startup(context: PluginContext) -> None:

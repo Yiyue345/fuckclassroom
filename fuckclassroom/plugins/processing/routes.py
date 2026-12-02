@@ -5,6 +5,8 @@ from fastapi.responses import HTMLResponse, Response
 
 from ...core.plugins import PluginServiceError
 from .extraction import ExtractionError
+from .desktop import build_desktop_router
+from .services import lesson_outputs_url, start_extraction
 from ...web.responses import task_started_response
 
 
@@ -12,29 +14,16 @@ def build_router(context) -> APIRouter:
     services = context.services
     router = APIRouter()
     templates = services.get("templates")
-    task_manager = services.get("task_manager")
     extraction_service = services.get("extraction_service")
     auth_service = services.get("auth_service")
 
     @router.post("/courses/{course_id}/lessons/{lesson_id}/extract")
     def extract_lesson(request: Request, course_id: str, lesson_id: str) -> Response:
-        result_url = f"/courses/{course_id}/lessons/{lesson_id}/outputs"
-
-        def worker(progress):
-            extraction_service.extract_lesson(
-                course_id,
-                lesson_id,
-                run_ocr=context.registry.is_enabled("ocr"),
-                progress=progress,
-            )
-            return result_url
-
-        task = task_manager.start(
-            "提取文字",
-            worker,
+        task = start_extraction(
+            context, course_id, lesson_id, run_ocr=context.registry.is_enabled("ocr"),
             auto_open_result=context.config.auto_open_outputs_after_extract,
         )
-        return task_started_response(request, task, result_url)
+        return task_started_response(request, task, lesson_outputs_url(course_id, lesson_id))
 
     @router.get(
         "/courses/{course_id}/lessons/{lesson_id}/outputs",
@@ -63,6 +52,7 @@ def build_router(context) -> APIRouter:
             },
         )
 
+    router.include_router(build_desktop_router(context))
     return router
 
 

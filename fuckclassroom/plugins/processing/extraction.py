@@ -4,6 +4,7 @@ import hashlib
 import html
 import io
 import math
+import os
 import posixpath
 import re
 import threading
@@ -11,6 +12,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
@@ -20,6 +22,18 @@ from ...core.plugins import PluginServiceError
 
 class ExtractionError(RuntimeError):
     pass
+
+
+class LessonNotFound(ExtractionError):
+    pass
+
+
+class SummarySourceMissing(ExtractionError):
+    pass
+
+
+OUTPUT_NAMES = ("transcript.md", "ppt_ocr.md", "combined.md", "summary.md")
+_DESKTOP_OUTPUT_NAMES = (*OUTPUT_NAMES, "local_transcript.txt")
 
 
 ProgressCallback = Callable[[int, str], None]
@@ -132,12 +146,15 @@ class LessonExtractionService:
         lesson_id: str,
         run_ocr: bool = True,
         progress: ProgressCallback | None = None,
+        *,
+        validate_paths: bool = False,
     ) -> ExtractionResult:
         _report(progress, 5, "正在读取课次信息")
-        detail = self._classroom_service().get_course_detail(course_id)
-        lesson = _find_lesson(detail, lesson_id)
+        detail, lesson = self.get_lesson(course_id, lesson_id)
         work_dir = self._lesson_dir(self.config.downloads_dir, detail, lesson)
         output_dir = self._lesson_dir(self.config.outputs_dir, detail, lesson)
+        if validate_paths:
+            self._validate_extraction_paths(work_dir, output_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
         output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -397,8 +414,7 @@ class LessonExtractionService:
         force: bool = False,
     ) -> Path:
         _report(progress, 5, "正在读取课次信息")
-        detail = self._classroom_service().get_course_detail(course_id)
-        lesson = _find_lesson(detail, lesson_id)
+        detail, lesson = self.get_lesson(course_id, lesson_id)
         return self._transcribe_lesson(detail, lesson, progress=progress, force=force)
 
     def _transcribe_lesson(
@@ -437,14 +453,11 @@ class LessonExtractionService:
         course_id: str,
         lesson_id: str,
         progress: ProgressCallback | None = None,
+        *,
+        validate_path: bool = False,
     ) -> Path:
         _report(progress, 10, "正在读取课次信息")
-        detail = self._classroom_service().get_course_detail(course_id)
-        lesson = _find_lesson(detail, lesson_id)
-        output_dir = self._lesson_dir(self.config.outputs_dir, detail, lesson)
-        combined_path = output_dir / "combined.md"
-        if not combined_path.exists():
-            raise ExtractionError("请先提取文字，再生成总结")
+        combined_path = self.summary_source(course_id, lesson_id, validate_path=validate_path)
         _report(progress, 35, "正在读取合并文本")
         combined_text = combined_path.read_text(encoding="utf-8")
         ai_summary = self._ai_summary_service()
@@ -452,22 +465,88 @@ class LessonExtractionService:
             raise ExtractionError("AI 总结插件未启用")
         _report(progress, 55, "正在请求 AI 生成总结")
         summary = ai_summary.summarize_course_text(combined_text)
-        summary_path = output_dir / "summary.md"
+        summary_path = combined_path.with_name("summary.md")
         _report(progress, 90, "正在写入总结")
         summary_path.write_text(_section("AI 课程总结", summary), encoding="utf-8")
         _report(progress, 100, "AI 总结完成")
         return summary_path
 
     def get_existing_outputs(self, course_id: str, lesson_id: str) -> dict[str, str]:
-        detail = self._classroom_service().get_course_detail(course_id)
-        lesson = _find_lesson(detail, lesson_id)
+        detail, lesson = self.get_lesson(course_id, lesson_id)
         output_dir = self._lesson_dir(self.config.outputs_dir, detail, lesson)
-        result: dict[str, str] = {}
-        for name in ("transcript.md", "ppt_ocr.md", "combined.md", "summary.md"):
+        return {
+            path.name: content
+            for path, content, _ in self._read_output_files(output_dir, OUTPUT_NAMES)
+        }
+
+    def get_lesson(self, course_id: str, lesson_id: str):
+        detail = self._classroom_service().get_course_detail(course_id)
+        return detail, _find_lesson(detail, lesson_id)
+
+    def validate_extraction_paths(self, course_id: str, lesson_id: str) -> None:
+        detail, lesson = self.get_lesson(course_id, lesson_id)
+        output_dir = self._lesson_dir(self.config.outputs_dir, detail, lesson)
+        work_dir = self._lesson_dir(self.config.downloads_dir, detail, lesson)
+        self._validate_extraction_paths(work_dir, output_dir)
+
+    def _validate_extraction_paths(self, work_dir: Path, output_dir: Path) -> None:
+        for name in (*OUTPUT_NAMES, "local_transcript.txt", "local_transcript.docx"):
+            self._output_relative_path(output_dir / name)
+        if not work_dir.resolve().is_relative_to(self.config.downloads_dir.resolve()):
+            raise ExtractionError("课次下载路径非法")
+
+    def summary_source(self, course_id: str, lesson_id: str, *, validate_path: bool = False) -> Path:
+        detail, lesson = self.get_lesson(course_id, lesson_id)
+        combined_path = self._lesson_dir(self.config.outputs_dir, detail, lesson) / "combined.md"
+        if validate_path:
+            self._output_relative_path(combined_path)
+            self._output_relative_path(combined_path.with_name("summary.md"))
+        source_exists = combined_path.is_file() if validate_path else combined_path.exists()
+        if not source_exists:
+            raise SummarySourceMissing("请先提取文字，再生成总结")
+        return combined_path
+
+    def get_output_records(self, course_id: str, lesson_id: str, names=_DESKTOP_OUTPUT_NAMES) -> dict:
+        detail, lesson = self.get_lesson(course_id, lesson_id)
+        output_dir = self._lesson_dir(self.config.outputs_dir, detail, lesson)
+        outputs = {}
+        for path, content, stat in self._read_output_files(output_dir, names, with_metadata=True):
+            if path.name == "summary.md" and (key := self.config.ai_api_key):
+                content = content.replace(key, "[已隐藏]")
+            outputs[path.name] = {
+                "markdown" if path.suffix == ".md" else "text": content,
+                "relative_path": path.relative_to(self.config.outputs_dir).as_posix(),
+                "root": "outputs",
+                "size_bytes": stat.st_size,
+                "modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+            }
+        return {
+            "course_id": course_id, "course_title": detail.course.title,
+            "lesson_id": lesson_id, "lesson_title": lesson.title, "outputs": outputs,
+        }
+
+    def _read_output_files(self, output_dir, names, *, with_metadata=False):
+        for name in names:
             path = output_dir / name
-            if path.exists():
-                result[name] = path.read_text(encoding="utf-8")
-        return result
+            if not path.exists():
+                continue
+            if with_metadata:
+                self._output_relative_path(path)
+            try:
+                with path.open(encoding="utf-8") as stream:
+                    content = stream.read()
+                    stat = os.fstat(stream.fileno()) if with_metadata else None
+            except FileNotFoundError:
+                if not with_metadata:
+                    raise
+                continue
+            yield path, content, stat
+
+    def _output_relative_path(self, path):
+        root = self.config.outputs_dir
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise ExtractionError("课次输出路径非法")
+        return path.relative_to(root).as_posix()
 
     def _download_export(self, course_id: str, lesson_id: str, kind: str, work_dir: Path) -> tuple[Path, bool]:
         target = self._classroom_service().get_lesson_export_target(course_id, lesson_id, kind)
@@ -901,7 +980,7 @@ def _xml_texts(root: ET.Element) -> list[str]:
 def _find_lesson(detail: CourseDetailLike, lesson_id: str) -> LessonLike:
     lesson = next((item for item in detail.lessons if item.id == lesson_id), None)
     if lesson is None:
-        raise ExtractionError("未找到指定课次")
+        raise LessonNotFound("未找到指定课次")
     return lesson
 
 

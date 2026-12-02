@@ -19,6 +19,8 @@ PATHS = {
     "slots": "/schedule/ScheduleItemBySubject/getItemListToSelect",
     "select_group": "/schedule/ScheduleItemBySubject/stuSelectGroup",
     "select_items": "/schedule/ScheduleItemBySubject/stuSelectItem",
+    "drop_group": "/schedule/ScheduleItemBySubject/stuDropCourseByGroup",
+    "drop_subject": "/schedule/ScheduleItemBySubject/stuDropCourse",
 }
 
 
@@ -57,8 +59,8 @@ class LabClient:
         self.account_id = ""
 
     def request(self, operation, **params):
-        # Upstream even uses GET for mutations. Only explicit local POST actions
-        # may call select_group/select_items; never crawl or retry those URLs.
+        # Upstream uses GET for mutations. Only submission methods may call
+        # the selection or drop endpoints. Never crawl or retry those URLs.
         url = self.base + API + PATHS[operation]
         if params:
             url += "?" + urlencode(params)

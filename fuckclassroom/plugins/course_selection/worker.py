@@ -210,6 +210,11 @@ def handle_call(method, params, context, progress):
             batch if isinstance(batch, dict) else None,
         )
         return {"job": asdict(job), "created": created}
+    if method == "selection.auto.status":
+        return {
+            "jobs": auto.list_jobs(),
+            "running": bool(auto._thread and auto._thread.is_alive() and not auto._stop.is_set()),
+        }
     if method == "selection.auto.list":
         return auto.list_jobs()
     if method == "selection.auto.active_lesson_ids":

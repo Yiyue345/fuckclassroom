@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 const DEFAULT_MAX_CACHED: usize = 2;
 const MAX_CACHED: usize = 8;
+pub(crate) const PHASE0_CHILD_LABEL: &str = "plugin-sandbox-hello";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -250,6 +251,20 @@ impl<V: ChildView> PluginViewPool<V> {
 }
 
 impl PluginViewPool {
+    pub(crate) fn close_children(
+        &mut self,
+        app: &AppHandle,
+    ) -> Result<PluginViewPoolSnapshot, String> {
+        // The Phase 0 lab can still mount a child outside the cache.
+        if !self.contains("hello") {
+            if let Some(child) = app.get_webview(PHASE0_CHILD_LABEL) {
+                child.close().map_err(|error| error.to_string())?;
+            }
+        }
+        self.close_all()?;
+        Ok(self.snapshot())
+    }
+
     pub(crate) fn mount(
         &mut self,
         app: &AppHandle,
@@ -550,6 +565,26 @@ mod tests {
         assert!(!Rc::ptr_eq(&first, &second));
         assert_eq!(ids(&pool), ["alpha"]);
         assert!(second.visible.get());
+    }
+
+    #[test]
+    fn closing_all_clears_active_and_cached_children_and_can_be_repeated() {
+        let mut pool = PluginViewPool::default();
+        pool.set_limit(3).unwrap();
+        pool.set_visible(false).unwrap();
+        pool.sidecar_session = Some(Uuid::new_v4());
+        let alpha = activate(&mut pool, "alpha", "one", Some(true));
+        let beta = activate(&mut pool, "beta", "two", None);
+
+        pool.close_all().unwrap();
+        pool.close_all().unwrap();
+        let snapshot = pool.snapshot();
+        assert!(alpha.closed.get() && beta.closed.get());
+        assert!(snapshot.views.is_empty());
+        assert!(snapshot.active_plugin_id.is_none());
+        assert!(pool.sidecar_session.is_none());
+        assert_eq!(snapshot.max_cached, 3);
+        assert!(snapshot.global_overlay_hidden);
     }
 
     #[test]

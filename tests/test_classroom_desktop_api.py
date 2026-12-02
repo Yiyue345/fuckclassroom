@@ -1,0 +1,354 @@
+from __future__ import annotations
+
+import asyncio
+import io
+import tempfile
+import unittest
+from dataclasses import replace
+from datetime import datetime, timezone
+from email.message import Message
+from http.cookiejar import CookieJar
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from fastapi.testclient import TestClient
+
+from fuckclassroom.auth.session import LoginRunStatus, SessionStatus
+from fuckclassroom.classroom import (
+    ClassroomClient, ClassroomClientError, Course, CourseDetail, Lesson, LessonResource,
+    LiveLesson, LiveLessonInfo, LivePptSlide, Term,
+)
+from fuckclassroom.classroom.semester_sync import SemesterSnapshot
+from fuckclassroom.core.config import AppConfig
+from fuckclassroom.core.plugins import PluginRegistry
+from fuckclassroom.desktop_plugin_ui import PluginViewSession
+from fuckclassroom.desktop_runtime import create_desktop_runtime_app
+from fuckclassroom.plugins.classroom.desktop import register_rpc
+from fuckclassroom.plugins.classroom.plugin import build_plugin as classroom_plugin
+from fuckclassroom.plugins.classroom.recording import save_recording
+from fuckclassroom.plugins.core_ui.plugin import build_plugin as core_plugin
+from fuckclassroom.plugins.rpc import PluginRpcInvalidParams, PluginRpcPermissionError
+from fuckclassroom.web.app import create_app
+
+
+PREFIX = "/api/v1/plugins/classroom"
+LESSON = "/courses/course-1/lessons/lesson-1"
+PLAYLIST = "https://classroom.guet.edu.cn/pgc/live/master.m3u8"
+SLIDE = "https://classroom.guet.edu.cn/play/ppt/7.png"
+
+
+class ClassroomDesktopApiTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.config = AppConfig(data_dir=self.root)
+        self.registry = PluginRegistry([
+            core_plugin(), replace(classroom_plugin(), startup=None, shutdown=None),
+        ])
+        self.enterContext(patch("fuckclassroom.web.app.build_plugin_registry", return_value=self.registry))
+        app = create_app(self.config)
+        self.client = self.enterContext(TestClient(app))
+        self.rpc = app.state.plugin_rpc
+        self.runtime = app.state.plugin_runtime
+        self.services = self.runtime.services
+        self.auth = self.services.get("auth_service")
+        self.classroom = self.services.get("classroom_client")
+        self.tasks = self.services.get("task_manager")
+        self.sessions = self.enterContext(patch.object(
+            self.auth, "get_session_status", return_value=SessionStatus(True, "saved", "private-url", "today", 2),
+        ))
+        self.login_run = self.enterContext(patch.object(
+            self.auth, "get_login_run_status", return_value=LoginRunStatus("idle", "", ""),
+        ))
+        self.term = Term("term-1", "Autumn", "2026", "fall", "", "", True, {"private": "raw"})
+        self.semesters = self.enterContext(patch.object(
+            self.services.get("semester_sync"), "sync",
+            return_value=SemesterSnapshot((self.term,), self.term.id, datetime.now(timezone.utc), from_cache=True),
+        ))
+        self.course = Course("course-1", "Course", "Teacher", "", "", "", "", raw={"private": "raw"})
+        self.lesson = Lesson(
+            "lesson-1", "Lesson", "直播中", "", "", 120, "Teacher",
+            [
+                LessonResource("ppt", "Slides", "https://classroom.guet.edu.cn/export", token="export-secret"),
+                LessonResource("transcript", "Transcript", "https://classroom.guet.edu.cn/export"),
+                LessonResource("video", "Video", "https://classroom.guet.edu.cn/play/recording.mp4"),
+            ],
+            is_live=True, raw={"private": "raw"},
+        )
+        self.detail = CourseDetail(self.course, [self.lesson])
+        self.list_courses = self.enterContext(patch.object(self.classroom, "list_courses", return_value=[self.course]))
+        self.get_detail = self.enterContext(patch.object(self.classroom, "get_course_detail", return_value=self.detail))
+        self.refresh_detail = self.enterContext(patch.object(self.classroom, "refresh_course_detail", return_value=self.detail))
+        self.live_list = self.enterContext(patch.object(self.classroom, "list_current_live_lessons", return_value=[]))
+        self.workers = []
+        self.enterContext(patch.object(self.tasks, "start", side_effect=self.capture_task))
+
+    def capture_task(self, title, worker, **kwargs):
+        self.workers.append(worker)
+        return self.tasks.create_external(title, **kwargs)
+
+    def api(self, method, path, code=200, **kwargs):
+        response = self.client.request(method, PREFIX + path, **kwargs)
+        self.assertEqual(response.status_code, code, response.text)
+        return response
+
+    def call(self, method, params=None, permissions=None):
+        return asyncio.run(self.rpc.call(
+            plugin_id="classroom", permissions=(method,) if permissions is None else permissions,
+            method=method, params=params,
+        ))
+
+    def file(self, name, content=b"data"):
+        path = self.config.downloads_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return path
+
+    def test_overview_includes_session_terms_courses_live_files_and_tasks(self):
+        self.file("Course/Lesson/export.pptx")
+        recent = self.tasks.create_external("Download")
+        self.tasks.log_external(recent.id, "internal-task-log")
+        self.live_list.return_value = [LiveLesson("course-1", "Course", "lesson-1", "Lesson", "", "", "", "")]
+        overview = self.api("GET", "/overview?term_id=term-1&refresh=true").json()
+        self.assertTrue(overview["session"]["is_logged_in"])
+        self.assertNotIn("final_url", overview["session"])
+        self.assertEqual(overview["default_term_id"], "term-1")
+        self.assertEqual(overview["selected_term_id"], "term-1")
+        self.assertEqual(overview["courses"][0]["id"], "course-1")
+        self.assertNotIn("raw", overview["courses"][0])
+        self.assertEqual(overview["live_lessons"][0]["lesson_id"], "lesson-1")
+        self.assertEqual(overview["file_summary"], {"count": 1, "size_bytes": 4})
+        self.assertEqual(overview["recent_tasks"][0]["id"], recent.id)
+        self.assertNotIn("logs", overview["recent_tasks"][0])
+        self.semesters.assert_called_once_with(force=True)
+        self.assertTrue(self.list_courses.call_args.kwargs["force_refresh"])
+
+    def test_signed_out_overview_and_session_conflict(self):
+        self.sessions.return_value = SessionStatus(False, "signed out")
+        overview = self.api("GET", "/overview").json()
+        self.assertFalse(overview["session"]["is_logged_in"])
+        self.assertEqual(overview["terms"], [])
+        self.assertEqual(overview["courses"], [])
+        self.semesters.assert_not_called()
+        self.list_courses.assert_not_called()
+        for path in ("/terms", "/courses", "/courses/course-1", LESSON + "/live"):
+            self.api("GET", path, 409)
+        self.api("POST", LESSON + "/download", 409)
+
+    def test_terms_courses_pagination_and_errors(self):
+        terms = self.api("GET", "/terms").json()
+        self.assertEqual(terms["terms"][0]["name"], "Autumn")
+        self.assertNotIn("raw", terms["terms"][0])
+        self.assertTrue(terms["from_cache"])
+        self.semesters.assert_called_with(force=False)
+        self.assertEqual(self.api("GET", "/overview?term_id=").json()["selected_term_id"], "term-1")
+        self.assertEqual(self.api("GET", "/courses?term_id=").json()["term_id"], "term-1")
+        courses = self.api("GET", "/courses?term_id=term-1&page=2&page_size=33&refresh=true").json()
+        self.assertEqual((courses["term_id"], courses["page"], courses["page_size"]), ("term-1", 2, 33))
+        self.list_courses.assert_called_with(page=2, page_size=33, term=self.term, term_id=None, force_refresh=True)
+        for query in ("page=0", "page=abc", "page_size=101", "refresh=wrong"):
+            self.api("GET", f"/courses?{query}", 400)
+        self.api("GET", "/courses?term_id=unknown", 404)
+        self.list_courses.side_effect = ClassroomClientError("network unavailable")
+        self.api("GET", "/courses", 502)
+        self.api("GET", "/overview", 502)
+        self.assertEqual(self.client.get("/classroom").status_code, 200)
+        self.semesters.side_effect = ClassroomClientError("登录会话已失效，请重新登录")
+        self.api("GET", "/terms?refresh=true", 409)
+
+    def test_course_detail_reconciles_live_status_and_hides_export_token(self):
+        response = self.api("GET", "/courses/course-1?refresh=true")
+        self.refresh_detail.assert_called_once_with("course-1")
+        lesson = response.json()["lessons"][0]
+        self.assertFalse(lesson["is_live"])
+        self.assertEqual(lesson["status_label"], "录播已生成")
+        self.assertEqual(lesson["resources"][0]["id"], "0")
+        self.assertEqual(lesson["actions"][0]["rpc_method"], "classroom.download_lesson")
+        self.assertNotIn("export-secret", response.text)
+        self.live_list.return_value = [LiveLesson("course-1", "Course", "lesson-1", "Lesson", "", "", "", "")]
+        self.assertTrue(self.api("GET", "/courses/course-1").json()["lessons"][0]["is_live"])
+        self.get_detail.assert_called_once_with("course-1")
+        self.api("GET", "/courses/missing", 404)
+        self.api("GET", "/courses/bad%3Aid", 400)
+
+    def test_legacy_jinja_routes_keep_their_templates_and_refresh_redirect(self):
+        for path, template in (
+            ("/classroom", "classroom/login.html"),
+            ("/courses", "classroom/courses.html"),
+            ("/courses/course-1", "classroom/course_detail.html"),
+            ("/downloads", "classroom/downloads.html"),
+        ):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.template.name, template)
+        redirect = self.client.post("/courses/course-1/refresh", follow_redirects=False)
+        self.assertEqual((redirect.status_code, redirect.headers["location"]), (303, "/courses/course-1?refreshed=1"))
+
+    def test_live_metadata_slides_nested_playlists_and_media(self):
+        info = LiveLessonInfo("course-1", "lesson-1", "Course", "Lesson", "", "", "", "", True,
+                              {"original": PLAYLIST, "high": PLAYLIST}, True, "https://classroom.guet.edu.cn/")
+        with (
+            patch.object(self.classroom, "get_live_lesson_info", return_value=info),
+            patch.object(self.classroom, "list_live_ppt_slides", return_value=[LivePptSlide(7, SLIDE, "", "", 0)]) as slides,
+            patch.object(self.classroom, "get_live_playlist_url", return_value=PLAYLIST) as url,
+            patch.object(self.classroom, "download_live_media", side_effect=[
+                (b'#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key"\nchild.m3u8\n', "application/vnd.apple.mpegurl"),
+                (b"#EXTM3U\nsegment.ts\n", "application/vnd.apple.mpegurl"),
+                (b"segment", "video/mp2t"),
+            ]),
+            patch.object(self.classroom, "download_live_ppt_image", return_value=(b"png", "image/png")) as image,
+        ):
+            data = self.api("GET", LESSON + "/live?after_id=6").json()
+            self.assertEqual([quality["id"] for quality in data["qualities"]], ["original", "high"])
+            self.assertEqual(data["last_id"], 7)
+            slides.assert_called_once_with("course-1", "lesson-1", after_id=6)
+            playlist = self.client.get(data["playlist_url"])
+            self.assertEqual(playlist.status_code, 200, playlist.text)
+            self.assertEqual(playlist.headers["content-type"], "application/vnd.apple.mpegurl")
+            self.assertIn(f'URI="{PREFIX}/live/media?', playlist.text)
+            url.assert_called_once_with("course-1", "lesson-1", "original")
+            child = self.client.get(playlist.text.splitlines()[-1])
+            self.assertEqual(child.status_code, 200, child.text)
+            self.assertEqual(self.client.get(child.text.splitlines()[-1]).content, b"segment")
+            self.assertEqual(self.client.get(data["slides"][0]["image_url"]).content, b"png")
+            image.assert_called_once_with(SLIDE)
+        self.api("GET", LESSON + "/live?after_id=-1", 400)
+        self.api("GET", LESSON + "/live/playlist?quality=invalid", 400)
+        for route in ("/live/media", "/live/ppt-image"):
+            self.api("GET", route, 400, params={"url": "https://elsewhere.invalid/secret"})
+        with patch.object(self.classroom, "get_live_lesson_info", side_effect=ClassroomClientError("直播课次信息不匹配")):
+            self.api("GET", LESSON + "/live", 404)
+
+    def test_download_selection_all_and_failures(self):
+        with (
+            patch.object(self.classroom, "save_lesson_export") as export,
+            patch.object(self.classroom, "save_recording") as recording,
+        ):
+            data = self.api("POST", LESSON + "/download", json={"resource_kind": "transcript", "resource_id": "1"}).json()
+            self.assertTrue(data["ok"])
+            self.assertIsNotNone(self.tasks.get(data["task"]["id"]))
+            self.assertEqual(self.workers[-1](Mock()), "/downloads")
+            export.assert_called_once_with("course-1", "lesson-1", "transcript")
+            recording.assert_not_called()
+            export.reset_mock()
+            self.api("POST", LESSON + "/download", json={"download_all": True})
+            progress = Mock()
+            self.workers[-1](progress)
+            self.assertEqual([call.args[-1] for call in export.call_args_list], ["ppt", "transcript"])
+            recording.assert_called_once_with("course-1", "lesson-1", 2, progress)
+        for options in ({"resource_kind": "junk"}, {"resource_id": "../x"}, {"download_all": "true"},
+                        {"download_all": True, "resource_kind": "ppt"}):
+            self.api("POST", LESSON + "/download", 400, json=options)
+        self.api("POST", LESSON + "/download", 404, json={"resource_id": "99"})
+        self.api("POST", LESSON.replace("lesson-1", "missing") + "/download", 404)
+
+    def test_download_library_paths_and_safe_delete(self):
+        path = self.file("Course/Lesson/课堂.pptx", b"123456")
+        self.file("Course/Lesson/in-progress.part")
+        outside = self.root / "keep.txt"
+        outside.write_text("keep", encoding="utf-8")
+        payload = self.api("GET", "/downloads").json()
+        row, = payload["files"]
+        self.assertEqual(row["relative_path"], "Course/Lesson/课堂.pptx")
+        self.assertEqual(row["size_bytes"], 6)
+        self.assertEqual(row["root"], "downloads")
+        self.assertEqual(payload["groups"][0]["lesson_title"], "Lesson")
+        self.assertIn("modified_at", row)
+        for unsafe in ("../keep.txt", "Course/../keep.txt", "Course\\Lesson\\课堂.pptx",
+                       outside.as_posix(), "C:keep.txt", "Course/Lesson/in-progress.part", "a\x00b"):
+            self.api("POST", "/downloads/delete", 400, json={"relative_path": unsafe})
+        self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+        self.api("POST", "/downloads/delete", json={"relative_path": row["relative_path"]})
+        self.assertFalse(path.exists())
+        self.api("POST", "/downloads/delete", 404, json={"relative_path": row["relative_path"]})
+
+    def test_recording_stream_is_committed_only_after_a_complete_response(self):
+        client = ClassroomClient(self.config)
+        progress = Mock()
+
+        def response(size):
+            stream = io.BytesIO(b"video data")
+            stream.headers = Message()
+            stream.headers["Content-Type"] = "video/mp4"
+            stream.headers["Content-Length"] = str(size)
+            return stream
+
+        with (
+            patch.object(client, "get_course_detail", return_value=self.detail),
+            patch.object(client, "_cookie_jar", return_value=CookieJar()),
+            patch("fuckclassroom.plugins.classroom.recording.build_opener") as build,
+        ):
+            opener = build.return_value
+            opener.open.side_effect = [response(20), response(10)]
+            with self.assertRaises(ClassroomClientError):
+                save_recording(client, "course-1", "lesson-1", 2, progress)
+            self.assertEqual(list(self.config.downloads_dir.rglob("*.part")), [])
+            self.assertEqual(list(self.config.downloads_dir.rglob("*.mp4")), [])
+            path = save_recording(client, "course-1", "lesson-1", 2, progress)
+            self.assertEqual(path.read_bytes(), b"video data")
+            self.assertEqual(save_recording(client, "course-1", "lesson-1", 2, progress), path)
+            self.assertEqual(opener.open.call_count, 2)
+
+    def test_auth_tasks_logout_and_legacy_redirects(self):
+        with patch.object(self.auth, "login_for_web") as login, patch.object(self.auth, "verify_for_web") as verify:
+            progress = Mock()
+            for endpoint, service in (("login", login), ("verify", verify)):
+                payload = self.api("POST", f"/auth/{endpoint}").json()
+                self.assertTrue(payload["ok"])
+                self.assertEqual(self.workers[-1](progress), "/accounts#classroom-session")
+                service.assert_called_once_with(progress)
+                self.api("POST", "/auth/logout", 409)
+                self.tasks.complete_external(payload["task"]["id"])
+            old = self.client.post("/auth/start", follow_redirects=False)
+            self.assertEqual(old.status_code, 303)
+            self.assertTrue(old.headers["location"].startswith("/tasks/"))
+        self.api("POST", "/auth/login", 409)
+        self.api("POST", "/auth/verify", 409)
+        self.tasks.complete_external(old.headers["location"].rsplit("/", 1)[-1])
+        self.login_run.return_value = LoginRunStatus("running", "", "")
+        with patch.object(self.auth, "clear_session") as clear:
+            self.sessions.return_value = SessionStatus(False, "signed out")
+            self.assertFalse(self.api("POST", "/auth/logout").json()["session"]["is_logged_in"])
+            old = self.client.post("/auth/logout", follow_redirects=False)
+            self.assertEqual((old.status_code, old.headers["location"]), (303, "/accounts#classroom-session"))
+            self.assertEqual(clear.call_count, 2)
+
+    def test_rpc_methods_validate_params_and_are_generation_local(self):
+        register_rpc(self.runtime._context("classroom"))
+        self.assertEqual(self.call("classroom.overview")["courses"][0]["id"], "course-1")
+        self.assertTrue(self.call("classroom.download_lesson", {
+            "course_id": "course-1", "lesson_id": "lesson-1", "resource_kind": "ppt",
+        })["ok"])
+        with self.assertRaises(PluginRpcInvalidParams):
+            self.call("classroom.download_lesson", {"course_id": "course-1"})
+        with self.assertRaises(PluginRpcInvalidParams):
+            self.call("classroom.overview", {"refresh": "yes"})
+        with self.assertRaises(PluginRpcPermissionError):
+            self.call("classroom.overview", permissions=())
+        fresh = create_app(self.config).state.plugin_rpc
+        self.assertIsNot(fresh, self.rpc)
+        self.assertIn("classroom.download_lesson", fresh.methods)
+
+    def test_desktop_host_and_scoped_bearer_dispatch(self):
+        app = create_desktop_runtime_app(self.config, session_token="test-host-token")
+        origin = "http://127.0.0.1:18181"
+        with TestClient(app, base_url=origin) as client:
+            view = PluginViewSession("classroom", app._reloadable.runtime_generation)
+            app._plugin_ui._views["classroom"] = view
+            host = {"Authorization": "Bearer test-host-token", "Origin": "http://tauri.localhost"}
+            child = {"Authorization": f"Bearer {view.scoped_plugin_token}", "Origin": origin}
+            self.assertEqual(client.get(PREFIX + "/downloads", headers=host).status_code, 200)
+            self.assertEqual(client.get(PREFIX + "/downloads", headers=child).status_code, 200)
+            self.assertEqual(client.get(PREFIX + "/downloads").status_code, 401)
+            self.assertEqual(client.get("/api/v1/plugins/processing/status", headers=child).status_code, 403)
+            file = self.file("Course/Lesson/slide.png", b"image")
+            listing = client.get(PREFIX + "/downloads", headers=child).json()
+            sign = client.post("/api/v1/media/sign", headers=child, json={
+                "root": "downloads", "path": listing["files"][0]["relative_path"], "purpose": "image",
+            })
+            self.assertEqual(sign.status_code, 200, sign.text)
+            self.assertTrue(file.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

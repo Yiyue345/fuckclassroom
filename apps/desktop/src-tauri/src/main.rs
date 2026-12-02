@@ -4,9 +4,11 @@ mod commands;
 mod event_hub;
 mod host_bridge;
 mod plugin_views;
+mod popup_menu;
 mod runtime_bootstrap;
 mod sidecar;
 mod tray;
+mod updater;
 #[cfg(windows)]
 mod windows_job;
 
@@ -53,6 +55,15 @@ fn main() {
         }))
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            let updater_settings = updater::UpdaterSettings::from_app(app.handle());
+            if updater_settings.is_some() {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+            app.manage(updater::UpdaterState::new(
+                app.package_info().version.to_string(),
+                updater_settings,
+            ));
             app.manage(AppBehavior::default());
             app.manage(Mutex::new(plugin_views::PluginViewPool::<tauri::Webview>::default()));
             tray::install(app.handle())?;
@@ -70,6 +81,7 @@ fn main() {
             sidecar.start_async(app.handle().clone());
             Ok(())
         })
+        .on_menu_event(popup_menu::on_menu_event)
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
@@ -99,6 +111,13 @@ fn main() {
             commands::close_plugin_webview,
             commands::list_plugin_webviews,
             commands::set_plugin_view_cache_limit,
+            commands::show_native_popup_menu,
+            commands::get_updater_status,
+            commands::check_app_update,
+            commands::download_app_update,
+            commands::install_app_update,
+            commands::close_all_plugin_webviews,
+            commands::open_external_url,
             commands::get_bootstrap_status,
             commands::restart_sidecar,
             commands::get_tray_behavior,

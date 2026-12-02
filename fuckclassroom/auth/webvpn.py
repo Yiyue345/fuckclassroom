@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
+from .browser_launcher import launch_chromium
 from .cas import (
     LoginVerificationBroker, LoginVerificationError, is_sms_verification_page,
     login_interaction_reason, run_sms_verification, submit_saved_credentials,
@@ -213,7 +214,7 @@ class WebVpnSessionService:
         try:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=True)
+                browser = launch_chromium(playwright, headless=True)
                 try:
                     context = self.new_browser_context(browser)
                     page = context.new_page()
@@ -289,7 +290,7 @@ class WebVpnSessionService:
         try:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=not interactive_allowed)
+                browser = launch_chromium(playwright, headless=not interactive_allowed)
                 try:
                     context = self.new_browser_context(browser)
                     page = context.new_page()

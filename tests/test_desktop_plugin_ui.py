@@ -26,6 +26,7 @@ HOST = "/api/v1/host"
 ALPHA = "alpha-demo"
 BETA = "beta-demo"
 DISABLED = "disabled-demo"
+PROCESS = "process_demo"
 SLOT = "classroom.lesson.actions"
 
 
@@ -51,23 +52,49 @@ class DesktopPluginUiTests(unittest.TestCase):
         app = create_desktop_runtime_app(self.config, session_token=HOST_TOKEN)
         self.client = self.enterContext(TestClient(app, base_url=ORIGIN))
 
-    def write_plugin(self, plugin_id, *, page=True, entry="ui/index.html", keep_alive=False):
+    def write_plugin(self, plugin_id, *, page=True, entry="ui/index.html", keep_alive=False, permissions=None):
         root = self.config.plugins_dir / plugin_id
         (root / "ui").mkdir(parents=True)
         ui = {
             "api_version": 1,
             "nav_items": [{"id": "main", "label": plugin_id}],
-            "micro_slots": [{"id": "open", "slot": SLOT, "label": plugin_id, "rpc_method": "open"}],
+            "micro_slots": [
+                {"id": slot_id, "slot": SLOT, "label": plugin_id, "rpc_method": method}
+                for slot_id, method in (
+                    ("open", f"{plugin_id}.open"), ("foreign", f"{BETA}.open" if plugin_id == ALPHA else "core.plugins.enabled"),
+                    ("missing", f"{plugin_id}.missing"), ("invalid", f"{plugin_id}.invalid"),
+                    ("conflict", f"{plugin_id}.conflict"), ("allowed", "core.storage.get"),
+                )
+            ],
+            "settings_sections": [{"id": "general", "label": plugin_id, "fields": [{"type": "text"}]}],
         }
         if page:
             ui["page"] = {"entry": entry, "keep_alive": keep_alive, "media_capabilities": ["audio"]}
-        (root / "plugin.json").write_text(json.dumps({
+        manifest = {
             "id": plugin_id, "name": plugin_id, "version": "1.0.0", "api_version": PLUGIN_API_VERSION,
             "requires": [], "entry": "plugin.py", "ui": ui,
-        }), encoding="utf-8")
+        }
+        if permissions is not None:
+            manifest.update(execution="process", rpc_permissions=permissions)
+        (root / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
         (root / "plugin.py").write_text(
             "from fastapi import APIRouter\n"
             "from fuckclassroom.core.plugins import PluginSpec\n"
+            "from fuckclassroom.plugins.process_api import json_response\n"
+            "from fuckclassroom.plugins.rpc import PluginRpcError, PluginRpcInvalidParams\n"
+            "def handle_request(request, context):\n"
+            "    return json_response({'plugin_id': context.plugin_id})\n"
+            "def services(ctx):\n"
+            "    rpc = ctx.services.get('plugin_rpc')\n"
+            "    def echo(call, params):\n"
+            "        return {'caller': call.plugin_id, 'params': params}\n"
+            "    def invalid(call, params):\n"
+            "        raise PluginRpcInvalidParams('Missing test argument')\n"
+            "    def conflict(call, params):\n"
+            "        raise PluginRpcError('Test RPC conflict')\n"
+            f"    rpc.register('{plugin_id}.open', echo)\n"
+            f"    rpc.register('{plugin_id}.invalid', invalid)\n"
+            f"    rpc.register('{plugin_id}.conflict', conflict)\n"
             "def routes(ctx):\n"
             "    router = APIRouter()\n"
             f"    @router.api_route('/api/v1/plugins/{plugin_id}/ping', methods=['GET', 'POST'])\n"
@@ -75,11 +102,12 @@ class DesktopPluginUiTests(unittest.TestCase):
             f"        return {{'plugin_id': {plugin_id!r}}}\n"
             f"    @router.get('/desktop-bridge/plugins/{plugin_id}/fallback')\n"
             f"    @router.get('/plugin-ui/{plugin_id}')\n"
+            f"    @router.post('/api/v1/plugins/{plugin_id}/_rpc')\n"
             "    async def runtime_route():\n"
             "        return {'runtime_only': True}\n"
             "    return router\n"
             "def build_plugin():\n"
-            f"    return PluginSpec(id={plugin_id!r}, name={plugin_id!r}, route_factory=routes)\n",
+            f"    return PluginSpec(id={plugin_id!r}, name={plugin_id!r}, route_factory=routes, service_factory=services)\n",
             encoding="utf-8",
         )
         (root / "ui" / "index.html").write_text(f"<title>{plugin_id}</title>", encoding="utf-8")
@@ -109,16 +137,89 @@ class DesktopPluginUiTests(unittest.TestCase):
         self.assertEqual([item["plugin_id"] for item in extensions["nav_items"]], [ALPHA, BETA, "nav-only"])
         self.assertEqual(set(extensions["micro_slots"]), {SLOT})
         self.assertEqual(extensions["micro_slots"][SLOT][0], {
-            "id": "open", "slot": SLOT, "label": ALPHA, "rpc_method": "open", "plugin_id": ALPHA,
+            "id": "open", "slot": SLOT, "label": ALPHA, "rpc_method": f"{ALPHA}.open", "plugin_id": ALPHA,
         })
-        self.assertEqual([item["plugin_id"] for item in extensions["micro_slots"][SLOT]], [ALPHA, BETA, "nav-only"])
+        self.assertEqual(
+            [item["plugin_id"] for item in extensions["micro_slots"][SLOT] if item["id"] == "open"],
+            [ALPHA, BETA, "nav-only"],
+        )
         self.assertEqual(extensions["pages"], [
             {"plugin_id": ALPHA, "entry": "ui/index.html", "keep_alive": True, "media_capabilities": ["audio"]},
             {"plugin_id": BETA, "entry": "ui/index.html", "keep_alive": False, "media_capabilities": ["audio"]},
         ])
+        self.assertEqual(extensions["settings_sections"], [
+            {"plugin_id": plugin_id, "id": "general", "label": plugin_id, "fields": [{"type": "text"}]}
+            for plugin_id in (ALPHA, BETA, "nav-only")
+        ])
         for plugin_id in (DISABLED, "nav-only", "bad-ui", "unknown"):
             with self.subTest(plugin_id=plugin_id):
                 self.assertEqual(self.client.post(f"{HOST}/plugins/{plugin_id}/view", headers=HOST_HEADERS).status_code, 404)
+
+    def test_invokes_only_declared_micro_slots_with_host_authorization(self):
+        base = f"{HOST}/plugins/{ALPHA}/micro-slots"
+        url = f"{base}/open/invoke"
+        self.assertEqual(self.client.post(url).status_code, 401)
+        child = self.create_view()["scoped_plugin_token"]
+        self.assertEqual(self.client.post(url, headers=child_headers(child)).status_code, 403)
+        response = self.client.post(url, headers=HOST_HEADERS, json={
+            "params": {"lesson": 12}, "method": f"{BETA}.open", "plugin_id": BETA,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {
+            "ok": True, "plugin_id": ALPHA, "slot_id": "open", "method": f"{ALPHA}.open",
+            "result": {"caller": ALPHA, "params": {"lesson": 12}},
+        })
+        self.assertEqual(self.client.post(url, headers=HOST_HEADERS).json()["result"]["params"], {})
+        self.assertEqual(self.client.post(url, headers=HOST_HEADERS, json={"params": []}).status_code, 400)
+        for slot_id, status in (("foreign", 403), ("missing", 404), ("undeclared", 404), ("invalid", 400), ("conflict", 409)):
+            with self.subTest(slot_id=slot_id):
+                response = self.client.post(f"{base}/{slot_id}/invoke", headers=HOST_HEADERS, json={})
+                self.assertEqual(response.status_code, status, response.text)
+        self.assertEqual(self.client.post(url.replace(ALPHA, DISABLED), headers=HOST_HEADERS).status_code, 404)
+
+    def test_page_rpc_uses_scoped_identity_and_permissions(self):
+        url = f"/api/v1/plugins/{ALPHA}/_rpc"
+        body = {"method": f"{ALPHA}.open", "params": {"item": [1, None]}}
+        self.assertEqual(self.client.post(url, json=body).status_code, 401)
+        view = self.create_view()
+        scoped = child_headers(view["scoped_plugin_token"])
+        for headers in (scoped, HOST_HEADERS):
+            response = self.client.post(url, headers=headers, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json(), {"ok": True, "result": {"caller": ALPHA, "params": body["params"]}})
+            self.assertEqual(self.client.post(url, headers=headers, json={"method": f"{BETA}.open"}).status_code, 403)
+        self.assertEqual(self.client.post(url, headers=scoped, json={"method": f"{ALPHA}.missing"}).status_code, 404)
+        self.assertEqual(self.client.post(url, headers=scoped, json={**body, "params": None}).status_code, 400)
+        self.assertEqual(self.client.post(url.replace(ALPHA, BETA), headers=scoped, json=body).status_code, 403)
+        self.assertEqual(self.client.post(url, headers=child_headers(view["view_id"]), json=body).status_code, 403)
+        self.assertEqual(self.client.put(url, headers=scoped, json=body).status_code, 403)
+        self.create_view()
+        self.assertEqual(self.client.post(url, headers=scoped, json=body).status_code, 403)
+
+    def test_process_plugins_require_declared_permissions_for_both_rpc_routes(self):
+        self.write_plugin(PROCESS, permissions=["core.storage.get", f"{PROCESS}.missing"])
+        with patch.dict(os.environ, {"FUCKCLASSROOM_PLUGINS": f"core_ui,{PROCESS}"}):
+            app = create_desktop_runtime_app(self.config, session_token=HOST_TOKEN)
+            with TestClient(app, base_url=ORIGIN) as client:
+                rpc_registry = app._reloadable._current.app.state.plugin_rpc
+                rpc_registry.register(f"{PROCESS}.open", lambda _context, _params: "registered")
+                host_base = f"{HOST}/plugins/{PROCESS}"
+                view = client.post(f"{host_base}/view", headers=HOST_HEADERS).json()
+                scoped = child_headers(view["scoped_plugin_token"])
+                bridge = f"/api/v1/plugins/{PROCESS}/_rpc"
+                for slot, method, status in (
+                    ("allowed", "core.storage.get", 200), ("foreign", "core.plugins.enabled", 403),
+                    ("open", f"{PROCESS}.open", 403), ("missing", f"{PROCESS}.missing", 404),
+                ):
+                    with self.subTest(slot=slot):
+                        params = {"key": "missing", "default": 7}
+                        invoke = client.post(f"{host_base}/micro-slots/{slot}/invoke", headers=HOST_HEADERS, json={"params": params})
+                        rpc = client.post(bridge, headers=scoped, json={"method": method, "params": params})
+                        self.assertEqual(invoke.status_code, status, invoke.text)
+                        self.assertEqual(rpc.status_code, status, rpc.text)
+                        if status == 200:
+                            self.assertEqual(invoke.json()["result"], 7)
+                            self.assertEqual(rpc.json(), {"ok": True, "result": 7})
 
     def test_serves_ui_assets_with_csp_and_blocks_traversal(self):
         url = urlsplit(self.create_view()["plugin_ui_url"])
@@ -209,7 +310,7 @@ class DesktopPluginUiTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"{HOST}/ui-extensions", headers=child_headers(HOST_TOKEN)).status_code, 403)
         self.assertEqual(self.client.post(
             f"/api/v1/plugins/{ALPHA}/enabled", headers=child_headers(token), json={"enabled": False},
-        ).status_code, 404)
+        ).status_code, 403)
         self.assertEqual(self.ping(ALPHA, token).status_code, 200)
 
     def test_rotation_and_revocation_only_invalidate_the_target_view(self):

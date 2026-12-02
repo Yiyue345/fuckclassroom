@@ -5,6 +5,7 @@ import json
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 from urllib.error import HTTPError, URLError
@@ -46,6 +47,11 @@ class KetangpaiSessionStatus:
     account: str
     login_method: str
     message: str
+    checked_at: str | None = None
+
+
+def _checked_at() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 class KetangpaiCredentialStore:
@@ -152,7 +158,7 @@ class KetangpaiClient:
         token = self._login(account, password=password, endpoint="/UserApi/login")
         self.store.save(account, token, password=password, login_method="password")
         self._last_status = KetangpaiSessionStatus(
-            True, True, account, "password", "课堂派登录成功，会话已加密保存"
+            True, True, account, "password", "课堂派登录成功，会话已加密保存", _checked_at()
         )
         return self._last_status
 
@@ -167,7 +173,7 @@ class KetangpaiClient:
         )
         self.store.save(mobile, token, login_method="sms")
         self._last_status = KetangpaiSessionStatus(
-            True, True, mobile, "sms", "课堂派短信登录成功，会话已加密保存"
+            True, True, mobile, "sms", "课堂派短信登录成功，会话已加密保存", _checked_at()
         )
         return self._last_status
 
@@ -209,7 +215,7 @@ class KetangpaiClient:
         credentials = self.store.load()
         if credentials is None:
             self._last_status = KetangpaiSessionStatus(
-                False, False, "", "", "尚未登录课堂派"
+                False, False, "", "", "尚未登录课堂派", _checked_at()
             )
             return self._last_status
         try:
@@ -237,6 +243,7 @@ class KetangpaiClient:
                     credentials.account,
                     credentials.login_method,
                     "课堂派登录会话有效",
+                    _checked_at(),
                 )
                 return self._last_status
         except KetangpaiError:
@@ -253,6 +260,7 @@ class KetangpaiClient:
             credentials.account,
             credentials.login_method,
             "课堂派会话已失效，请重新登录",
+            _checked_at(),
         )
         return self._last_status
 

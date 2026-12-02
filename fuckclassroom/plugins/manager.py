@@ -26,13 +26,27 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 from .. import __version__ as APP_VERSION
+from ..auth import browser_launcher
 from ..core.config import PROJECT_ROOT, AppConfig
 from ..core.plugins import PLUGIN_API_VERSION, PluginSpec
+from .dependency_resolver import (
+    JointConstraints,
+    add_constraint,
+    check_joint_constraints,
+    collect_joint_constraints,
+    detect_loaded_native_extensions,
+    loaded_native_files_changed,
+    native_distribution_state,
+    snapshot_loaded_native_files,
+    write_joint_constraints,
+)
 from .installer import PackageInstallerStrategy
 from .rpc import PLUGIN_RPC_API_VERSION
 
 
 logger = logging.getLogger(__name__)
+_DEPENDENCY_INSTALL_LOCK = threading.Lock()
+_SIDECAR_RESTART_REQUIRED: dict[Path, set[str]] = {}
 
 
 _PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
@@ -48,6 +62,30 @@ _ZIP_RATIO_CHECK_MIN_BYTES = 1024 * 1024
 
 class PluginManagerError(RuntimeError):
     pass
+
+
+def read_ui_capabilities(
+    payload: Mapping[str, object],
+) -> tuple[int | None, tuple[str, ...] | None, bool]:
+    ui_version = payload.get("ui_api_version")
+    ui = payload.get("ui")
+    if isinstance(ui, Mapping) and (nested_version := ui.get("api_version")) is not None:
+        if ui_version is not None and ui_version != nested_version:
+            raise PluginManagerError("ui_api_version 与 ui.api_version 不一致")
+        ui_version = nested_version
+    if ui_version is not None and (type(ui_version) is not int or ui_version < 1):
+        raise PluginManagerError("ui_api_version 必须是正整数")
+
+    modes = payload.get("ui_modes")
+    if modes is not None and (
+        not isinstance(modes, list)
+        or any(mode not in ("web", "desktop") for mode in modes)
+    ):
+        raise PluginManagerError("ui_modes 必须是由 web 或 desktop 组成的数组")
+    desktop_only = payload.get("desktop_only", False)
+    if not isinstance(desktop_only, bool):
+        raise PluginManagerError("desktop_only 必须是布尔值")
+    return ui_version, tuple(sorted(set(modes))) if modes is not None else None, desktop_only
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +129,9 @@ class PluginDescriptor:
     route_prefix: str = ""
     rpc_api_version: int = PLUGIN_RPC_API_VERSION
     rpc_permissions: tuple[str, ...] = ()
+    ui_api_version: int | None = None
+    ui_modes: tuple[str, ...] | None = None
+    desktop_only: bool = False
 
     @property
     def source_label(self) -> str:
@@ -124,6 +165,10 @@ class PluginManager:
         self.plugin_dir = config.plugins_dir
         self.state_path = config.data_dir / "plugin_state.json"
         self._runtime_override: frozenset[str] | None = None
+
+    @property
+    def sidecar_restart_required_plugins(self) -> frozenset[str]:
+        return frozenset(_SIDECAR_RESTART_REQUIRED.get(self.config.data_dir.resolve(), ()))
 
     @property
     def builtin_descriptors(self) -> tuple[PluginDescriptor, ...]:
@@ -439,6 +484,14 @@ class PluginManager:
         ]
         mismatch("python_requires", tuple(actual_python), tuple(expected_python))
 
+        ui_api_version, ui_modes, desktop_only = read_ui_capabilities(expected_runtime)
+        if descriptor.ui_api_version is not None and ui_api_version is not None:
+            mismatch("ui_api_version", descriptor.ui_api_version, ui_api_version)
+        if descriptor.ui_modes is not None and ui_modes is not None:
+            mismatch("ui_modes", descriptor.ui_modes, ui_modes)
+        if descriptor.desktop_only and "desktop_only" in expected_runtime:
+            mismatch("desktop_only", descriptor.desktop_only, desktop_only)
+
         if descriptor.execution == "process":
             mismatch(
                 "route_prefix",
@@ -638,7 +691,20 @@ class PluginManager:
         return [self._dependency_status(item) for item in descriptor.python_requirements]
 
     def install_dependencies(self, plugin_id: str, progress=None) -> None:
-        descriptor = self.descriptor_map().get(plugin_id)
+        check_cancelled = getattr(progress, "raise_if_cancelled", None)
+        while not _DEPENDENCY_INSTALL_LOCK.acquire(timeout=0.2):
+            if callable(check_cancelled):
+                check_cancelled()
+        try:
+            if callable(check_cancelled):
+                check_cancelled()
+            self._install_dependencies(plugin_id, progress)
+        finally:
+            _DEPENDENCY_INSTALL_LOCK.release()
+
+    def _install_dependencies(self, plugin_id: str, progress) -> None:
+        descriptors = self.descriptor_map()
+        descriptor = descriptors.get(plugin_id)
         if descriptor is None:
             raise PluginManagerError(f"插件不存在：{plugin_id}")
         dependencies = descriptor.python_requirements
@@ -668,36 +734,9 @@ class PluginManager:
             item for item in pending
             if item.optional and (item.install_target or item.requirement)
         ]
-        installer = PackageInstallerStrategy(self.config)
-        installed_now: list[DependencySpec] = []
-
-        if required:
-            self._run_install_command(
-                installer.build_install_command(
-                    [item.install_target or item.requirement for item in required]
-                ),
-                progress, 5, 60, "正在安装必需依赖",
-            )
-            installed_now.extend(required)
-
-        optional_start = 61 if required else 5
-        optional_span = max(1, 20 // max(1, len(optional)))
-        for index, dependency in enumerate(optional):
-            target = dependency.install_target or dependency.requirement
-            try:
-                self._run_install_command(
-                    installer.build_install_command([target]),
-                    progress,
-                    optional_start + index * optional_span,
-                    min(80, optional_start + (index + 1) * optional_span),
-                    "正在安装可选增强",
-                )
-                installed_now.append(dependency)
-            except PluginManagerError as exc:
-                if progress:
-                    logger = getattr(progress, "log", None)
-                    if callable(logger):
-                        logger(f"可选依赖安装失败，可稍后重试：{exc}", "warning")
+        installed_now = self._install_python_packages(
+            descriptor, descriptors.values(), required, optional, progress
+        )
 
         post_commands: list[tuple[str, ...]] = []
         seen_commands: set[tuple[str, ...]] = set()
@@ -714,6 +753,8 @@ class PluginManager:
         if post_commands:
             span = max(1, 18 // len(post_commands))
             for index, command in enumerate(post_commands):
+                if self._skip_playwright_download(command, progress):
+                    continue
                 self._run_install_command(
                     list(command), progress,
                     81 + index * span,
@@ -733,6 +774,157 @@ class PluginManager:
             )
         if progress:
             progress(100, "插件依赖安装完成")
+
+    def _install_python_packages(
+        self,
+        descriptor: PluginDescriptor,
+        descriptors: Iterable[PluginDescriptor],
+        required: list[DependencySpec],
+        optional: list[DependencySpec],
+        progress,
+    ) -> list[DependencySpec]:
+        if not required and not optional:
+            return []
+        try:
+            constraints = collect_joint_constraints(
+                PROJECT_ROOT / "requirements" / "core.txt",
+                descriptors,
+                target_plugin_id=descriptor.id,
+                target_requirements=descriptor.python_requirements,
+            )
+        except (OSError, ValueError) as exc:
+            raise PluginManagerError(f"无法读取 Python 依赖约束：{exc}") from exc
+        for dependency in required:
+            self._add_install_target_constraint(constraints, descriptor.id, dependency)
+        if conflicts := check_joint_constraints(constraints):
+            raise PluginManagerError("\n".join(conflict.message for conflict in conflicts))
+
+        optional_start = 61 if required else 5
+        optional_span = max(1, 20 // max(1, len(optional)))
+        installer = PackageInstallerStrategy(self.config)
+        installed_now: list[DependencySpec] = []
+        restart_logged = False
+        with tempfile.TemporaryDirectory(prefix="fuckclassroom-constraints-") as temp:
+            directory = Path(temp)
+            joint_file = write_joint_constraints(directory / "joint.txt", constraints)
+            batches = []
+            if required:
+                batches.append((required, joint_file, 5, 60, "正在安装必需依赖"))
+            for index, dependency in enumerate(optional):
+                optional_constraints = {name: entries.copy() for name, entries in constraints.items()}
+                if dependency.requirement:
+                    add_constraint(optional_constraints, descriptor.id, dependency.requirement)
+                self._add_install_target_constraint(optional_constraints, descriptor.id, dependency)
+                if conflicts := check_joint_constraints(optional_constraints):
+                    self._dependency_log(
+                        progress, "可选依赖存在版本冲突，已跳过："
+                        + "；".join(conflict.message for conflict in conflicts), "warning",
+                    )
+                    continue
+                constraints_file = joint_file
+                if dependency.install_target and dependency.install_target != dependency.requirement:
+                    constraints_file = write_joint_constraints(
+                        directory / f"optional-{index}.txt", optional_constraints
+                    )
+                start = optional_start + index * optional_span
+                batches.append((
+                    [dependency], constraints_file, start,
+                    min(80, start + optional_span), "正在安装可选增强",
+                ))
+
+            if installer.mode == "uv" and os.getenv("FC_SKIP_UV_DRY_RUN") != "1":
+                # Resolve every batch before the first command can change the venv.
+                for dependencies, constraints_file, _, _, _ in batches:
+                    targets = [item.install_target or item.requirement for item in dependencies]
+                    try:
+                        self._run_install_command(
+                            installer.build_install_command(
+                                targets, constraints_file=constraints_file, dry_run=True
+                            ),
+                            progress, 1, 4, "正在预检 Python 依赖",
+                        )
+                    except PluginManagerError as exc:
+                        raise PluginManagerError(
+                            f"Python 依赖预检失败，未修改共享环境：{exc}"
+                        ) from exc
+
+            for dependencies, constraints_file, start, end, message in batches:
+                targets = [item.install_target or item.requirement for item in dependencies]
+                loaded_native = {
+                    package: native_distribution_state(package)
+                    for package in detect_loaded_native_extensions(dependencies)
+                }
+                native_files_before = snapshot_loaded_native_files()
+                try:
+                    self._run_install_command(
+                        installer.build_install_command(targets, constraints_file=constraints_file),
+                        progress, start, end, message,
+                    )
+                except PluginManagerError as exc:
+                    if not dependencies[0].optional:
+                        raise
+                    self._dependency_log(
+                        progress, f"可选依赖安装失败，可稍后重试：{exc}", "warning"
+                    )
+                    continue
+                installed_now.extend(dependencies)
+                if loaded_native_files_changed(native_files_before) or any(
+                    before is None or native_distribution_state(package) != before
+                    for package, before in loaded_native.items()
+                ):
+                    # A runtime reload can replace PluginManager within the same sidecar.
+                    _SIDECAR_RESTART_REQUIRED.setdefault(
+                        self.config.data_dir.resolve(), set()
+                    ).add(descriptor.id)
+                    if not restart_logged:
+                        self._dependency_log(
+                            progress, "检测到已加载的原生扩展被更新，建议重启后台服务以生效",
+                            "warning",
+                        )
+                        restart_logged = True
+        return installed_now
+
+    @staticmethod
+    def _add_install_target_constraint(
+        constraints: JointConstraints, plugin_id: str, dependency: DependencySpec,
+    ) -> None:
+        if dependency.install_target and dependency.install_target != dependency.requirement:
+            try:
+                add_constraint(constraints, plugin_id, dependency.install_target)
+            except InvalidRequirement:
+                # Local paths and other installer-specific targets are resolved by pip/uv.
+                pass
+
+    @staticmethod
+    def _dependency_log(progress, message: str, level: str) -> None:
+        log = getattr(progress, "log", None)
+        if callable(log):
+            log(message, level)
+        else:
+            logger.log(logging.WARNING if level == "warning" else logging.INFO, message)
+
+    @classmethod
+    def _skip_playwright_download(cls, command: tuple[str, ...], progress) -> bool:
+        is_module_install = command[1:] == ("-m", "playwright", "install", "chromium")
+        is_cli_install = (
+            command[1:] == ("install", "chromium")
+            and Path(command[0]).stem.lower() == "playwright"
+        )
+        if not (is_module_install or is_cli_install):
+            return False
+        if (
+            os.getenv("FC_FORCE_PLAYWRIGHT_DOWNLOAD") == "1"
+            or os.getenv("FC_BROWSER_CHANNEL", "auto").strip().lower() == "chromium"
+        ):
+            return False
+        detected = browser_launcher.detect_system_chromium_browser()
+        if detected is None:
+            return False
+        channel, path = detected
+        cls._dependency_log(
+            progress, f"检测到系统已安装浏览器（{channel}: {path}），跳过下载内置 Chromium", "info"
+        )
+        return True
 
     def _run_install_command(
         self,
@@ -856,6 +1048,7 @@ class PluginManager:
         current = set(current_enabled)
         desired = self.desired_enabled()
         descriptor_map = self.descriptor_map()
+        sidecar_restart_required = self.sidecar_restart_required_plugins
         rows: list[dict[str, object]] = []
         for item in descriptor_map.values():
             dependents = sorted(
@@ -894,6 +1087,7 @@ class PluginManager:
                     "current_enabled": item.id in current,
                     "desired_enabled": item.id in desired,
                     "restart_required": (item.id in current) != (item.id in desired),
+                    "sidecar_restart_required": item.id in sidecar_restart_required,
                     "locked": item.id == "core_ui",
                     "dependencies": dependencies,
                     "missing_required_dependencies": missing_required,
@@ -1095,6 +1289,7 @@ class PluginManager:
         python_requirements = self._parse_external_requirements(
             payload.get("python_requires", [])
         )
+        ui_api_version, ui_modes, desktop_only = read_ui_capabilities(payload)
 
         execution = str(payload.get("execution") or "in_process").strip().lower()
         if execution not in {"in_process", "process"}:
@@ -1173,6 +1368,9 @@ class PluginManager:
             route_prefix=route_prefix,
             rpc_api_version=rpc_api_version,
             rpc_permissions=tuple(rpc_permissions),
+            ui_api_version=ui_api_version,
+            ui_modes=ui_modes,
+            desktop_only=desktop_only,
         )
 
     def invalidate_dependency_probe_cache(
@@ -1198,9 +1396,16 @@ class PluginManager:
 
         if probe == "playwright_chromium":
             script = (
+                "from fuckclassroom.auth.browser_launcher import (\n"
+                "    launch_chromium, resolve_browser_channel,\n"
+                ")\n"
                 "from playwright.sync_api import sync_playwright\n"
                 "with sync_playwright() as p:\n"
-                "    browser = p.chromium.launch(headless=True)\n"
+                "    channel = resolve_browser_channel()\n"
+                "    if channel is None:\n"
+                "        browser = p.chromium.launch(headless=True)\n"
+                "    else:\n"
+                "        browser = launch_chromium(p, headless=True, browser_preference=channel)\n"
                 "    browser.close()\n"
             )
             try:

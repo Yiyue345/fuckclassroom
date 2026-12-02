@@ -1,16 +1,20 @@
 {
   "name": "@fuckclassroom/plugin-ui-sdk",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
-  "files": ["dist"],
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "README.md"],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test",
     "build:example": "tsc -p tsconfig.json --declaration false --outDir ../../examples/hello-desktop-plugin/ui"
   },
   "devDependencies": {

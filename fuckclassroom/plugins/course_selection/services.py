@@ -16,7 +16,7 @@ from ...course_selection import (
 )
 from ...course_selection.automation import AutoSelectionJob
 from ..process_runtime import ProcessPluginError, ProcessPluginHost
-from ..rpc import PLUGIN_RPC_API_VERSION
+from ..rpc import PLUGIN_RPC_API_VERSION, PluginRpcRegistry
 
 
 class CourseSelectionProcessFacade:
@@ -164,6 +164,15 @@ class CourseSelectionProcessFacade:
         page_size: int = 50,
         timeout_ms: int = 60_000,
     ) -> dict[str, Any]:
+        result = self.fetch_catalog_page(filters, page=page, page_size=page_size, timeout_ms=timeout_ms)
+        courses = result.get("courses")
+        if isinstance(courses, list):
+            self._remember_catalog_courses(
+                [item for item in courses if isinstance(item, dict)]
+            )
+        return result
+
+    def fetch_catalog_page(self, filters, *, page, page_size, timeout_ms=60_000):
         result = self._call(
             "selection.catalog.query",
             {
@@ -176,11 +185,6 @@ class CourseSelectionProcessFacade:
         )
         if not isinstance(result, dict):
             raise CourseSelectionApiError("选课 Worker 返回格式错误")
-        courses = result.get("courses")
-        if isinstance(courses, list):
-            self._remember_catalog_courses(
-                [item for item in courses if isinstance(item, dict)]
-            )
         return result
 
     def query_course_catalog_teachers(
@@ -433,6 +437,12 @@ class AutoSelectionProcessProxy:
             raise ValueError("定时选课 Worker 返回格式错误")
         return AutoSelectionJob(**result["job"]), bool(result.get("created"))
 
+    def get_state(self) -> dict[str, Any]:
+        result = self._call("selection.auto.status")
+        if not isinstance(result, dict) or not isinstance(result.get("jobs"), list):
+            raise RuntimeError("定时选课 Worker 返回格式错误")
+        return result
+
     def list_jobs(self) -> list[dict[str, Any]]:
         result = self._call("selection.auto.list")
         return [item for item in result if isinstance(item, dict)] if isinstance(result, list) else []
@@ -492,7 +502,7 @@ def setup_services(context: PluginContext) -> None:
         root=Path(__file__).resolve().parent,
         entry="worker.py",
         data_dir=Path(config.data_dir),
-        rpc_registry=services.get("plugin_rpc"),
+        rpc_registry=services.maybe("plugin_rpc") or PluginRpcRegistry(),
         rpc_api_version=PLUGIN_RPC_API_VERSION,
         rpc_permissions=(
             "internal.selection.session.ensure",
@@ -507,6 +517,10 @@ def setup_services(context: PluginContext) -> None:
     services.add("course_selection_local", local)
     services.add("course_selection", facade)
     services.add("auto_selection", auto_selection)
+
+    from .desktop import register_rpc
+
+    register_rpc(context)
 
 
 async def startup(context: PluginContext) -> None:
