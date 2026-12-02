@@ -60,6 +60,20 @@ def _upstream_status(exc):
     return 502
 
 
+def _is_lock_held(lock) -> bool:
+    if lock is None:
+        return False
+    if hasattr(lock, "locked"):
+        return bool(lock.locked())
+    # Before Python 3.14, an RLock has no locked() and its owner can reacquire it.
+    if hasattr(lock, "_is_owned") and lock._is_owned():
+        return True
+    if not lock.acquire(blocking=False):
+        return True
+    lock.release()
+    return False
+
+
 class _OverviewParams(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     term_id: TermIdentifier = None
@@ -323,7 +337,7 @@ class ClassroomDesktopService:
         return {"ok": True, "session": _public_fields(session, "final_url")}
 
     def _require_idle_auth(self):
-        if self._login_lock.locked() or any(
+        if _is_lock_held(self._login_lock) or any(
             task.status in {"queued", "running"} and task.title in AUTH_TASK_TITLES.values()
             for task in self.queries.tasks.list_for_overview()
         ):

@@ -90,7 +90,7 @@ corepack pnpm install --frozen-lockfile
 cargo fetch --manifest-path Cargo.toml
 
 # 3. 一键构建并打包全部 8 个官方业务插件（输出至 output/plugin-releases/）
-.\.venv\Scripts\python.exe -B scripts/build_all_plugins.py --version 0.3.0 --build-ui
+.\.venv\Scripts\python.exe -B scripts/build_all_plugins.py --version 0.3.0 --out-dir output/plugin-releases --build-ui
 
 # 4. 启动桌面端开发模式
 corepack pnpm --dir apps/desktop run tauri dev

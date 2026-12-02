@@ -10,17 +10,25 @@ on:
     paths:
       - 'apps/desktop/**'
       - 'packages/**'
+      - 'plugins-ui/**'
       - 'fuckclassroom/**'
       - 'examples/**'
       - 'requirements/**'
       - 'schemas/**'
       - 'scripts/*desktop*.py'
+      - 'scripts/audit_legacy_web_surface.py'
+      - 'scripts/build_all_plugins.py'
+      - 'scripts/build_plugin_release.py'
       - 'scripts/generate_updater_manifest.py'
       - 'scripts/verify_clean_windows_bundle.py'
       - 'tests/test_desktop*.py'
+      - 'tests/test_desktop_startup_perf.py'
       - 'tests/test_*_desktop_api.py'
+      - 'tests/test_all_plugin_ui_bundles.py'
       - 'tests/test_dependency_conflict_defense.py'
+      - 'tests/test_legacy_web_audit.py'
       - 'tests/test_playwright_system_browser.py'
+      - 'tests/test_plugin_release_builder.py'
       - 'tests/test_registry_compat_matrix.py'
       - 'tests/test_plugin_installer_strategy.py'
       - 'tests/test_protocol_schemas.py'
@@ -38,17 +46,25 @@ on:
     paths:
       - 'apps/desktop/**'
       - 'packages/**'
+      - 'plugins-ui/**'
       - 'fuckclassroom/**'
       - 'examples/**'
       - 'requirements/**'
       - 'schemas/**'
       - 'scripts/*desktop*.py'
+      - 'scripts/audit_legacy_web_surface.py'
+      - 'scripts/build_all_plugins.py'
+      - 'scripts/build_plugin_release.py'
       - 'scripts/generate_updater_manifest.py'
       - 'scripts/verify_clean_windows_bundle.py'
       - 'tests/test_desktop*.py'
+      - 'tests/test_desktop_startup_perf.py'
       - 'tests/test_*_desktop_api.py'
+      - 'tests/test_all_plugin_ui_bundles.py'
       - 'tests/test_dependency_conflict_defense.py'
+      - 'tests/test_legacy_web_audit.py'
       - 'tests/test_playwright_system_browser.py'
+      - 'tests/test_plugin_release_builder.py'
       - 'tests/test_registry_compat_matrix.py'
       - 'tests/test_plugin_installer_strategy.py'
       - 'tests/test_protocol_schemas.py'
@@ -109,8 +125,13 @@ jobs:
           tests.test_updater_manifest
           tests.test_desktop_bundle_scripts
           tests.test_desktop_sidecar_proto
+          tests.test_desktop_startup_perf
+          tests.test_legacy_web_audit
+          tests.test_plugin_release_builder
           tests.test_phase0_baseline
           -v
+      - name: Audit the legacy web surface
+        run: python -B scripts/audit_legacy_web_surface.py --require-backend-api-ready
       - name: Measure the headless sidecar
         # Threshold comparisons are reported in the output. A failed measurement exits nonzero.
         run: >-
@@ -139,6 +160,10 @@ jobs:
         run: corepack pnpm install --frozen-lockfile
       - name: Build the desktop contracts
         run: corepack pnpm --filter @fuckclassroom/contracts run build
+      - name: Build the UI kit
+        run: corepack pnpm --filter @fuckclassroom/ui-kit run build
+      - name: Test the UI kit
+        run: corepack pnpm --filter @fuckclassroom/ui-kit run test
       - name: Build and test the plugin UI SDK
         run: |
           corepack pnpm --filter @fuckclassroom/plugin-ui-sdk run build

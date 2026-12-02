@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from email.message import Message
 from http.cookiejar import CookieJar
 from pathlib import Path
+from threading import Event, RLock, Thread
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
@@ -23,7 +24,7 @@ from fuckclassroom.core.config import AppConfig
 from fuckclassroom.core.plugins import PluginRegistry
 from fuckclassroom.desktop_plugin_ui import PluginViewSession
 from fuckclassroom.desktop_runtime import create_desktop_runtime_app
-from fuckclassroom.plugins.classroom.desktop import register_rpc
+from fuckclassroom.plugins.classroom.desktop import _is_lock_held, register_rpc
 from fuckclassroom.plugins.classroom.plugin import build_plugin as classroom_plugin
 from fuckclassroom.plugins.classroom.recording import save_recording
 from fuckclassroom.plugins.core_ui.plugin import build_plugin as core_plugin
@@ -288,6 +289,44 @@ class ClassroomDesktopApiTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b"video data")
             self.assertEqual(save_recording(client, "course-1", "lesson-1", 2, progress), path)
             self.assertEqual(opener.open.call_count, 2)
+
+    def test_lock_probe_recognizes_current_rlock_owner(self):
+        lock = RLock()
+        with lock:
+            self.assertTrue(_is_lock_held(lock))
+        self.assertFalse(_is_lock_held(lock))
+
+    def test_auth_conflicts_while_login_rlock_is_held(self):
+        login_lock = self.services.get("login_lock")
+        self.assertIsInstance(login_lock, type(RLock()))
+        held = Event()
+        release = Event()
+
+        def hold_login_lock():
+            with login_lock:
+                held.set()
+                release.wait()
+
+        worker = Thread(target=hold_login_lock)
+        worker.start()
+        try:
+            self.assertTrue(held.wait(5), "Background thread did not acquire the login lock")
+            for endpoint in ("login", "verify", "logout"):
+                with self.subTest(endpoint=endpoint):
+                    response = self.api("POST", f"/auth/{endpoint}", 409)
+                    self.assertEqual(response.json()["detail"], "登录正在进行")
+        finally:
+            release.set()
+            worker.join(timeout=5)
+        self.assertFalse(worker.is_alive())
+
+        for endpoint in ("login", "verify"):
+            payload = self.api("POST", f"/auth/{endpoint}").json()
+            self.assertTrue(payload["ok"])
+            self.tasks.complete_external(payload["task"]["id"])
+        with patch.object(self.auth, "clear_session") as clear:
+            self.assertTrue(self.api("POST", "/auth/logout").json()["ok"])
+            clear.assert_called_once_with()
 
     def test_auth_tasks_logout_and_legacy_redirects(self):
         with patch.object(self.auth, "login_for_web") as login, patch.object(self.auth, "verify_for_web") as verify:
