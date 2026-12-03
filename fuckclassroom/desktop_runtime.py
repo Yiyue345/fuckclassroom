@@ -454,6 +454,13 @@ def create_desktop_runtime_app(
             "background_activities": activities,
         })
 
+    @app.get("/api/v1/tasks/{task_id}")
+    async def get_task(task_id: str):
+        snapshot = tasks.as_dict(task_id)
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        return JSONResponse({"task": snapshot})
+
     @app.post("/api/v1/tasks/{task_id}/cancel")
     async def cancel_task(task_id: str):
         try:

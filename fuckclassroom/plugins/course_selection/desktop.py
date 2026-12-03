@@ -21,6 +21,7 @@ from .operations import (
     queue_catalog_course,
     queue_info_course,
     load_selection_view,
+    selection_info_url,
     selection_timetable,
     start_info_refresh,
     start_login,
@@ -195,6 +196,11 @@ class QueueOptions(BaseModel):
     batch_key: str | None = Field(default=None, max_length=100)
 
 
+class LessonActionOptions(BaseModel):
+    lesson_id: int = Field(gt=0)
+    view: str = Field(default="major-plan", max_length=32)
+
+
 class Hy2Options(BaseModel):
     enabled: bool
 
@@ -244,6 +250,36 @@ def build_desktop_router(context):
             return _refresh_info(services, body or RefreshOptions())
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    @router.get("/counts")
+    def live_counts():
+        return _public_data(selection.get_live_selection_counts())
+
+    @router.post("/info/select")
+    def select_lesson(body: LessonActionOptions):
+        if body.view not in SELECTION_INFO_VIEWS:
+            raise HTTPException(400, "选课信息页面不存在")
+        result_url = selection_info_url(body.view)
+        task = tasks.start(
+            "选择缓存课程",
+            lambda progress: selection.select_cached_lesson_for_web(
+                body.lesson_id, progress=progress, result_url=result_url,
+            ),
+        )
+        return _task_payload(task)
+
+    @router.post("/info/drop")
+    def drop_lesson(body: LessonActionOptions):
+        if body.view not in SELECTION_INFO_VIEWS:
+            raise HTTPException(400, "选课信息页面不存在")
+        result_url = selection_info_url(body.view)
+        task = tasks.start(
+            "退选缓存课程",
+            lambda progress: selection.drop_cached_lesson_for_web(
+                body.lesson_id, progress=progress, result_url=result_url,
+            ),
+        )
+        return _task_payload(task)
 
     @router.get("/info/{view_key}")
     def info_view(view_key: str):

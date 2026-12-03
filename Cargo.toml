@@ -1,4 +1,4 @@
 [workspace]
-members = ["apps/desktop/src-tauri"]
+members = ["apps/desktop/src-tauri", "apps/cli-launcher"]
 exclude = ["rust_module/hy2_proxy", "rust_module/wxscan_py"]
 resolver = "2"

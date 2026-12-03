@@ -41,6 +41,23 @@ $env:FUCKCLASSROOM_PORT="8766"
 .\.venv\Scripts\python.exe main.py
 ```
 
+### 纯控制台模式（CLI / AI 调用）
+
+可以在项目目录用 CLI 查询课程、处理课次和管理后台任务。通过管道调用时，默认输出 JSON。
+
+Windows 推荐使用 `fc.exe`。安装 Rust 工具链后，在项目目录构建，将输出目录加入当前 PowerShell 的 `PATH`，并把 `fc` 指向项目的启动器：
+
+```powershell
+.\.venv\Scripts\python.exe scripts/build_cli_exe.py
+$env:Path = "$(Resolve-Path .\output\cli);$env:Path"
+Set-Alias fc fc.exe -Option AllScope -Force
+fc shell
+fc setup
+fc schema --json
+```
+
+`fc shell` 打开交互控制台，`fc setup` 引导首次配置，`fc schema --json` 列出机器可读的命令定义。也可直接运行 `.\.venv\Scripts\python.exe cli.py schema --json`。运行模式、命令速查和 AI 调用示例见 [CLI 使用说明](docs/cli.md)。
+
 ## 插件模式
 
 主程序现在只内置始终启用的 `core_ui`。课程录播、课次处理、转写、OCR、AI 总结、签到和本科选课均以独立插件安装，官方插件也使用与第三方插件相同的 Registry / ZIP 安装链路。
