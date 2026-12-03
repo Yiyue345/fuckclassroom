@@ -18,6 +18,11 @@ import sys
 import tempfile
 import zipfile
 
+if __package__:
+    from .generate_updater_manifest import _SEMVER
+else:
+    from generate_updater_manifest import _SEMVER
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = REPO_ROOT / "apps/desktop/src-tauri/resources/runtime"
@@ -72,6 +77,21 @@ def read_app_version(package_dir: Path) -> str:
                     return normalize_version(node.value.value)
                 break
     raise ValueError(f"Define __version__ as a string literal in {source}")
+
+
+def check_release_tag(tag: str, package_dir: Path) -> str:
+    """Return the Tauri version after checking the Python wheel version."""
+    version = tag.removeprefix("v")
+    if version == tag or not _SEMVER.fullmatch(version):
+        raise ValueError(f"Release tag {tag!r} must be v followed by a SemVer version")
+    try:
+        expected = normalize_version(version)
+    except ValueError as exc:
+        raise ValueError(f"Release tag {tag!r} must also represent a PEP 440 version") from exc
+    actual = read_app_version(package_dir)
+    if actual != expected:
+        raise ValueError(f"Release tag {tag!r} maps to {expected!r}, but fuckclassroom.__version__ is {actual!r}")
+    return version
 
 
 def build_app_wheel(package_dir: Path, wheelhouse: Path) -> Path:
@@ -269,8 +289,11 @@ def file_sha256(path: Path) -> bytes:
 
 def runtime_stamp(app_version: str, requirements: Path, app_wheel: Path, uv: Path, version: str) -> str:
     digest = hashlib.sha256()
-    for value in (app_version.encode("utf-8"), requirements.read_bytes(), file_sha256(app_wheel),
-                  file_sha256(uv), version.encode("utf-8")):
+    inputs = [app_version.encode("utf-8"), requirements.read_bytes(), file_sha256(uv), version.encode("utf-8")]
+    for wheel in sorted(app_wheel.parent.iterdir(), key=lambda path: path.name):
+        if wheel.is_file() and wheel.suffix.lower() == ".whl":
+            inputs.extend((wheel.name.encode("utf-8"), file_sha256(wheel)))
+    for value in inputs:
         digest.update(len(value).to_bytes(8, "big"))
         digest.update(value)
     return digest.hexdigest()

@@ -9,7 +9,7 @@ from ...auth.credentials import CredentialStoreError
 from .accounts import KetangpaiSmsFlow, SmsSessionExpired, verify_session
 from .desktop import API_PREFIX, build_desktop_router
 from .ketangpai import KetangpaiError
-from .qr import register_qr_assistant_routes
+from .qr import QrSignInCache, register_qr_assistant_routes
 
 
 def build_router(context) -> APIRouter:
@@ -19,6 +19,7 @@ def build_router(context) -> APIRouter:
     classroom_client = services.get("classroom_client")
     sms = KetangpaiSmsFlow(services)
     qr_scanner = services.get("qr_scanner")
+    sign_in_cache = QrSignInCache()
 
     @router.post("/accounts/ketangpai/login")
     async def ketangpai_password_login(request: Request) -> RedirectResponse:
@@ -34,6 +35,7 @@ def build_router(context) -> APIRouter:
                 f"/accounts?ketangpai_error={quote(str(exc))}#ketangpai-session",
                 status_code=303,
             )
+        sign_in_cache.invalidate("ketangpai")
         return RedirectResponse(
             f"/accounts?ketangpai_notice={quote(status.message)}#ketangpai-session",
             status_code=303,
@@ -63,6 +65,7 @@ def build_router(context) -> APIRouter:
                 f"/accounts?ketangpai_error={quote(str(exc))}#ketangpai-session",
                 status_code=303,
             )
+        sign_in_cache.invalidate("ketangpai")
         return RedirectResponse(
             "/accounts?ketangpai_notice=课堂派会话已清除#ketangpai-session",
             status_code=303,
@@ -129,12 +132,13 @@ def build_router(context) -> APIRouter:
                 f"/accounts?ketangpai_sms_session={quote(session_id)}&ketangpai_error={quote(str(exc))}#ketangpai-session",
                 status_code=303,
             )
+        sign_in_cache.invalidate("ketangpai")
         return RedirectResponse(
             f"/accounts?ketangpai_notice={quote(status.message)}#ketangpai-session",
             status_code=303,
         )
 
-    router.include_router(build_desktop_router(services, sms))
+    router.include_router(build_desktop_router(services, sms, sign_in_cache=sign_in_cache))
     register_qr_assistant_routes(
         router,
         context.config,
@@ -142,6 +146,7 @@ def build_router(context) -> APIRouter:
         ketangpai_client=ketangpai_client,
         scanner=qr_scanner,
         desktop_prefix=API_PREFIX,
+        sign_in_cache=sign_in_cache,
     )
     return router
 

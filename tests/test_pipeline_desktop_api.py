@@ -5,8 +5,10 @@ import io
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
@@ -281,6 +283,40 @@ class PipelineDesktopApiTests(unittest.TestCase):
         self.api("POST", "ai_summary", LESSON + "/summarize", 502)
         with self.assertRaises(PluginRpcError):
             self.call("ai_summary.summarize_lesson", self.lesson_params())
+
+    def test_new_extraction_supersedes_an_in_flight_summary(self):
+        combined = self.output("combined.md", "Older lecture text")
+        entered = Event()
+        release = Event()
+
+        def summarize(text):
+            if text == "Older lecture text":
+                entered.set()
+                if not release.wait(10):
+                    raise AssertionError("Timed out waiting for newer extraction")
+                return "Stale summary"
+            return "Current summary"
+
+        ai = self.services.get("ai_summary_service")
+        with patch.object(ai, "summarize_course_text", side_effect=summarize), ThreadPoolExecutor(1) as pool:
+            self.api("POST", "ai_summary", LESSON + "/summarize")
+            old_summary = pool.submit(self.workers[-1], Mock())
+            try:
+                self.assertTrue(entered.wait(5))
+                self.api("POST", "processing", LESSON + "/extract", json={"run_ocr": False})
+                self.assertEqual(self.workers[-1](Mock()), OUTPUT_URL)
+                self.assertNotEqual(combined.read_text(encoding="utf-8"), "Older lecture text")
+                self.api("POST", "ai_summary", LESSON + "/summarize")
+                self.assertEqual(self.workers[-1](Mock()), OUTPUT_URL)
+            finally:
+                release.set()
+            with self.assertRaisesRegex(RuntimeError, "合并文本已更新"):
+                old_summary.result(timeout=5)
+
+        self.assertEqual(
+            self.api("GET", "ai_summary", LESSON + "/summary")["markdown"],
+            "# AI 课程总结\n\nCurrent summary\n",
+        )
 
     def test_ai_provider_echoes_are_redacted_before_entering_task_logs_or_outputs(self):
         error = HTTPError(

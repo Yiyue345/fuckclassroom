@@ -413,7 +413,27 @@ class DesktopRuntimeTest(unittest.TestCase):
         self.assertEqual(info["last_reload_error"], "")
         self.assertEqual(info["plugins_summary"], {"total": 1, "enabled": 1, "external": 0})
         self.assertEqual(info["tasks_summary"], {"running": 0, "succeeded": 0, "failed": 0, "cancelled": 0})
-        self.assertEqual(client.get("/api/v1/tasks", headers=AUTH_HEADERS).json(), {"tasks": []})
+        self.assertEqual(client.get("/api/v1/tasks", headers=AUTH_HEADERS).json(), {
+            "tasks": [], "background_activities": [],
+        })
+
+    def test_task_list_reports_active_scheduler_submissions(self):
+        client = self.client()
+        services = self.app._reloadable._current.app.state.plugin_runtime.services
+        services.add("auto_selection", SimpleNamespace(list_jobs=lambda: [
+            {"id": "course-attempt", "status": "attempting"},
+            {"id": "course-waiting", "status": "waiting"},
+        ]))
+        services.add("lab_waitlist", SimpleNamespace(list_jobs=lambda: [
+            {"id": "lab-submit", "status": "submitting"},
+            {"id": "lab-check", "status": "checking"},
+        ]))
+        overview = client.get("/api/v1/tasks", headers=AUTH_HEADERS).json()
+        self.assertEqual(overview["tasks"], [])
+        self.assertCountEqual([activity["kind"] for activity in overview["background_activities"]],
+                              ["course_selection", "lab_selection"])
+        self.assertEqual({activity["status"] for activity in overview["background_activities"]}, {"running"})
+        self.assertTrue(all(activity["id"] and activity["label"] for activity in overview["background_activities"]))
 
     def test_demo_task_cancellation_and_host_bridge_envelopes(self):
         client = self.client()

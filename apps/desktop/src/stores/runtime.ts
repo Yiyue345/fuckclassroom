@@ -68,6 +68,7 @@ export const useRuntimeStore = defineStore('runtime', () => {
   const subscribers = new Set<EventSubscriber>()
   const themeSubscribers = new Set<ThemeSubscriber>()
   const popupSubscribers = new Set<PopupMenuSubscriber>()
+  const dispatchedSequences = new Set<number>()
   let pendingPopupResolve: ((id: string | null) => void) | null = null
   let pendingPopupCleanup: (() => void) | null = null
 
@@ -278,6 +279,8 @@ export const useRuntimeStore = defineStore('runtime', () => {
       if (!transports.includes(transport)) {
         merged.set(event.sequence, { event, transports: [...transports, transport] })
       }
+      if (dispatchedSequences.has(event.sequence)) continue
+      dispatchedSequences.add(event.sequence)
       if (event.type === 'runtime.reloaded') {
         generation.value = Math.max(generation.value ?? 0, event.runtime_generation)
         reloaded = true
@@ -327,12 +330,29 @@ export const useRuntimeStore = defineStore('runtime', () => {
       try {
         if (config.value?.sessionId !== sidecar.sessionId) {
           events.value = []
+          dispatchedSequences.clear()
           counts.value = { Event: 0, Channel: 0 }
           generation.value = undefined
           runtimeInfo.value = undefined
         }
         config.value = sidecar
-        const nextHealth = await hostRequest<HealthResponse>(sidecar, '/api/v1/health')
+        let nextHealth: HealthResponse | undefined
+        const healthDeadline = Date.now() + 15_000
+        let lastHealthError: unknown = null
+        while (Date.now() < healthDeadline) {
+          if (config.value?.sessionId !== sidecar.sessionId) return
+          try {
+            nextHealth = await hostRequest<HealthResponse>(sidecar, '/api/v1/health')
+            break
+          } catch (error) {
+            lastHealthError = error
+            if (Date.now() + 400 >= healthDeadline) break
+            await new Promise((resolve) => setTimeout(resolve, 400))
+          }
+        }
+        if (!nextHealth) {
+          throw lastHealthError ?? new Error('Sidecar 健康检查超时')
+        }
         if (nextHealth.session_id !== sidecar.sessionId) {
           throw new Error('Sidecar 会话 ID 与启动握手不一致')
         }

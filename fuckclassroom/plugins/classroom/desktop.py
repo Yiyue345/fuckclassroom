@@ -13,7 +13,9 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from ...classroom import ClassroomClientError
-from ...classroom.client import _is_allowed_classroom_asset, is_allowed_live_media_url
+from ...classroom.client import (
+    _is_allowed_classroom_asset, is_allowed_live_media_url, is_allowed_live_ppt_image_url,
+)
 from ..rpc import PluginRpcError, PluginRpcInvalidParams
 from .queries import (
     AUTH_TASK_TITLES, LIVE_QUALITIES, ClassroomQueries, live_info_payload, live_media, live_playlist, live_ppt_payload,
@@ -396,7 +398,7 @@ def build_desktop_router(context):
 
     @router.get("/live/ppt-image")
     def ppt_image(url: str):
-        if not _is_allowed_classroom_asset(url, "/play/"):
+        if not is_allowed_live_ppt_image_url(url):
             raise HTTPException(400, "不允许代理该课件图片地址")
         service.require_session()
         content, content_type = client.download_live_ppt_image(url)

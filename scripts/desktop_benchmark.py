@@ -796,6 +796,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--baseline-json", type=Path, help="JSON report from phase0_baseline.py")
     parser.add_argument("--json-out", type=Path)
     parser.add_argument("--markdown-out", type=Path)
+    parser.add_argument("--fail-on-gate", action="store_true",
+                        help="Exit with code 2 after writing reports if a performance gate fails")
     args = parser.parse_args(argv)
     if args.mode == "sidecar" and any(value is not None for value in (args.desktop_exe, args.pid, args.cdp_port)):
         parser.error("Desktop options require desktop mode")
@@ -822,7 +824,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.markdown_out.write_text(render_markdown(report), encoding="utf-8")
     except (OSError, ValueError, RuntimeError, KeyError, HTTPException) as error:
         parser.exit(1, f"Benchmark failed: {error}\n")
-    return 0
+    return 2 if args.fail_on_gate and report["overall"] == "FAIL" else 0
 
 
 if __name__ == "__main__":

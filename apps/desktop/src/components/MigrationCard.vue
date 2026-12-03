@@ -150,15 +150,19 @@ const canRollback = computed(() => {
   const receipt = status.value?.receipt
   if (!status.value?.has_receipt || !receipt) return false
   if (isMigrationRunning.value || rollingBack.value || startingRun.value) return false
-  return receipt.state !== 'rolled_back' && receipt.state !== 'in_progress' && receipt.state !== 'rolling_back'
+  return receipt.state !== 'rolled_back'
 })
 
 const rollbackDisabledReason = computed(() => {
   if (isMigrationRunning.value) return '数据迁移任务正在进行中，完成后才能执行回滚'
   const state = status.value?.receipt?.state
   if (state === 'rolled_back') return '当前迁移回执已回滚，无需重复操作'
-  if (state === 'in_progress' || state === 'rolling_back') return '当前回执处于过渡状态，暂不可回滚'
   return ''
+})
+
+const isInterruptedReceipt = computed(() => {
+  const state = status.value?.receipt?.state
+  return state === 'in_progress' || state === 'rolling_back'
 })
 
 const rollbackConfirmDetail = computed(() => {
@@ -815,10 +819,10 @@ onMounted(() => {
           type="button"
           class="btn-danger-outline btn-compact"
           :disabled="!canRollback"
-          :title="rollbackDisabledReason || '将上次迁移的文件完整回滚'"
+          :title="rollbackDisabledReason || (isInterruptedReceipt ? '继续清理并回滚上次中断的迁移' : '将上次迁移的文件完整回滚')"
           @click="requestRollback"
         >
-          {{ rollingBack ? '正在回滚…' : '回滚上次迁移' }}
+          {{ rollingBack ? '正在回滚…' : isInterruptedReceipt ? '恢复并回滚迁移' : '回滚上次迁移' }}
         </button>
       </div>
 

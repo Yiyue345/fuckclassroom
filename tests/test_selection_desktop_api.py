@@ -5,7 +5,9 @@ import json
 import tempfile
 import unittest
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Event, Lock
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -24,6 +26,7 @@ from fuckclassroom.course_selection.proxy import Hy2ProxyError, Hy2ProxyStatus
 from fuckclassroom.desktop_runtime import _DesktopBoundary
 from fuckclassroom.plugins.course_selection import worker
 from fuckclassroom.plugins.course_selection.plugin import build_plugin as course_plugin
+from fuckclassroom.plugins.course_selection.services import AutoSelectionProcessProxy
 from fuckclassroom.plugins.lab_selection.client import LabClient, LabSubmissionUncertain
 from fuckclassroom.plugins.lab_selection.plugin import build_plugin as lab_plugin
 from fuckclassroom.plugins.rpc import PluginRpcInvalidParams, PluginRpcRegistry
@@ -275,6 +278,92 @@ class CourseSelectionDesktopApiTests(SelectionTestCase):
         self.assertTrue(self.auto.run_due_once())
         self.assertIn(SECRET, self.client.get("/api/selection/auto/jobs").text)
         self.assertNotIn(SECRET, self.client.get(COURSE + "/auto-selection").text)
+
+    def test_reload_waits_for_in_flight_submission_and_reloads_final_jobs(self):
+        now = datetime.fromisoformat(STAMP)
+        path = self.config.data_dir / "handoff.json"
+        entered, complete = Event(), Event()
+        assistant = Mock()
+
+        def submit(*args, **kwargs):
+            entered.set()
+            if not complete.wait(10):
+                raise AssertionError("Timed out waiting for simulated submit response")
+
+        assistant.select_lesson_for_batch_once.side_effect = submit
+        old_auto = AutoSelectionService(assistant, path, now_provider=lambda: now)
+        job, _ = old_auto.add_job(1, {"lesson_id": 1}, {
+            "student_id": 7, "turn_id": 202,
+            "start_at": STAMP, "end_at": (now + timedelta(hours=1)).isoformat(),
+        })
+        old_context, new_context = object(), object()
+
+        def proxy(context):
+            host = Mock()
+            host.call_sync.side_effect = lambda method, params, **kwargs: worker.handle_call(
+                method, params, context, progress=None,
+            )
+            return AutoSelectionProcessProxy(host)
+
+        old, new = proxy(old_context), proxy(new_context)
+        with patch.object(worker, "_state") as state, patch(
+            "fuckclassroom.course_selection.automation._STOP_TIMEOUT_SECONDS", 0.05,
+            create=True,
+        ):
+            state.side_effect = lambda context: (assistant, old_auto if context is old_context else new_auto)
+            try:
+                old.start()
+                self.assertTrue(entered.wait(5))
+                new_auto = AutoSelectionService(assistant, path, now_provider=lambda: now)
+                new.start()
+                self.assertIs(old.stop(), False)
+                new.host.call_sync.assert_not_called()
+                assistant.select_lesson_for_batch_once.assert_called_once()
+                complete.set()
+                old_auto._thread.join(5)
+                self.assertIs(old.stop(), True)
+                self.assertIs(new.stop(), True)
+                new.host.call_sync.assert_any_call("selection.auto.start", {}, timeout=60.0)
+                self.assertEqual(new_auto.list_jobs()[0]["status"], "selected")
+                self.assertEqual(new_auto.list_jobs()[0]["id"], job.id)
+                persisted = json.loads(path.read_text(encoding="utf-8"))["jobs"][0]
+                self.assertEqual((persisted["status"], persisted["attempts"]), ("selected", 1))
+                assistant.select_lesson_for_batch_once.assert_called_once()
+            finally:
+                complete.set()
+                if old_auto._thread is not None:
+                    old_auto._thread.join(5)
+                old.stop()
+                new.stop()
+
+    def test_recovered_attempt_verifies_enrollment_before_resubmitting(self):
+        now = datetime.fromisoformat(STAMP)
+        path = self.config.data_dir / "recovered.json"
+        assistant = Mock()
+        assistant._selection_action_lock = Lock()
+        assistant._selection_http_client.return_value = (Mock(), Mock())
+        assistant._request_selection_json.side_effect = [
+            CourseSelectionApiError("请求超时"), {"data": [{"lessonId": 1}]},
+        ]
+        initial = AutoSelectionService(assistant, path, now_provider=lambda: now)
+        initial.add_job(1, {"lesson_id": 1}, {
+            "student_id": 7, "turn_id": 202,
+            "start_at": STAMP, "end_at": (now + timedelta(hours=1)).isoformat(),
+        })
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["jobs"][0].update(status="attempting", attempts=1, next_attempt_at=None)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+        recovered = AutoSelectionService(assistant, path, now_provider=lambda: now)
+        self.assertTrue(recovered.run_due_once())
+        assistant.select_lesson_for_batch_once.assert_not_called()
+        self.assertEqual(recovered.list_jobs()[0]["status"], "attempting")
+        now += timedelta(seconds=30)
+        self.assertTrue(recovered.run_due_once())
+        assistant.select_lesson_for_batch_once.assert_not_called()
+        self.assertEqual(recovered.list_jobs()[0]["status"], "selected")
+        self.assertEqual(recovered.list_jobs()[0]["attempts"], 1)
+        self.assertEqual(assistant._request_selection_json.call_args.args[2], "/selected-lessons/202/7")
 
     def test_hy2_status_and_diagnostic_hide_proxy_url(self):
         response = self.client.post(COURSE + "/hy2/check")

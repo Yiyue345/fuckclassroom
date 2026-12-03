@@ -11,6 +11,8 @@ from http.cookiejar import CookieJar
 from pathlib import Path
 from threading import Event, RLock, Thread
 from unittest.mock import Mock, patch
+from urllib.request import HTTPSHandler, ProxyHandler, build_opener
+from urllib.response import addinfourl
 
 from fastapi.testclient import TestClient
 
@@ -22,7 +24,6 @@ from fuckclassroom.classroom import (
 from fuckclassroom.classroom.semester_sync import SemesterSnapshot
 from fuckclassroom.core.config import AppConfig
 from fuckclassroom.core.plugins import PluginRegistry
-from fuckclassroom.desktop_plugin_ui import PluginViewSession
 from fuckclassroom.desktop_runtime import create_desktop_runtime_app
 from fuckclassroom.plugins.classroom.desktop import _is_lock_held, register_rpc
 from fuckclassroom.plugins.classroom.plugin import build_plugin as classroom_plugin
@@ -220,6 +221,45 @@ class ClassroomDesktopApiTests(unittest.TestCase):
         with patch.object(self.classroom, "get_live_lesson_info", side_effect=ClassroomClientError("直播课次信息不匹配")):
             self.api("GET", LESSON + "/live", 404)
 
+    def test_live_assets_validate_each_redirect_before_opening_it(self):
+        client = ClassroomClient(self.config)
+        for download, start, allowed, wrong_path in (
+            (client.download_live_media, PLAYLIST, "/pgc/live/next.m3u8", "/play/private"),
+            (client.download_live_ppt_image, SLIDE, "/play/ppt/next.png", "/pgc/private"),
+        ):
+            allowed_url = "https://classroom.guet.edu.cn" + allowed
+            for target in (None, wrong_path, "https://elsewhere.invalid/private"):
+                with self.subTest(start=start, target=target):
+                    requests = []
+
+                    class FakeHTTPSHandler(HTTPSHandler):
+                        def https_open(self, request):
+                            requests.append(request.full_url)
+                            headers = Message()
+                            if request.full_url == start:
+                                headers["Location"] = allowed
+                            elif request.full_url == allowed_url and target:
+                                headers["Location"] = target
+                            headers["Content-Type"] = "application/octet-stream"
+                            status = 302 if headers["Location"] else 200
+                            response = addinfourl(io.BytesIO(b"asset"), headers, request.full_url, status)
+                            response.msg = "Found" if status == 302 else "OK"
+                            return response
+
+                    def make_opener(*handlers):
+                        return build_opener(ProxyHandler({}), FakeHTTPSHandler(), *handlers)
+
+                    with (
+                        patch("fuckclassroom.classroom.client.build_opener", side_effect=make_opener),
+                        patch.object(client, "_cookie_jar", return_value=CookieJar()),
+                    ):
+                        if target:
+                            with self.assertRaisesRegex(ClassroomClientError, "不允许跳转"):
+                                download(start)
+                        else:
+                            self.assertEqual(download(start), (b"asset", "application/octet-stream"))
+                    self.assertEqual(requests, [start, allowed_url])
+
     def test_download_selection_all_and_failures(self):
         with (
             patch.object(self.classroom, "save_lesson_export") as export,
@@ -288,6 +328,36 @@ class ClassroomDesktopApiTests(unittest.TestCase):
             path = save_recording(client, "course-1", "lesson-1", 2, progress)
             self.assertEqual(path.read_bytes(), b"video data")
             self.assertEqual(save_recording(client, "course-1", "lesson-1", 2, progress), path)
+            self.assertEqual(opener.open.call_count, 2)
+
+    def test_recordings_with_identical_titles_use_distinct_files(self):
+        client = ClassroomClient(self.config)
+        other = CourseDetail(
+            replace(self.detail.course, id="course-2"),
+            [replace(self.detail.lessons[0], id="lesson-2")],
+        )
+
+        def response(data):
+            stream = io.BytesIO(data)
+            stream.headers = Message()
+            stream.headers["Content-Type"] = "video/mp4"
+            return stream
+
+        with (
+            patch.object(client, "get_course_detail", side_effect=lambda course_id: {
+                "course-1": self.detail, "course-2": other,
+            }[course_id]),
+            patch.object(client, "_cookie_jar", return_value=CookieJar()),
+            patch("fuckclassroom.plugins.classroom.recording.build_opener") as build,
+        ):
+            opener = build.return_value
+            opener.open.side_effect = [response(b"first"), response(b"second")]
+            first = save_recording(client, "course-1", "lesson-1", 2, None)
+            second = save_recording(client, "course-2", "lesson-2", 2, None)
+            self.assertNotEqual(first, second)
+            self.assertEqual(first.read_bytes(), b"first")
+            self.assertEqual(second.read_bytes(), b"second")
+            self.assertEqual(save_recording(client, "course-1", "lesson-1", 2, None), first)
             self.assertEqual(opener.open.call_count, 2)
 
     def test_lock_probe_recognizes_current_rlock_owner(self):
@@ -369,21 +439,27 @@ class ClassroomDesktopApiTests(unittest.TestCase):
         self.assertIn("classroom.download_lesson", fresh.methods)
 
     def test_desktop_host_and_scoped_bearer_dispatch(self):
+        plugin_root = self.config.plugins_dir / "classroom"
+        (plugin_root / "ui").mkdir(parents=True)
+        (plugin_root / "ui" / "index.html").write_text("<title>Classroom</title>", encoding="utf-8")
+        (plugin_root / "plugin.py").touch()
+        manifest = Path(__file__).resolve().parents[1] / "fuckclassroom/plugins/classroom/plugin.json"
+        (plugin_root / "plugin.json").write_bytes(manifest.read_bytes())
         app = create_desktop_runtime_app(self.config, session_token="test-host-token")
         origin = "http://127.0.0.1:18181"
         with TestClient(app, base_url=origin) as client:
-            view = PluginViewSession("classroom", app._reloadable.runtime_generation)
-            app._plugin_ui._views["classroom"] = view
             host = {"Authorization": "Bearer test-host-token", "Origin": "http://tauri.localhost"}
-            child = {"Authorization": f"Bearer {view.scoped_plugin_token}", "Origin": origin}
+            view = client.post("/api/v1/host/plugins/classroom/view", headers=host)
+            self.assertEqual(view.status_code, 200, view.text)
+            child = {"Authorization": f"Bearer {view.json()['scoped_plugin_token']}", "Origin": origin}
             self.assertEqual(client.get(PREFIX + "/downloads", headers=host).status_code, 200)
             self.assertEqual(client.get(PREFIX + "/downloads", headers=child).status_code, 200)
             self.assertEqual(client.get(PREFIX + "/downloads").status_code, 401)
             self.assertEqual(client.get("/api/v1/plugins/processing/status", headers=child).status_code, 403)
-            file = self.file("Course/Lesson/slide.png", b"image")
+            file = self.file("Course/Lesson/recording.mp4", b"video")
             listing = client.get(PREFIX + "/downloads", headers=child).json()
             sign = client.post("/api/v1/media/sign", headers=child, json={
-                "root": "downloads", "path": listing["files"][0]["relative_path"], "purpose": "image",
+                "root": "downloads", "path": listing["files"][0]["relative_path"], "purpose": "video",
             })
             self.assertEqual(sign.status_code, 200, sign.text)
             self.assertTrue(file.exists())

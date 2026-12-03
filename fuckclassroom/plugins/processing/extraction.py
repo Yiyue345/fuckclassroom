@@ -16,21 +16,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
+from ...auth.webvpn_storage import _locked_storage_file
+from ...core.atomic import atomic_write_text
 from ...core.config import AppConfig
 from ...core.plugins import PluginServiceError
-
-
-class ExtractionError(RuntimeError):
-    pass
-
-
-class LessonNotFound(ExtractionError):
-    pass
-
-
-class SummarySourceMissing(ExtractionError):
-    pass
-
+from ..pipeline_errors import ExtractionError, LessonNotFound, SummarySourceChanged, SummarySourceMissing
 
 OUTPUT_NAMES = ("transcript.md", "ppt_ocr.md", "combined.md", "summary.md")
 _DESKTOP_OUTPUT_NAMES = (*OUTPUT_NAMES, "local_transcript.txt")
@@ -350,12 +340,11 @@ class LessonExtractionService:
                 f"- {item}" for item in warnings
             )
         combined_path = output_dir / "combined.md"
-        combined_path.write_text(combined_text, encoding="utf-8")
-
-        # combined.md has just changed, so any previous summary is stale until it is
-        # regenerated from the new video transcript + PPT text.
         summary_path = output_dir / "summary.md"
-        summary_path.unlink(missing_ok=True)
+        with _locked_storage_file(combined_path):
+            summary_path.unlink(missing_ok=True)
+            atomic_write_text(combined_path, combined_text)
+            _, source_version = _read_summary_source(combined_path)
         has_source_text = bool(transcript_text.strip() or ppt_text.strip())
         ai_summary = self._ai_summary_service()
         if self.config.auto_summarize_after_extract and ai_summary is not None:
@@ -374,11 +363,10 @@ class LessonExtractionService:
                 )
                 try:
                     summary = ai_summary.summarize_course_text(combined_text)
-                    summary_path.write_text(
-                        _section("AI 课程总结", summary),
-                        encoding="utf-8",
-                    )
+                    _publish_summary(combined_path, source_version, summary)
                     _task_log(progress, "AI 自动总结已写入 summary.md", "info")
+                except SummarySourceChanged as exc:
+                    _task_log(progress, str(exc), "warning")
                 except (PluginServiceError, OSError, ValueError) as exc:
                     warning = f"AI 自动总结失败：{exc}"
                     warnings.append(warning)
@@ -459,15 +447,16 @@ class LessonExtractionService:
         _report(progress, 10, "正在读取课次信息")
         combined_path = self.summary_source(course_id, lesson_id, validate_path=validate_path)
         _report(progress, 35, "正在读取合并文本")
-        combined_text = combined_path.read_text(encoding="utf-8")
+        with _locked_storage_file(combined_path):
+            source, source_version = _read_summary_source(combined_path)
+        combined_text = source.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         ai_summary = self._ai_summary_service()
         if ai_summary is None:
             raise ExtractionError("AI 总结插件未启用")
         _report(progress, 55, "正在请求 AI 生成总结")
         summary = ai_summary.summarize_course_text(combined_text)
-        summary_path = combined_path.with_name("summary.md")
         _report(progress, 90, "正在写入总结")
-        summary_path.write_text(_section("AI 课程总结", summary), encoding="utf-8")
+        summary_path = _publish_summary(combined_path, source_version, summary)
         _report(progress, 100, "AI 总结完成")
         return summary_path
 
@@ -581,6 +570,26 @@ class LessonExtractionService:
     @staticmethod
     def _lesson_dir(root: Path, detail: CourseDetailLike, lesson: LessonLike) -> Path:
         return root / _safe_path(detail.course.title) / _safe_path(lesson.title)
+
+
+def _read_summary_source(path: Path) -> tuple[bytes, tuple[bytes, int]]:
+    with path.open("rb") as source:
+        content = source.read()
+        modified = os.fstat(source.fileno()).st_mtime_ns
+    return content, (hashlib.sha256(content).digest(), modified)
+
+
+def _publish_summary(path: Path, source_version: tuple[bytes, int], summary: str) -> Path:
+    summary_path = path.with_name("summary.md")
+    with _locked_storage_file(path):
+        try:
+            _, current_version = _read_summary_source(path)
+        except FileNotFoundError:
+            current_version = None
+        if current_version != source_version:
+            raise SummarySourceChanged("合并文本已更新，已丢弃过期的 AI 总结")
+        atomic_write_text(summary_path, _section("AI 课程总结", summary))
+    return summary_path
 
 
 def _resolve_ocr_availability(

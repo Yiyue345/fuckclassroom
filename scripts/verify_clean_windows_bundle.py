@@ -18,9 +18,9 @@ import time
 from typing import Mapping
 
 if __package__:
-    from .prepare_desktop_runtime import DEFAULT_OUTPUT, REPO_ROOT, read_manifest
+    from .prepare_desktop_runtime import DEFAULT_OUTPUT, REPO_ROOT, read_manifest, verify_staged_runtime
 else:
-    from prepare_desktop_runtime import DEFAULT_OUTPUT, REPO_ROOT, read_manifest
+    from prepare_desktop_runtime import DEFAULT_OUTPUT, REPO_ROOT, read_manifest, verify_staged_runtime
 
 
 EXE_NAME = "fuckclassroom-desktop.exe"
@@ -163,11 +163,22 @@ def find_executable(exe: Path | None) -> Path:
     raise FileNotFoundError(f"Desktop executable not found ({paths}). Build the release or pass --exe PATH.")
 
 
-def stage_executable(exe: Path, source_runtime: Path, work: Path) -> tuple[Path, dict]:
+def stage_executable(exe: Path, source_runtime: Path, work: Path, *, strict_bundle: bool = False) -> tuple[Path, dict]:
     for runtime in (exe.parent / "resources/runtime", exe.parent / "runtime"):
         if (runtime / "manifest.json").is_file():
+            if strict_bundle:
+                try:
+                    if not runtime.resolve().is_relative_to(exe.parent.resolve()):
+                        raise ValueError(f"Runtime directory resolves outside the executable directory: {runtime}")
+                    return exe, verify_staged_runtime(runtime)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    raise ValueError(f"Invalid adjacent runtime in strict bundle mode: {exc}") from exc
             return exe, read_manifest(runtime)
 
+    if strict_bundle:
+        raise FileNotFoundError(
+            f"Strict bundle mode requires an adjacent resources/runtime or runtime directory with manifest.json: {exe}"
+        )
     manifest = read_manifest(source_runtime)
     staged = work / "installed" / exe.name
     staged.parent.mkdir()
@@ -238,7 +249,8 @@ def verify_launch(api: WindowsProcesses, process: subprocess.Popen, app_root: Pa
         time.sleep(min(POLL_INTERVAL, remaining))
 
 
-def verify_bundle(exe: Path | None, runtime: Path, timeout: float, keep_temp: bool) -> dict:
+def verify_bundle(exe: Path | None, runtime: Path, timeout: float, keep_temp: bool,
+                  *, strict_bundle: bool = False) -> dict:
     report = {
         "passed": False,
         "checks": dict.fromkeys(("runtime_stamp", "venv_python", "startup_log", "main_terminated",
@@ -256,7 +268,7 @@ def verify_bundle(exe: Path | None, runtime: Path, timeout: float, keep_temp: bo
         app_root.mkdir()
         report["app_root"] = str(app_root)
         report["temp_dir"] = str(work)
-        staged_exe, manifest = stage_executable(source_exe, runtime.resolve(), work)
+        staged_exe, manifest = stage_executable(source_exe, runtime, work, strict_bundle=strict_bundle)
         report["exe"] = str(staged_exe)
         report["expected_stamp"] = manifest["stamp"]
         env = build_clean_environment(app_root)
@@ -295,10 +307,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path)
     parser.add_argument("--runtime-dir", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--strict-bundle", action="store_true",
+                        help="Validate the runtime next to the executable without staging source resources.")
     parser.add_argument("--timeout", type=float, default=90)
     parser.add_argument("--keep-temp", action="store_true")
     args = parser.parse_args(argv)
-    report = verify_bundle(args.exe, args.runtime_dir, args.timeout, args.keep_temp)
+    report = verify_bundle(args.exe, args.runtime_dir, args.timeout, args.keep_temp, strict_bundle=args.strict_bundle)
     print(json.dumps(report, indent=2))
     if report["passed"]:
         print("PASS: Bundled sidecar started and no sidecar processes survived the desktop crash.", file=sys.stderr)

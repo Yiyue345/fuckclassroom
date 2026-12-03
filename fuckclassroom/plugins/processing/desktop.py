@@ -7,16 +7,13 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 
 from ...core.plugins import PluginServiceError
+from ..pipeline_errors import PipelineConflict
 from ..rpc import PluginRpcError, PluginRpcInvalidParams
 from .extraction import ExtractionError, LessonNotFound, SummarySourceMissing
 from .services import start_extraction, task_payload
 
 LESSON_PATH = "/courses/{course_id}/lessons/{lesson_id}"
 LessonIdentifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
-
-
-class PipelineConflict(ExtractionError):
-    pass
 
 
 def _error_status(exc):

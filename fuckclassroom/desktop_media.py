@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hmac
+import io
 import json
 import mimetypes
 import os
@@ -11,11 +12,11 @@ import re
 import secrets
 import stat
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Literal, get_args
 from unicodedata import category
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, StrictInt
@@ -29,6 +30,26 @@ MEDIA_SIGN_PATH = "/api/v1/media/sign"
 MEDIA_STREAM_PREFIX = "/api/v1/media/stream/"
 MediaRoot = Literal["downloads", "outputs", "cache"]
 MediaPurpose = Literal["video", "audio", "image", "download", "hls"]
+_VIDEO = frozenset({".mp4", ".m4v", ".webm", ".mov", ".mkv", ".avi", ".flv", ".wmv", ".mpeg", ".mpg", ".ts"})
+_AUDIO = frozenset({".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".weba"})
+_IMAGE = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".svg"})
+_SUBTITLES = frozenset({".srt", ".vtt"})
+_PLAYLISTS = frozenset({".m3u", ".m3u8"})
+_HLS = _PLAYLISTS | _AUDIO | _SUBTITLES | {".ts", ".mp4", ".m4s", ".cmfv", ".cmfa"}
+_SCOPED_SUFFIXES = {
+    "video": _VIDEO | _SUBTITLES,
+    "audio": _AUDIO | _SUBTITLES,
+    "image": _IMAGE,
+    "hls": _HLS,
+    "download": _VIDEO | _AUDIO | _IMAGE | _HLS | {".pdf"},
+}
+_FORBIDDEN_MEDIA = "该插件未声明媒体访问权限"
+_HLS_URI = re.compile(r'([:,]\s*URI=")([^"]*)"')
+_HLS_URI_TAGS = frozenset({
+    "#EXT-X-MAP", "#EXT-X-KEY", "#EXT-X-SESSION-KEY", "#EXT-X-MEDIA", "#EXT-X-I-FRAME-STREAM-INF",
+    "#EXT-X-PART", "#EXT-X-PRELOAD-HINT", "#EXT-X-RENDITION-REPORT",
+})
+_MAX_PLAYLIST_BYTES = 8 * 1024 * 1024
 _TOKEN = re.compile(r"([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})")
 _RANGE = re.compile(r"bytes=([0-9]*)-([0-9]*)", re.IGNORECASE)
 _STREAM_HEADERS = {
@@ -75,6 +96,7 @@ class _MediaSession:
     purpose: MediaPurpose
     exp: int
     plugin_id: str | None = None
+    directory: str | None = None
 
 
 class MediaSessionSigner:
@@ -88,11 +110,22 @@ class MediaSessionSigner:
         if root not in get_args(MediaRoot) or purpose not in get_args(MediaPurpose):
             raise ValueError("Invalid media root or purpose")
         expires_at = int(time.time()) + max(15, min(3600, ttl_seconds))
-        payload = {"root": root, "path": _normalize_path(path), "purpose": purpose, "exp": expires_at}
-        if plugin_id is not None:
-            payload["plugin_id"] = plugin_id
+        session = _MediaSession(root, _normalize_path(path), purpose, expires_at, plugin_id)
+        return self._encode(session), expires_at
+
+    def sign_hls_reference(self, session: _MediaSession, directory: PurePosixPath, path: str) -> str:
+        return self._encode(replace(
+            session, path=(directory / path).as_posix(), purpose="hls", directory=directory.as_posix(),
+        ))
+
+    def _encode(self, session: _MediaSession) -> str:
+        payload = {"root": session.root, "path": session.path, "purpose": session.purpose, "exp": session.exp}
+        if session.plugin_id is not None:
+            payload["plugin_id"] = session.plugin_id
+        if session.directory is not None:
+            payload["directory"] = session.directory
         encoded = _base64url(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode())
-        return f"{encoded}.{self._signature(encoded)}", expires_at
+        return f"{encoded}.{self._signature(encoded)}"
 
     def verify(self, token: str) -> _MediaSession:
         match = _TOKEN.fullmatch(token)
@@ -178,11 +211,43 @@ def _open_media(root: Path, path: str) -> tuple[BinaryIO, int, Path]:
 
 def _content_type(path: Path, purpose: MediaPurpose) -> str:
     suffix = path.suffix.lower()
-    if suffix == ".m3u8":
+    if suffix in _PLAYLISTS:
         return "application/vnd.apple.mpegurl"
     if suffix == ".ts" and purpose == "hls":
         return "video/mp2t"
     return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+
+
+def _rewrite_playlist(
+    file: BinaryIO, session: _MediaSession, directory: PurePosixPath, signer: MediaSessionSigner,
+) -> bytes:
+    def signed_uri(uri: str, *, key: bool = False) -> str:
+        parsed = urlsplit(uri)
+        if parsed.scheme or parsed.netloc or uri.startswith("/"):
+            raise ValueError("HLS references must be relative")
+        path = _normalize_path(unquote(parsed.path, errors="strict"))
+        if session.plugin_id is not None:
+            allowed = {".key"} if key else _HLS
+            if PurePosixPath(path).suffix.lower() not in allowed:
+                raise ValueError(_FORBIDDEN_MEDIA)
+        return MEDIA_STREAM_PREFIX + signer.sign_hls_reference(session, directory, path)
+
+    content = file.read(_MAX_PLAYLIST_BYTES + 1)
+    if len(content) > _MAX_PLAYLIST_BYTES:
+        raise HTTPException(413, "HLS playlist is too large", headers=_STREAM_HEADERS)
+    try:
+        lines = []
+        for line in content.decode("utf-8-sig").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                line = signed_uri(line)
+            elif (tag := line.partition(":")[0]) in _HLS_URI_TAGS:
+                key = tag in {"#EXT-X-KEY", "#EXT-X-SESSION-KEY"}
+                line = _HLS_URI.sub(lambda match: match[1] + signed_uri(match[2], key=key) + '"', line)
+            lines.append(line)
+        return ("\n".join(lines) + "\n").encode("utf-8")
+    except ValueError as exc:
+        raise HTTPException(403, str(exc), headers=_STREAM_HEADERS) from exc
 
 
 def _byte_range(value: str, size: int) -> tuple[int, int] | None:
@@ -242,11 +307,26 @@ class DesktopMediaRouter:
             path = _normalize_path(options.path)
         except ValueError as exc:
             raise HTTPException(403, str(exc)) from exc
+        plugin_id = getattr(request.state, "desktop_scoped_plugin_id", None)
+        if plugin_id is not None:
+            capabilities = getattr(request.state, "desktop_media_capabilities", frozenset())
+            declared_roots = capabilities.intersection(get_args(MediaRoot))
+            declared_purposes = capabilities.intersection(_SCOPED_SUFFIXES)
+            suffix = PurePosixPath(path).suffix.lower()
+            if (
+                not (declared_roots or declared_purposes)
+                or (declared_roots and options.root not in declared_roots)
+                or (declared_purposes and declared_purposes.isdisjoint({options.purpose, "download"}))
+                or suffix not in _SCOPED_SUFFIXES[options.purpose]
+            ):
+                raise HTTPException(403, _FORBIDDEN_MEDIA)
         file, size, target = _open_media(self._roots[options.root], path)
-        file.close()
+        with file:
+            if plugin_id is not None and target.suffix.lower() != suffix:
+                raise HTTPException(403, _FORBIDDEN_MEDIA)
         token, expires_at = self.signer.sign(
             options.root, path, options.purpose, ttl_seconds=options.ttl_seconds,
-            plugin_id=getattr(request.state, "desktop_scoped_plugin_id", None),
+            plugin_id=plugin_id,
         )
         return {
             "url": f"{MEDIA_STREAM_PREFIX}{token}", "token": token, "expires_at": expires_at,
@@ -258,8 +338,19 @@ class DesktopMediaRouter:
             session = self.signer.verify(token)
         except ValueError as exc:
             raise HTTPException(403, str(exc), headers=_STREAM_HEADERS) from exc
-        file, size, target = await run_in_threadpool(_open_media, self._roots[session.root], session.path)
+        root = self._roots[session.root]
+        boundary = root / session.directory if session.directory is not None else root
+        path = PurePosixPath(session.path)
+        relative = path.relative_to(session.directory) if session.directory is not None else path
+        file, size, target = await run_in_threadpool(_open_media, boundary, relative.as_posix())
         try:
+            if session.plugin_id is not None and target.suffix.lower() != path.suffix.lower():
+                raise HTTPException(403, _FORBIDDEN_MEDIA, headers=_STREAM_HEADERS)
+            if target.suffix.lower() in _PLAYLISTS:
+                directory = PurePosixPath(target.parent.relative_to(root).as_posix())
+                with file:
+                    playlist = await run_in_threadpool(_rewrite_playlist, file, session, directory, self.signer)
+                file, size = io.BytesIO(playlist), len(playlist)
             headers = {
                 **_STREAM_HEADERS, "Accept-Ranges": "bytes", "Content-Type": _content_type(target, session.purpose),
             }

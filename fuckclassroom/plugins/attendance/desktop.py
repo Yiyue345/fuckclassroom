@@ -72,9 +72,13 @@ class SmsVerify(BaseModel):
     code: str = Field(min_length=1, max_length=100)
 
 
-def build_desktop_router(services, sms):
+def build_desktop_router(services, sms, *, sign_in_cache=None):
     router = APIRouter(prefix=API_PREFIX, route_class=AttendanceRoute)
     client = services.get("ketangpai_client")
+
+    def invalidate_sign_ins():
+        if sign_in_cache is not None:
+            sign_in_cache.invalidate("ketangpai")
 
     @router.get("/status")
     def status():
@@ -86,7 +90,9 @@ def build_desktop_router(services, sms):
 
     @router.post("/ketangpai/login")
     def login(body: PasswordLogin):
-        return {"ok": True, "status": public_session(client.login_password(body.account, body.password))}
+        status = client.login_password(body.account, body.password)
+        invalidate_sign_ins()
+        return {"ok": True, "status": public_session(status)}
 
     @router.post("/ketangpai/verify")
     def verify():
@@ -95,6 +101,7 @@ def build_desktop_router(services, sms):
     @router.post("/ketangpai/logout")
     def logout():
         client.clear_session()
+        invalidate_sign_ins()
         return {"ok": True, "status": public_session(get_session_status(services))}
 
     @router.post("/ketangpai/sms/start")
@@ -118,7 +125,9 @@ def build_desktop_router(services, sms):
 
     @router.post("/ketangpai/sms/verify")
     def verify_sms(body: SmsVerify):
-        return {"ok": True, "status": public_session(sms.verify(body.session_id, body.code))}
+        status = sms.verify(body.session_id, body.code)
+        invalidate_sign_ins()
+        return {"ok": True, "status": public_session(status)}
 
     return router
 

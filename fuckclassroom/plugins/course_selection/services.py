@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from contextlib import contextmanager
@@ -392,30 +393,35 @@ class AutoSelectionProcessProxy:
                     _AUTO_SELECTION_OWNER = None
             raise
 
-    def stop(self) -> None:
+    def stop(self) -> bool:
         global _AUTO_SELECTION_OWNER, _AUTO_SELECTION_PENDING
-        next_owner = None
-        should_stop = False
         with _AUTO_SELECTION_HANDOFF_LOCK:
             if _AUTO_SELECTION_PENDING is self:
                 _AUTO_SELECTION_PENDING = None
-            if _AUTO_SELECTION_OWNER is self:
-                should_stop = True
-            elif not should_stop:
-                return
+            if _AUTO_SELECTION_OWNER is not self:
+                return True
+        result = self._call("selection.auto.stop", timeout=15)
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            raise RuntimeError("定时选课 Worker 停止响应无效")
+        if "drained" not in result:
+            # A legacy acknowledgment cannot certify a live subprocess.
+            if getattr(self.host, "running", False):
+                raise RuntimeError("定时选课 Worker 未报告是否完成退出")
+        elif result["drained"] is not True:
+            return False
+        self._release_owner()
+        return True
 
-        if should_stop:
-            try:
-                self._call("selection.auto.stop", timeout=15)
-            except RuntimeError:
-                pass
-
+    def _release_owner(self) -> None:
+        global _AUTO_SELECTION_OWNER, _AUTO_SELECTION_PENDING
         with _AUTO_SELECTION_HANDOFF_LOCK:
-            if _AUTO_SELECTION_OWNER is self:
-                _AUTO_SELECTION_OWNER = None
-            if _AUTO_SELECTION_PENDING is not None:
-                next_owner = _AUTO_SELECTION_PENDING
+            if _AUTO_SELECTION_PENDING is self:
                 _AUTO_SELECTION_PENDING = None
+            if _AUTO_SELECTION_OWNER is not self:
+                return
+            _AUTO_SELECTION_OWNER = None
+            next_owner = _AUTO_SELECTION_PENDING
+            _AUTO_SELECTION_PENDING = None
 
         if next_owner is not None:
             next_owner.start()
@@ -493,6 +499,7 @@ def _clean_worker_error(message: str) -> str:
 
 def setup_services(context: PluginContext) -> None:
     from ...auth.academic import get_academic_session
+    from fuckclassroom.plugins.course_selection import services as host_services
 
     config = context.config
     services = context.services
@@ -511,7 +518,8 @@ def setup_services(context: PluginContext) -> None:
         ),
     )
     facade = CourseSelectionProcessFacade(local, host)
-    auto_selection = AutoSelectionProcessProxy(host)
+    # Installed generations have separate module namespaces. Use one host owner.
+    auto_selection = host_services.AutoSelectionProcessProxy(host)
 
     services.add("course_selection_process_host", host)
     services.add("course_selection_local", local)
@@ -528,7 +536,14 @@ async def startup(context: PluginContext) -> None:
 
 
 async def shutdown(context: PluginContext) -> None:
-    await context.services.get("course_selection_process_host").stop()
+    host = context.services.get("course_selection_process_host")
+    auto = context.services.get("auto_selection")
+    try:
+        while host.running and (await asyncio.to_thread(auto.stop)) is False:
+            await asyncio.sleep(0.1)
+    finally:
+        await host.stop()
+        await asyncio.to_thread(auto._release_owner)
 
 
 __all__ = [

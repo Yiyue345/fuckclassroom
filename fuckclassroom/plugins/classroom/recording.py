@@ -1,21 +1,18 @@
+import hashlib
+import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.error import URLError
-from urllib.request import HTTPRedirectHandler, HTTPCookieProcessor, Request, build_opener
+from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 from fuckclassroom.classroom import ClassroomClientError
-from fuckclassroom.classroom.client import _is_allowed_classroom_asset, _request_headers, _safe_filename
+from fuckclassroom.classroom.client import (
+    _AssetRedirectHandler, _is_allowed_classroom_asset, _request_headers, _safe_filename,
+)
 
 
 def allowed_recording_url(url: str) -> bool:
     return any(_is_allowed_classroom_asset(url, prefix) for prefix in ("/play/", "/pgc/"))
-
-
-class _RecordingRedirectHandler(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not allowed_recording_url(newurl):
-            raise ClassroomClientError("不允许跳转到该录像地址")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def save_recording(client, course_id: str, lesson_id: str, resource_index: int, progress) -> Path:
@@ -31,7 +28,9 @@ def save_recording(client, course_id: str, lesson_id: str, resource_index: int, 
     course_name = _safe_filename(detail.course.title).rstrip(". ") or "未命名"
     lesson_name = _safe_filename(lesson.title).rstrip(". ") or "未命名"
     number = sum(item.kind == "video" for item in lesson.resources[:resource_index + 1])
-    target = root / course_name / lesson_name / f"录像_{number}.mp4"
+    identity = json.dumps((course_id, lesson_id, resource_index), separators=(",", ":")).encode("utf-8")
+    suffix = hashlib.blake2s(identity, digest_size=12).hexdigest()
+    target = root / course_name / lesson_name / f"录像_{number}_{suffix}.mp4"
     if target.resolve() != target:
         raise ClassroomClientError("录像保存路径非法")
     if target.is_file() and target.stat().st_size > 0:
@@ -39,7 +38,10 @@ def save_recording(client, course_id: str, lesson_id: str, resource_index: int, 
 
     target.parent.mkdir(parents=True, exist_ok=True)
     request = Request(resource.url, headers=_request_headers("video/mp4, application/octet-stream"))
-    opener = build_opener(_RecordingRedirectHandler(), HTTPCookieProcessor(client._cookie_jar()))
+    opener = build_opener(
+        _AssetRedirectHandler(allowed_recording_url, "不允许跳转到该录像地址"),
+        HTTPCookieProcessor(client._cookie_jar()),
+    )
     temporary = None
     try:
         with opener.open(request, timeout=60) as response:

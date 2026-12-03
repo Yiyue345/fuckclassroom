@@ -5,15 +5,17 @@ import importlib.util
 import json
 import os
 import tempfile
+import threading
 import unittest
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 from fuckclassroom.core.config import AppConfig, PROJECT_ROOT
 from fuckclassroom.core.plugins import PLUGIN_API_VERSION
 from fuckclassroom.plugins.manager import PluginManager
-from fuckclassroom.plugins.registry_client import PluginRegistryClient
+from fuckclassroom.plugins.registry_client import PluginRegistryClient, PluginRegistryError
 
 
 REGISTRY_BASE = "https://registry.example/api/v1/"
@@ -31,6 +33,57 @@ class RegistryCompatibilityTests(unittest.TestCase):
 
     def client(self, mode: str = "auto", **kwargs) -> PluginRegistryClient:
         return PluginRegistryClient(self.manager, REGISTRY_BASE + "registry.json", client_mode=mode, **kwargs)
+
+    def test_metadata_redirect_checks_every_hop_before_contacting_the_target(self):
+        received = []
+        origin_paths = []
+
+        class Target(BaseHTTPRequestHandler):
+            def do_GET(self):
+                received.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *_args):
+                pass
+
+        def serve(handler):
+            server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), handler))
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            thread.start()
+            self.addCleanup(thread.join, 2)
+            self.addCleanup(server.shutdown)
+            return f"http://127.0.0.1:{server.server_port}"
+
+        target = serve(Target)
+
+        class Origin(Target):
+            def do_GET(self):
+                origin_paths.append(self.path)
+                self.send_response(302)
+                destination = "/next" if self.path == "/registry.json" else f"{target}/disallowed"
+                self.send_header("Location", destination)
+                self.end_headers()
+
+        client = PluginRegistryClient(self.manager, serve(Origin) + "/registry.json")
+        with self.assertRaisesRegex(PluginRegistryError, "Origin"):
+            client._fetch_json(client.registry_url)
+        self.assertEqual(origin_paths, ["/registry.json", "/next"])
+        self.assertEqual(received, [])
+        # Substitute only the initial GitHub URL check to exercise the real
+        # artifact redirect handler over a local connection.
+        with (
+            patch.object(client, "_validate_artifact_url"),
+            self.assertRaisesRegex(PluginRegistryError, "Artifact 重定向"),
+        ):
+            client._download_artifact(
+                plugin_id="demo", version="1.0.0", publisher="publisher",
+                artifact={"filename": "demo-1.0.0.zip", "url": client.registry_url.replace("registry.json", "demo.zip"),
+                          "size": 1, "sha256": "0" * 64},
+            )
+        self.assertEqual(origin_paths[-1], "/demo.zip")
+        self.assertEqual(received, [])
 
     def registry(self, *versions: tuple[str, dict]) -> dict:
         records = {

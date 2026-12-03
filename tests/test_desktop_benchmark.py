@@ -110,5 +110,22 @@ class DesktopBenchmarkTests(unittest.TestCase):
         self.assertIn("| 11 | 10 | worker | 10.00 | 5.00 |", markdown)
         self.assertIn("Event delivery P50 18.00 ms", markdown)
 
+    def test_fail_on_gate_returns_nonzero_after_writing_both_reports(self):
+        failed = self.report()
+        failed["cold_start_ms"] = 700
+        with tempfile.TemporaryDirectory() as directory, patch.object(bench, "measure", return_value=failed):
+            for options, expected in (([], 0), (["--fail-on-gate"], 2)):
+                with self.subTest(options=options):
+                    out = Path(directory) / str(expected)
+                    out.mkdir()
+                    json_out, markdown_out = out / "benchmark.json", out / "benchmark.md"
+                    result = bench.main([
+                        "--mode", "desktop", "--json-out", str(json_out), "--markdown-out", str(markdown_out),
+                        *options,
+                    ])
+                    self.assertEqual(result, expected)
+                    self.assertEqual(json.loads(json_out.read_bytes())["overall"], "FAIL")
+                    self.assertIn("Result: **FAIL**", markdown_out.read_text(encoding="utf-8"))
+
 if __name__ == "__main__":
     unittest.main()

@@ -216,19 +216,18 @@ class PluginManager:
                 }
                 strict = True
             else:
-                raw_selected = self._load_selected()
-                selected = self._normalize_selected(raw_selected, descriptors)
-                if selected != raw_selected:
-                    self._save_selected(selected)
+                selected = self._configured_selection(descriptors)
         return self._expand_dependencies(selected, descriptors, allow_missing=not strict)
 
     def configured_selected(self) -> set[str]:
-        descriptors = self.descriptor_map()
-        raw_selected = self._load_selected()
-        selected = self._normalize_selected(raw_selected, descriptors)
-        if selected != raw_selected and self.mutable:
-            self._save_selected(selected)
-        return selected
+        return self._configured_selection(self.descriptor_map())
+
+    def _configured_selection(self, descriptors: dict[str, PluginDescriptor]) -> set[str]:
+        selected = self._normalize_selected(self._load_selected(), descriptors)
+        return {
+            plugin_id for plugin_id in selected
+            if self.compatibility_status(descriptors[plugin_id])["compatible"]
+        }
 
     def enable(self, plugin_id: str) -> set[str]:
         self._ensure_mutable()
@@ -1413,16 +1412,10 @@ class PluginManager:
 
         if probe == "playwright_chromium":
             script = (
-                "from fuckclassroom.auth.browser_launcher import (\n"
-                "    launch_chromium, resolve_browser_channel,\n"
-                ")\n"
+                "from fuckclassroom.auth.browser_launcher import launch_chromium\n"
                 "from playwright.sync_api import sync_playwright\n"
                 "with sync_playwright() as p:\n"
-                "    channel = resolve_browser_channel()\n"
-                "    if channel is None:\n"
-                "        browser = p.chromium.launch(headless=True)\n"
-                "    else:\n"
-                "        browser = launch_chromium(p, headless=True, browser_preference=channel)\n"
+                "    browser = launch_chromium(p, headless=True)\n"
                 "    browser.close()\n"
             )
             try:

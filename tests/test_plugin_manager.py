@@ -1249,7 +1249,7 @@ def build_plugin():
             self.assertEqual(run.call_count, 2)
             command = run.call_args_list[0].args[0]
             self.assertEqual(command[:2], [__import__("sys").executable, "-c"])
-            self.assertIn("chromium.launch(headless=True)", command[2])
+            self.assertIn("launch_chromium(p, headless=True)", command[2])
 
     def test_new_manager_generation_does_not_reuse_probe_cache(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

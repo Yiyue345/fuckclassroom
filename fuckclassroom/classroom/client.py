@@ -12,8 +12,8 @@ from http.cookiejar import Cookie, CookieJar
 from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode, urljoin, urlparse
-from urllib.request import HTTPCookieProcessor, Request, build_opener
+from urllib.parse import quote, unquote, urlencode, urljoin, urlparse
+from urllib.request import HTTPRedirectHandler, HTTPCookieProcessor, Request, build_opener
 
 from ..core.atomic import atomic_write_text
 from ..core.cache import JsonCache
@@ -40,6 +40,18 @@ _QR_DEVICE_LOCK = threading.Lock()
 
 class ClassroomClientError(PluginServiceError):
     pass
+
+
+class _AssetRedirectHandler(HTTPRedirectHandler):
+    def __init__(self, allowed_url: Callable[[str], bool], error_message: str) -> None:
+        self.allowed_url = allowed_url
+        self.error_message = error_message
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not self.allowed_url(newurl):
+            fp.close()
+            raise ClassroomClientError(self.error_message)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 @dataclass(frozen=True)
@@ -380,12 +392,14 @@ class ClassroomClient:
     def download_live_media(self, url: str, *, max_bytes: int = 32 * 1024 * 1024) -> tuple[bytes, str]:
         if not _is_allowed_live_media_url(url):
             raise ClassroomClientError("不允许代理该媒体地址")
-        return self._download_live_asset(url, max_bytes=max_bytes)
+        return self._download_live_asset(url, max_bytes=max_bytes, allowed_url=_is_allowed_live_media_url)
 
     def download_live_ppt_image(self, url: str) -> tuple[bytes, str]:
-        if not _is_allowed_classroom_asset(url, "/play/"):
+        if not is_allowed_live_ppt_image_url(url):
             raise ClassroomClientError("不允许代理该课件图片地址")
-        return self._download_live_asset(url, max_bytes=12 * 1024 * 1024)
+        return self._download_live_asset(
+            url, max_bytes=12 * 1024 * 1024, allowed_url=is_allowed_live_ppt_image_url,
+        )
 
     def get_qr_device_id(self) -> str:
         """Return a stable, locally generated device id for the signed-in account."""
@@ -552,9 +566,14 @@ class ClassroomClient:
             return ""
         return _changke_session_from_state(storage_state)
 
-    def _download_live_asset(self, url: str, *, max_bytes: int) -> tuple[bytes, str]:
+    def _download_live_asset(
+        self, url: str, *, max_bytes: int, allowed_url: Callable[[str], bool],
+    ) -> tuple[bytes, str]:
         request = Request(url, headers=_request_headers("*/*"))
-        opener = build_opener(HTTPCookieProcessor(self._cookie_jar()))
+        opener = build_opener(
+            _AssetRedirectHandler(allowed_url, "不允许跳转到该直播资源地址"),
+            HTTPCookieProcessor(self._cookie_jar()),
+        )
         try:
             with opener.open(request, timeout=30) as response:
                 content = response.read(max_bytes + 1)
@@ -1160,6 +1179,10 @@ def is_allowed_live_media_url(url: str) -> bool:
     return _is_allowed_classroom_asset(url, "/pgc/")
 
 
+def is_allowed_live_ppt_image_url(url: str) -> bool:
+    return _is_allowed_classroom_asset(url, "/play/")
+
+
 def rewrite_live_playlist(content: str, source_url: str, proxy_path: str = "/api/live/media") -> str:
     """Rewrite every HLS child URI through the restricted local media proxy."""
 
@@ -1187,6 +1210,7 @@ def _is_allowed_classroom_asset(url: str, path_prefix: str) -> bool:
         port = parsed.port
     except ValueError:
         return False
+    path = unquote(parsed.path)
     return (
         parsed.scheme == "https"
         and parsed.hostname == "classroom.guet.edu.cn"
@@ -1194,6 +1218,8 @@ def _is_allowed_classroom_asset(url: str, path_prefix: str) -> bool:
         and not parsed.username
         and not parsed.password
         and parsed.path.startswith(path_prefix)
+        and "\\" not in path
+        and not {".", ".."}.intersection(path.split("/"))
     )
 
 

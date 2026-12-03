@@ -199,8 +199,7 @@ def handle_call(method, params, context, progress):
         auto.start()
         return {"ok": True}
     if method == "selection.auto.stop":
-        auto.stop()
-        return {"ok": True}
+        return {"ok": True, "drained": auto.stop()}
     if method == "selection.auto.add":
         course = params.get("course")
         batch = params.get("batch")

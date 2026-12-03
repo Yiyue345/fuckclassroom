@@ -11,6 +11,18 @@ export default defineConfig({
       ),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/hls.js')) {
+            return 'vendor-hls'
+          }
+          return undefined
+        },
+      },
+    },
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,

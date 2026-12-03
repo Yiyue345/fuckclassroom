@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from scripts.build_plugin_release import (
     ROOT,
     ReleaseError,
     _check_version,
+    _file_sha256,
     _json_bytes,
     _OFFICIAL_PLUGINS,
     build,
@@ -44,7 +46,7 @@ def _build_uis(plugin_ids: list[str]) -> None:
 def build_all(
     version: str, out_dir: Path, *, build_ui: bool = False, plugins: list[str] | None = None,
 ) -> Path:
-    """Write one release directory per plugin and return the local manifest index."""
+    """Publish an immutable batch of plugin releases and return the local manifest index."""
     _check_version(version)
     selected = set(_OFFICIAL_PLUGINS if plugins is None else plugins)
     if not selected or selected - _OFFICIAL_PLUGINS:
@@ -61,8 +63,9 @@ def build_all(
     output.mkdir(parents=True, exist_ok=True)
     index = output / "manifest-index.json"
     with tempfile.TemporaryDirectory(prefix=".plugin-releases-", dir=output) as temp:
-        stage = Path(temp)
+        stage = Path(temp) / "batch"
         releases = []
+        digests = {}
         for plugin_id in plugin_ids:
             archive, checksum, record = build(
                 ROOT / "fuckclassroom/plugins" / plugin_id,
@@ -79,14 +82,28 @@ def build_all(
                 "checksum": checksum.relative_to(stage).as_posix(),
                 "release_record": record.relative_to(stage).as_posix(),
             })
+            for path in (archive, checksum, record):
+                digests[path.relative_to(stage).as_posix()] = _file_sha256(path)
 
-        staged_index = stage / index.name
+        batch = Path("batches") / hashlib.sha256(_json_bytes(digests)).hexdigest()
+        destination = output / batch
+        destination.parent.mkdir(exist_ok=True)
+        try:
+            stage.rename(destination)
+        except OSError:
+            # A retry or concurrent build may already have published identical files.
+            # Reuse them only if all referenced artifacts still match.
+            if not destination.is_dir() or any(
+                not (destination / name).is_file() or _file_sha256(destination / name) != digest
+                for name, digest in digests.items()
+            ):
+                raise
+
+        for item in releases:
+            for key in ("archive", "checksum", "release_record"):
+                item[key] = (batch / item[key]).as_posix()
+        staged_index = Path(temp) / index.name
         staged_index.write_bytes(_json_bytes({"schema_version": 1, "version": version, "releases": releases}))
-        for plugin_id in plugin_ids:
-            destination = output / plugin_id
-            destination.mkdir(exist_ok=True)
-            for path in sorted((stage / plugin_id).iterdir()):
-                path.replace(destination / path.name)
         staged_index.replace(index)
     return index
 

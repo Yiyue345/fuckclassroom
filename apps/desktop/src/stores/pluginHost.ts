@@ -201,6 +201,7 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
 
       if (seq !== mountSeq) return null
 
+      let createdNewSession = false
       if (!activeSession) {
         const created = await runtime.request<PluginViewSessionResponse>(
           `/api/v1/host/plugins/${encodeURIComponent(pluginId)}/view`,
@@ -215,6 +216,7 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
           void revokeBackendSession(pluginId, created.view_id)
           return null
         }
+        createdNewSession = true
         activeSession = {
           viewId: created.view_id,
           pluginUiUrl: created.plugin_ui_url,
@@ -235,6 +237,10 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
       })
 
       if (seq !== mountSeq) {
+        if (createdNewSession) {
+          void invoke('close_plugin_webview', { pluginId }).catch(() => {})
+          void revokeBackendSession(pluginId, activeSession.viewId)
+        }
         await refreshPoolSnapshot()
         return null
       }
@@ -292,6 +298,10 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
   }
 
   async function closePluginView(pluginId: string) {
+    if (mountingPluginId.value === pluginId) {
+      mountSeq += 1
+      mountingPluginId.value = null
+    }
     const existing = sessionsByPlugin.value[pluginId]
     try {
       await invoke('close_plugin_webview', { pluginId })
@@ -308,6 +318,8 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
   }
 
   async function closeAllViews() {
+    mountSeq += 1
+    mountingPluginId.value = null
     const previous = { ...sessionsByPlugin.value }
     try {
       const snapshot = await invoke<PluginViewPoolSnapshot>('close_all_plugin_webviews')

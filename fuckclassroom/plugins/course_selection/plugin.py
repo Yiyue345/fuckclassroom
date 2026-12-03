@@ -19,9 +19,11 @@ async def startup(context: PluginContext):
 
 async def shutdown(context: PluginContext):
     from .lifecycle import shutdown as lifecycle_shutdown
-    lifecycle_shutdown(context)
     from .services import shutdown as worker_shutdown
-    await worker_shutdown(context)
+    try:
+        await worker_shutdown(context)
+    finally:
+        lifecycle_shutdown(context)
 
 
 def build_routes(context: PluginContext):

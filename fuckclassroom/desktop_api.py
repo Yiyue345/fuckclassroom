@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, Strict
 from starlette.datastructures import State
 from starlette.responses import JSONResponse
 
+from .core.tasks import TaskManager
 from .plugins.core_ui.services import (
     accounts_snapshot,
     plugin_overview,
@@ -314,18 +315,49 @@ def _active_migration(jobs: NamedTaskCoordinator) -> dict | None:
     return task if task is not None and task["status"] == "running" else None
 
 
-def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
+class DesktopTaskManager(TaskManager):
+    def cancel(self, task_id: str) -> dict[str, object]:
+        # Both the legacy and v1 routes use the owning manager to cancel tasks.
+        migration = _active_migration(self.named_tasks)
+        if migration is not None and migration["id"] == task_id:
+            raise HTTPException(409, "正在迁移桌面数据，无法取消")
+        return super().cancel(task_id)
+
+
+async def _complete_write(operation):
+    worker = asyncio.create_task(operation)
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        # An executor write can outlive the request. Keep the gate held until it finishes.
+        await asyncio.gather(worker, return_exceptions=True)
+        raise
+
+
+def build_desktop_api_router(
+    reloadable: ReloadableApplication, *, rollback_active: asyncio.Event,
+) -> APIRouter:
     router = APIRouter(prefix="/api/v1", route_class=_DesktopRoute)
     plugin_mutations = asyncio.Lock()
-    settings_updates = asyncio.Lock()
     credential_updates = asyncio.Lock()
     preference_updates = asyncio.Lock()
-    migration_lock = asyncio.Lock()
+    maintenance_lock = asyncio.Lock()
     migration_jobs = reloadable.shared_task_manager.named_tasks
 
     async def current_state() -> AsyncIterator[State]:
         async with _generation_state(reloadable) as state:
             yield state
+
+    async def maintenance_state() -> AsyncIterator[State]:
+        async with maintenance_lock, _generation_state(reloadable) as state:
+            yield state
+
+    async def reload_after_migration() -> None:
+        # A reload that started during file changes may have read the old plugin state.
+        ongoing = reloadable._reload_task
+        if ongoing is not None and not ongoing.done():
+            await asyncio.shield(ongoing)
+        await reloadable.request_reload()
 
     async def changing_plugins() -> AsyncIterator[State]:
         # Take the lock before the lease. A queued mutation must see the
@@ -362,33 +394,31 @@ def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
         }
 
     @router.post("/migration/run")
-    async def migration_run(body: _MigrationRequest, state: State = Depends(current_state)):
-        async with migration_lock:
-            active = _active_migration(migration_jobs)
-            if active is not None:
-                return {"ok": True, "task": active, "already_running": True}
-            migrator, _ = await asyncio.to_thread(_migration_preflight, body, state.plugin_manager.config)
+    async def migration_run(body: _MigrationRequest, state: State = Depends(maintenance_state)):
+        active = _active_migration(migration_jobs)
+        if active is not None:
+            return {"ok": True, "task": active, "already_running": True}
+        migrator, _ = await asyncio.to_thread(_migration_preflight, body, state.plugin_manager.config)
+        loop = asyncio.get_running_loop()
 
-            def worker(progress: TaskProgressReporter):
-                progress(10, "正在迁移桌面数据")
-                progress.log(f"开始迁移：{migrator.source_root} → {migrator.target_root}")
-                plan = migrator.migrate()
-                counts = plan.estimated_actions
-                progress.log(f"已复制 {counts['copy']} 个文件，已覆盖 {counts['overwrite']} 个文件")
-                if counts["conflict"]:
-                    progress.log(f"跳过 {counts['conflict']} 个冲突文件", level="warning")
-                progress(100, "桌面数据迁移完成")
+        def worker(progress: TaskProgressReporter):
+            progress(10, "正在迁移桌面数据")
+            progress.log(f"开始迁移：{migrator.source_root} → {migrator.target_root}")
+            plan = migrator.migrate()
+            # Schedule the swap before publishing task completion. The swap itself drains leases separately.
+            asyncio.run_coroutine_threadsafe(reload_after_migration(), loop).result()
+            counts = plan.estimated_actions
+            progress.log(f"已复制 {counts['copy']} 个文件，已覆盖 {counts['overwrite']} 个文件")
+            if counts["conflict"]:
+                progress.log(f"跳过 {counts['conflict']} 个冲突文件", level="warning")
+            progress(100, "桌面数据迁移完成")
 
-            task, created = migration_jobs.start(_MIGRATION_TASK_KEY, "迁移桌面数据", worker)
-            return {"ok": True, "task": asdict(task), "already_running": not created}
+        task, created = migration_jobs.start(_MIGRATION_TASK_KEY, "迁移桌面数据", worker)
+        return {"ok": True, "task": asdict(task), "already_running": not created}
 
     @router.post("/migration/rollback")
-    async def migration_rollback(
-        body: _MigrationRollbackRequest | None = None, state: State = Depends(current_state),
-    ):
-        config = state.plugin_manager.config
-
-        def rollback():
+    async def migration_rollback(body: _MigrationRollbackRequest | None = None):
+        def rollback(config: AppConfig):
             from .desktop_migration import DesktopDataMigrator, MigrationError
 
             root = _managed_migration_root(config)
@@ -400,16 +430,22 @@ def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
             except (MigrationError, ValueError, KeyError, TypeError) as exc:
                 raise HTTPException(409, f"Cannot roll back migration: {exc}") from exc
 
-        async with migration_lock:
+        async with maintenance_lock:
             if _active_migration(migration_jobs) is not None:
                 raise HTTPException(409, "Desktop data migration is running")
-            worker = asyncio.create_task(asyncio.to_thread(rollback))
+            async with _generation_state(reloadable) as state:
+                config = state.plugin_manager.config
+
+            async def rollback_and_reload():
+                count = await asyncio.to_thread(rollback, config)
+                await reload_after_migration()
+                return count
+
+            rollback_active.set()
             try:
-                count = await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                # The thread can still be changing files after the request is cancelled.
-                await asyncio.gather(worker, return_exceptions=True)
-                raise
+                count = await _complete_write(rollback_and_reload())
+            finally:
+                rollback_active.clear()
         return {"ok": True, "result": {"rolled_back_files": count}}
 
     @router.get("/plugins")
@@ -558,14 +594,19 @@ def build_desktop_api_router(reloadable: ReloadableApplication) -> APIRouter:
         return JSONResponse(snapshot)
 
     @router.put("/settings")
-    async def save_settings(body: dict[str, Any], state: State = Depends(current_state)):
+    async def save_settings(body: dict[str, Any], state: State = Depends(maintenance_state)):
         values = body["values"] if set(body) == {"values"} else body
         if not isinstance(values, dict):
             raise ValueError("values 必须是 JSON 对象")
-        async with settings_updates:
+        if _active_migration(migration_jobs) is not None:
+            raise HTTPException(409, "正在执行数据迁移，请稍后再保存设置")
+
+        async def save_and_reload():
             updated, needs_reload = await update_settings(state.plugin_runtime, values)
             reloading = await reloadable.request_reload() if needs_reload else False
-        return {"values": updated, "reloading": reloading}
+            return {"values": updated, "reloading": reloading}
+
+        return await _complete_write(save_and_reload())
 
     @router.get("/accounts")
     async def get_accounts(state: State = Depends(current_state)):

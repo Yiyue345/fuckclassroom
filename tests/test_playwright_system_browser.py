@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
@@ -85,6 +86,7 @@ class SystemBrowserTests(unittest.TestCase):
             ))
 
     def test_system_launch_success_and_fallback_preserve_ordinary_options(self) -> None:
+        self.enterContext(patch.object(browser_launcher, "detect_system_chromium_browser", return_value=None))
         launch = Mock()
         chromium = SimpleNamespace(launch=launch)
         playwright = SimpleNamespace(chromium=chromium)
@@ -160,8 +162,35 @@ class SystemBrowserTests(unittest.TestCase):
                 ("playwright", "install", "chromium"), None
             ))
 
-    def test_dependency_probe_also_uses_the_shared_launcher(self) -> None:
+    def test_edge_only_with_chrome_preference_works_for_probe_and_launcher(self) -> None:
         manager = PluginManager(AppConfig())
-        with patch("fuckclassroom.plugins.manager.subprocess.run", return_value=Mock(returncode=0)) as run:
+        edge = Mock()
+
+        def launch(*, channel=None, headless):
+            if channel != "msedge":
+                raise RuntimeError("Chrome and bundled Chromium are unavailable")
+            return edge
+
+        chromium = SimpleNamespace(launch=Mock(side_effect=launch))
+        playwright = SimpleNamespace(chromium=chromium)
+        sync_api = SimpleNamespace(sync_playwright=lambda: nullcontext(playwright))
+
+        def run_probe(command, **_kwargs):
+            try:
+                exec(command[2], {})
+            except RuntimeError:
+                return SimpleNamespace(returncode=1)
+            return SimpleNamespace(returncode=0)
+
+        with (
+            patch.dict(os.environ, {"FC_BROWSER_CHANNEL": "chrome"}),
+            patch.object(browser_launcher, "detect_system_chromium_browser", return_value=("msedge", Path("edge"))),
+            patch.dict(sys.modules, {"playwright.sync_api": sync_api}),
+            patch("fuckclassroom.plugins.manager.subprocess.run", side_effect=run_probe),
+        ):
             self.assertTrue(manager._probe_dependency("playwright_chromium"))
-        self.assertIn("launch_chromium(p, headless=True, browser_preference=channel)", run.call_args.args[0][2])
+            self.assertIs(browser_launcher.launch_chromium(playwright, headless=True), edge)
+        self.assertEqual(chromium.launch.call_args_list, [
+            call(channel="chrome", headless=True), call(channel="msedge", headless=True),
+        ] * 2)
+        edge.close.assert_called_once_with()

@@ -197,14 +197,62 @@ class DesktopMediaTest(unittest.TestCase):
             url = self.url(root="cache", path=filename, purpose="hls")
             self.assertEqual(self.client.get(url).headers["content-type"], mime)
 
-    def test_scoped_plugin_can_sign_with_bound_identity(self):
-        plugin_id = "media_demo"
+    def test_hls_relative_references_use_signed_urls_with_the_original_expiry(self):
+        client, _, bearer = self.scoped_plugin("hls_demo", ["hls", "cache"])
+        folder = self.config.cache_dir / "lesson"
+        folder.mkdir()
+        (folder / "index.m3u8").write_text(
+            '#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXT-X-KEY:METHOD=AES-128,URI="stream.key"\n'
+            '#EXTINF:4,\nsegment%201.ts\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nchild.m3u\n',
+            encoding="utf-8",
+        )
+        for name, content in (("init.mp4", b"init"), ("stream.key", b"key"), ("segment 1.ts", b"segment")):
+            (folder / name).write_bytes(content)
+        (folder / "child.m3u").write_text("#EXTM3U\nsegment%201.ts\n", encoding="utf-8")
+        with patch("fuckclassroom.desktop_media.time.time", return_value=1000):
+            signed = client.post(MEDIA_SIGN_PATH, headers=bearer, json={
+                "root": "cache", "path": "lesson/index.m3u8", "purpose": "hls", "ttl_seconds": 15,
+            })
+            self.assertEqual(signed.status_code, 200)
+            url = signed.json()["url"]
+        with patch("fuckclassroom.desktop_media.time.time", return_value=1010):
+            playlist = client.get(url)
+            self.assertEqual(playlist.status_code, 200)
+            lines = playlist.text.splitlines()
+            init, key = (line.split('"')[1] for line in lines[1:3])
+            segment, child = lines[4], lines[6]
+            for signed in (init, key, segment, child):
+                self.assertTrue(signed.startswith(MEDIA_STREAM_PREFIX), signed)
+                claims = _claims(signed.removeprefix(MEDIA_STREAM_PREFIX))
+                self.assertEqual((claims["root"], claims["exp"], claims["plugin_id"]), ("cache", 1015, "hls_demo"))
+            self.assertEqual(client.get(init).content, b"init")
+            self.assertEqual(client.get(key).content, b"key")
+            resolved = client.get(child)
+            self.assertEqual(resolved.status_code, 200)
+            self.assertEqual(resolved.text.splitlines()[1], segment)
+            result = client.get(segment, headers={"Range": "bytes=1-3"})
+            self.assertEqual((result.status_code, result.content), (206, b"egm"))
+            (folder / "internal.json").write_bytes(b"{}")
+            (folder / "child.m3u").write_text("#EXTM3U\ninternal.json\n", encoding="utf-8")
+            self.assertEqual(client.get(child).status_code, 403)
+
+    def test_hls_rejects_absolute_external_and_parent_references(self):
+        path = self.config.cache_dir / "unsafe.m3u8"
+        for reference in ("../segment.ts", "%2e%2e/segment.ts", "/segment.ts", "https://example.invalid/segment.ts"):
+            with self.subTest(reference=reference):
+                path.write_text(f"#EXTM3U\n{reference}\n", encoding="utf-8")
+                self.assertEqual(self.client.get(self.url(root="cache", path=path.name, purpose="hls")).status_code, 403)
+
+    def scoped_plugin(self, plugin_id, capabilities=None):
         root = self.config.plugins_dir / plugin_id
         (root / "ui").mkdir(parents=True)
         (root / "ui" / "index.html").write_text("<title>Media</title>", encoding="utf-8")
+        page = {"entry": "ui/index.html"}
+        if capabilities is not None:
+            page["media_capabilities"] = capabilities
         (root / "plugin.json").write_text(json.dumps({
             "id": plugin_id, "name": "Media", "version": "1.0.0", "api_version": PLUGIN_API_VERSION,
-            "entry": "plugin.py", "requires": [], "ui": {"api_version": 1, "page": {"entry": "ui/index.html"}},
+            "entry": "plugin.py", "requires": [], "ui": {"api_version": 1, "page": page},
         }), encoding="utf-8")
         (root / "plugin.py").write_text(
             "from fuckclassroom.core.plugins import PluginSpec\n"
@@ -212,23 +260,51 @@ class DesktopMediaTest(unittest.TestCase):
             f"    return PluginSpec(id={plugin_id!r}, name='Media')\n",
             encoding="utf-8",
         )
-        with patch.dict(os.environ, {"FUCKCLASSROOM_PLUGINS": f"core_ui,{plugin_id}"}):
-            app = create_desktop_runtime_app(self.config, session_token="test-media-host-token")
-            with TestClient(app, base_url="http://127.0.0.1:18181") as client:
-                view = client.post(f"/api/v1/host/plugins/{plugin_id}/view", headers=self.auth).json()
-                bearer = {"Authorization": f"Bearer {view['scoped_plugin_token']}", "Origin": "http://127.0.0.1:18181"}
-                request = {"root": "downloads", "path": "video.mp4", "purpose": "video", "plugin_id": "spoofed"}
-                response = client.post(MEDIA_SIGN_PATH, headers=bearer, json=request)
-                self.assertEqual(response.status_code, 200, response.text)
-                signed = response.json()
-                self.assertEqual(_claims(signed["token"])["plugin_id"], plugin_id)
-                host_signed = client.post(MEDIA_SIGN_PATH, headers=self.auth, json=request).json()
-                self.assertNotIn("plugin_id", _claims(host_signed["token"]))
-                self.assertEqual(client.get(signed["url"], headers={"Range": "bytes=2-4"}).content, self.data[2:5])
-                self.assertEqual(client.get(MEDIA_SIGN_PATH, headers=bearer).status_code, 403)
-                self.assertEqual(client.post(MEDIA_SIGN_PATH + "/", headers=bearer, json=request).status_code, 403)
-                self.assertEqual(client.delete(
-                    f"/api/v1/host/plugins/{plugin_id}/views/{view['view_id']}", headers=self.auth,
-                ).status_code, 204)
-                self.assertEqual(client.post(MEDIA_SIGN_PATH, headers=bearer, json=request).status_code, 403)
-                self.assertEqual(client.head(signed["url"]).status_code, 200)
+        self.enterContext(patch.dict(os.environ, {"FUCKCLASSROOM_PLUGINS": f"core_ui,{plugin_id}"}))
+        app = create_desktop_runtime_app(self.config, session_token="test-media-host-token")
+        client = self.enterContext(TestClient(app, base_url="http://127.0.0.1:18181"))
+        view = client.post(f"/api/v1/host/plugins/{plugin_id}/view", headers=self.auth).json()
+        bearer = {"Authorization": f"Bearer {view['scoped_plugin_token']}", "Origin": "http://127.0.0.1:18181"}
+        return client, view, bearer
+
+    def test_scoped_plugin_without_media_capabilities_cannot_sign_shared_files(self):
+        client, _, bearer = self.scoped_plugin("no_media")
+        (self.config.cache_dir / "video.mp4").write_bytes(self.data)
+        for root in ("downloads", "cache"):
+            response = client.post(MEDIA_SIGN_PATH, headers=bearer, json={
+                "root": root, "path": "video.mp4", "purpose": "video",
+            })
+            self.assertEqual(response.status_code, 403, response.text)
+
+    def test_scoped_plugin_can_sign_with_bound_identity(self):
+        plugin_id = "media_demo"
+        client, view, bearer = self.scoped_plugin(plugin_id, ["video", "downloads"])
+        request = {"root": "downloads", "path": "video.mp4", "purpose": "video", "plugin_id": "spoofed"}
+        response = client.post(MEDIA_SIGN_PATH, headers=bearer, json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        signed = response.json()
+        self.assertEqual(_claims(signed["token"])["plugin_id"], plugin_id)
+        host_signed = client.post(MEDIA_SIGN_PATH, headers=self.auth, json=request).json()
+        self.assertNotIn("plugin_id", _claims(host_signed["token"]))
+        ranged = client.get(signed["url"], headers={"Range": "bytes=2-4"})
+        self.assertEqual((ranged.status_code, ranged.content), (206, self.data[2:5]))
+        (self.config.cache_dir / "video.mp4").write_bytes(self.data)
+        (self.config.downloads_dir / "slide.png").write_bytes(b"image")
+        for forbidden in ({"root": "cache"}, {"path": "slide.png", "purpose": "image"}):
+            self.assertEqual(client.post(MEDIA_SIGN_PATH, headers=bearer, json={**request, **forbidden}).status_code, 403)
+        self.assertEqual(client.get(MEDIA_SIGN_PATH, headers=bearer).status_code, 403)
+        self.assertEqual(client.post(MEDIA_SIGN_PATH + "/", headers=bearer, json=request).status_code, 403)
+        self.assertEqual(client.delete(
+            f"/api/v1/host/plugins/{plugin_id}/views/{view['view_id']}", headers=self.auth,
+        ).status_code, 204)
+        self.assertEqual(client.post(MEDIA_SIGN_PATH, headers=bearer, json=request).status_code, 403)
+        self.assertEqual(client.head(signed["url"]).status_code, 200)
+
+    def test_scoped_download_cannot_sign_internal_json_but_host_can(self):
+        client, _, bearer = self.scoped_plugin("media_demo", ["download", "cache"])
+        (self.config.cache_dir / "internal.json").write_bytes(b"{}")
+        request = {"root": "cache", "path": "internal.json", "purpose": "download"}
+        self.assertEqual(client.post(MEDIA_SIGN_PATH, headers=bearer, json=request).status_code, 403)
+        signed = client.post(MEDIA_SIGN_PATH, headers=self.auth, json=request)
+        self.assertEqual(signed.status_code, 200, signed.text)
+        self.assertEqual(client.get(signed.json()["url"]).content, b"{}")

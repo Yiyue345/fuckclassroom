@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable, Mapping
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -58,6 +58,29 @@ logger = logging.getLogger(__name__)
 
 class PluginRegistryError(RuntimeError):
     pass
+
+
+class _RegistryRequest(Request):
+    def __init__(self, url: str, *, user_agent: str, validate_redirect: Callable[[str], None]):
+        super().__init__(url, headers={"User-Agent": user_agent})
+        self.validate_redirect = validate_redirect
+
+
+class _ValidatedRedirect(HTTPRedirectHandler):
+    def __init__(self, validate: Callable[[str], None]) -> None:
+        self._validate = validate
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            self._validate(newurl)
+        except (PluginRegistryError, ValueError):
+            fp.close()
+            raise
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def urlopen(request: _RegistryRequest, *, timeout: float):
+    return build_opener(_ValidatedRedirect(request.validate_redirect)).open(request, timeout=timeout)
 
 
 @dataclass(frozen=True, slots=True)
@@ -751,18 +774,16 @@ class PluginRegistryClient:
         digest = hashlib.sha256()
         total = 0
         try:
-            request = Request(url, headers={"User-Agent": "FuckClassroom-Plugin-Downloader/1"})
+            request = _RegistryRequest(
+                url, user_agent="FuckClassroom-Plugin-Downloader/1",
+                validate_redirect=self._validate_artifact_redirect,
+            )
             try:
                 response = urlopen(request, timeout=45)
             except (HTTPError, URLError, OSError) as exc:
                 raise PluginRegistryError(f"下载插件失败：{exc}") from exc
             with response:
-                final_url = str(response.geturl())
-                final = urlparse(final_url)
-                if final.scheme != "https" or (final.hostname or "").lower() not in _ARTIFACT_REDIRECT_HOSTS:
-                    raise PluginRegistryError(
-                        f"Artifact 重定向到不受信任的地址：{final_url}"
-                    )
+                self._validate_artifact_redirect(response.geturl())
                 raw_length = response.headers.get("Content-Length")
                 if raw_length:
                     try:
@@ -909,7 +930,9 @@ class PluginRegistryClient:
 
     def _fetch_json(self, url: str, *, progress=None) -> dict[str, object]:
         self._validate_registry_url(url)
-        request = Request(url, headers={"User-Agent": "FuckClassroom-Registry/1"})
+        request = _RegistryRequest(
+            url, user_agent="FuckClassroom-Registry/1", validate_redirect=self._validate_registry_url,
+        )
         for attempt in range(1, REGISTRY_FETCH_ATTEMPTS + 1):
             self._check_cancelled(progress)
             try:
@@ -1000,13 +1023,24 @@ class PluginRegistryClient:
     def _validate_transport(url: str) -> None:
         parsed = urlparse(url)
         host = (parsed.hostname or "").lower()
-        if parsed.username or parsed.password:
+        if parsed.username is not None or parsed.password is not None:
             raise PluginRegistryError("Registry URL 不允许包含认证信息")
         if parsed.scheme == "https":
             return
         if parsed.scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}:
             return
         raise PluginRegistryError("Registry 必须使用 HTTPS；本地开发仅允许 loopback HTTP")
+
+    @staticmethod
+    def _validate_artifact_redirect(url: str) -> None:
+        parsed = urlparse(url)
+        if (
+            parsed.scheme != "https"
+            or (parsed.hostname or "").lower() not in _ARTIFACT_REDIRECT_HOSTS
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise PluginRegistryError(f"Artifact 重定向到不受信任的地址：{url}")
 
     @staticmethod
     def _validate_artifact_url(url: str, filename: str) -> None:
@@ -1016,8 +1050,8 @@ class PluginRegistryClient:
             or (parsed.hostname or "").lower() != "github.com"
             or not _ARTIFACT_PATH_RE.fullmatch(parsed.path)
             or Path(parsed.path).name != filename
-            or parsed.username
-            or parsed.password
+            or parsed.username is not None
+            or parsed.password is not None
         ):
             raise PluginRegistryError("Artifact URL 必须是 GitHub Release HTTPS ZIP")
 

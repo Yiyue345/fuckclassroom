@@ -1,4 +1,4 @@
-# 桌面端开发与打包指南（Phase 1–2）
+# 桌面端开发与打包指南（Phase 0–5）
 
 ## 目录与职责
 
@@ -8,8 +8,10 @@
 | `apps/desktop/src-tauri/` | Rust Tauri Core，负责窗口、托盘、单实例、托管运行时离线引导、Sidecar 启动握手与进程树回收、多插件子 WebView LRU 容器（`plugin_views.rs`），以及 Host Bridge 和 Event Hub。 |
 | `fuckclassroom/` | Python Sidecar，默认入口为 `desktop_runtime.py` + `desktop_api.py` + `desktop_plugin_ui.py`，复用 `core_ui/services.py` 提供 FastAPI 业务接口、插件 UI 托管/Scoped Token、任务与插件管理。Phase 0 原型入口为 `desktop_sidecar.py`。 |
 | `schemas/` & `packages/contracts/` | ADR-05 冻结的 Event v1 / Desktop API v1 / Plugin UI v1 JSON Schema 与零依赖 TypeScript 契约包 `@fuckclassroom/contracts`。 |
+| `packages/ui-kit/` & `packages/plugin-ui-sdk/` | 共享 Vue 组件、主题和插件 UI v1 客户端。 |
+| `plugins-ui/` | 8 个可独立构建和打包的官方 Vue 业务插件。 |
 
-分层和数据所有权见 [Tauri + Vue 迁移 ADR](tauri-vue-migration-adr.md)。
+分层和数据所有权见 [Tauri + Vue 迁移 ADR](tauri-vue-migration-adr.md)。各阶段的验收进度见 [迁移进度](tauri-migration-progress.md)。
 
 ## 本地开发
 
@@ -20,6 +22,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements/core.txt
 corepack install --global pnpm@10.28.2
 corepack pnpm install --frozen-lockfile
+corepack pnpm --filter @fuckclassroom/plugin-ui-sdk run build
 corepack pnpm --dir apps/desktop run tauri dev
 ```
 
@@ -38,22 +41,53 @@ try {
 
 ## 测试
 
+Desktop CI 在 Windows 上分别用 Python 3.12 和 3.13 运行下列桌面后端测试。可以使用对应版本创建本地 `.venv` 复现。
+
 ```powershell
-.\.venv\Scripts\python.exe -m pip install httpx
+.\.venv\Scripts\python.exe -m pip install -r requirements/core.txt httpx
 $desktopTests = @(
-    'tests.test_desktop_runtime'
-    'tests.test_desktop_sidecar_proto'
-    'tests.test_desktop_core_api'
+    'tests.test_desktop_e2e_backend'
+    'tests.test_desktop_media'
     'tests.test_desktop_plugin_ui'
-    'tests.test_plugin_installer_strategy'
-    'tests.test_desktop_bundle_scripts'
+    'tests.test_desktop_runtime'
+    'tests.test_desktop_core_api'
     'tests.test_protocol_schemas'
+    'tests.test_dependency_conflict_defense'
+    'tests.test_playwright_system_browser'
+    'tests.test_registry_compat_matrix'
+    'tests.test_plugin_installer_strategy'
+    'tests.test_classroom_desktop_api'
+    'tests.test_pipeline_desktop_api'
+    'tests.test_attendance_desktop_api'
+    'tests.test_selection_desktop_api'
+    'tests.test_desktop_migration'
+    'tests.test_desktop_migration_api'
+    'tests.test_desktop_benchmark'
+    'tests.test_updater_manifest'
+    'tests.test_desktop_bundle_scripts'
+    'tests.test_desktop_sidecar_proto'
+    'tests.test_desktop_startup_perf'
+    'tests.test_legacy_web_audit'
+    'tests.test_plugin_release_builder'
+    'tests.test_phase0_baseline'
 )
-.\.venv\Scripts\python.exe -m unittest @desktopTests -v
+.\.venv\Scripts\python.exe -B -m unittest @desktopTests -v
+.\.venv\Scripts\python.exe -B scripts/audit_legacy_web_surface.py --require-backend-api-ready
 cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+corepack pnpm --filter @fuckclassroom/contracts run build
+corepack pnpm --filter @fuckclassroom/ui-kit run build
+corepack pnpm --filter @fuckclassroom/ui-kit run test
+corepack pnpm --filter @fuckclassroom/plugin-ui-sdk run build
+corepack pnpm --filter @fuckclassroom/plugin-ui-sdk run test
+npm pack --dry-run ./packages/plugin-ui-sdk
 corepack pnpm --dir apps/desktop run typecheck
 corepack pnpm --dir apps/desktop run build
+.\.venv\Scripts\python.exe -m pip install -r requirements/all.txt httpx
+.\.venv\Scripts\python.exe -B scripts/build_all_plugins.py --version 0.3.0 --out-dir output/plugin-releases --build-ui
+.\.venv\Scripts\python.exe -B -m unittest tests.test_all_plugin_ui_bundles -v
 ```
+
+插件包清单位于 `output/plugin-releases/manifest-index.json`。按清单中的相对路径查找 ZIP、校验和和发布记录。每批产物位于 `batches/<批次 SHA-256>/<plugin_id>/`，构建成功后才切换索引。插件包 E2E 需要先构建全部 8 个 UI，CI 会将测试跳过视为失败。
 
 在 Windows 上单独验证 Job Object 清理可运行 `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --test windows_job_cleanup`。测试先确认 `cmd.exe` 和它启动的 `ping.exe` 都在同一个 Job 中运行，再检查关闭 Job 句柄后两者是否在三秒内退出。
 
@@ -63,12 +97,14 @@ corepack pnpm --dir apps/desktop run build
 
 ```powershell
 uv --version
-python scripts/prepare_desktop_runtime.py
+python -B scripts/prepare_desktop_runtime.py
 corepack pnpm --dir apps/desktop exec tauri build --config src-tauri/tauri.bundle.conf.json
-python scripts/verify_clean_windows_bundle.py
+python -B scripts/verify_clean_windows_bundle.py
 ```
 
-准备脚本将独立 Python、uv、应用 wheel、依赖 wheel 和 `manifest.json` 放到 `apps/desktop/src-tauri/resources/runtime/`。NSIS 安装包输出到 `target/release/bundle/nsis/`。验证脚本在隔离环境里启动 release 宿主，检查核心 venv、运行时版本标记和启动日志，再模拟宿主崩溃并检查 Sidecar 进程是否全部退出。排查验证失败时可以加 `--keep-temp` 保留验证目录。
+准备脚本将独立 Python、uv、应用 wheel、依赖 wheel 和 `manifest.json` 放到 `apps/desktop/src-tauri/resources/runtime/`。运行时标记包含每个 wheel 的文件名和 SHA-256，替换依赖 wheel 后应重新暂存运行时。NSIS 安装包输出到 `target/release/bundle/nsis/`。
+
+验证脚本在隔离环境里启动 release 宿主，检查核心 venv、运行时标记和启动日志，再模拟宿主崩溃并检查 Sidecar 进程是否全部退出。CI 从 NSIS 安装包解出应用并运行 `python -B scripts/verify_clean_windows_bundle.py --strict-bundle --exe <解包目录>/fuckclassroom-desktop.exe`，要求可执行文件旁自带完整运行时。默认的本地开发模式允许在缺少随包运行时清单时从暂存目录补齐。排查验证失败时可以加 `--keep-temp` 保留验证目录。
 
 在干净的 Windows x64 虚拟机里补做安装验收。虚拟机应有 WebView2 Runtime，并使用未安装系统 Python、没有旧版应用数据的用户环境。
 
@@ -76,7 +112,32 @@ python scripts/verify_clean_windows_bundle.py
 2. 退出并再次启动。确认应用复用已创建的 `environments/core`，Sidecar 正常就绪。
 3. 在任务管理器中只结束桌面宿主进程，确认它启动的 Python 解释器和子 Worker 随之退出。
 
-Desktop CI 在推送 `v0.3.*` 标签，或手动运行并勾选 `build_installer` 时构建安装包。验证通过后可在该次运行的 Artifacts 中下载 `fuckclassroom-windows-x64-nsis`。
+### 签名与 Release 资产
+
+Desktop CI 在推送 `v0.3.*` 标签，或手动运行并勾选 `build_installer` 时构建安装包。手动构建可以用于无签名测试。标签构建在暂存运行时之前校验签名配置及标签与 `fuckclassroom.__version__` 的对应关系，例如 `v0.3.0-alpha.1` 对应 Python 版本 `0.3.0a1`。
+
+在仓库的 **Settings → Secrets and variables → Actions** 配置以下值。
+
+| 名称 | GitHub 配置 | 用途 |
+| --- | --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | Secret，必填 | Tauri Ed25519 签名私钥。 |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Secret，按需 | 签名私钥的密码。 |
+| `TAURI_UPDATER_PUBLIC_KEY` | Variable，必填 | 内置在桌面应用中的对应验签公钥。 |
+| `TAURI_UPDATER_ENDPOINT` | Variable，可选 | 更新清单 HTTPS 地址，默认指向仓库的 `releases/latest/download/latest.json`。 |
+
+1. 从成功的标签工作流下载 `fuckclassroom-windows-x64-nsis` 和 `fuckclassroom-windows-x64-updater`。
+2. 把其中的 `*-setup.exe`、对应的 `*-setup.exe.sig` 和 `latest.json` 上传到同一标签的 GitHub Release 资产。保留安装包文件名，使其与 `latest.json` 里的下载地址一致。
+3. 发布 Release，确认更新地址能获取该清单及其指向的安装包。使用默认地址时，GitHub 的 Latest Release 必须指向本次发布。
+
+### 性能基准
+
+```powershell
+.\.venv\Scripts\python.exe -B scripts/desktop_benchmark.py --mode desktop `
+    --desktop-exe target/release/fuckclassroom-desktop.exe `
+    --json-out desktop-benchmark.json --markdown-out desktop-benchmark.md --fail-on-gate
+```
+
+该命令测量 Tauri、WebView2 和 Sidecar 的整棵进程树。`--fail-on-gate` 会在报告写入后因门禁 FAIL 返回退出码 `2`。CI 的 Sidecar 观测保留默认退出行为，性能判定写入报告，测量错误仍返回非零。
 
 ## 托管目录与排障
 

@@ -33,7 +33,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__
 from .core.config import AppConfig
-from .core.tasks import TaskManager, TaskProgressReporter
+from .core.tasks import TaskProgressReporter
 
 if TYPE_CHECKING:
     from .desktop_plugin_ui import DesktopPluginUi
@@ -255,12 +255,32 @@ class _DesktopBoundary:
             if is_media_sign:
                 plugin_id = self._plugin_ui.scoped_plugin_id(token)
                 if plugin_id is not None:
-                    scoped = {**scope, "state": {**scope.get("state", {}), "desktop_scoped_plugin_id": plugin_id}}
-                    await self._media_app(scoped, receive, send)
+                    await self._sign_plugin_media(scope, receive, send, token, plugin_id)
                     return
             if await self._plugin_ui.serve_scoped_api(scope, receive, send, token):
                 return
         await self._reject(scope, receive, send, 403, "Invalid bearer token")
+
+    async def _sign_plugin_media(
+        self, scope: Scope, receive: Receive, send: Send, token: str, plugin_id: str,
+    ) -> None:
+        from .desktop_api import _generation_state
+        from .desktop_plugin_ui import _discover
+
+        try:
+            async with _generation_state(self._reloadable) as state:
+                if self._plugin_ui.scoped_plugin_id(token) != plugin_id:
+                    raise HTTPException(403, "Invalid bearer token")
+                ui = _discover(state).get(plugin_id)
+                capabilities = ui.spec.get("page", {}).get("media_capabilities", ()) if ui else ()
+                scoped = {**scope, "state": {
+                    **scope.get("state", {}),
+                    "desktop_scoped_plugin_id": plugin_id,
+                    "desktop_media_capabilities": frozenset(capabilities),
+                }}
+                await self._media_app(scoped, receive, send)
+        except HTTPException as exc:
+            await self._reject(scope, receive, send, exc.status_code, exc.detail)
 
     @staticmethod
     async def _reject(
@@ -316,6 +336,29 @@ def _installer_info(config: AppConfig) -> dict[str, object]:
     }
 
 
+def _scheduler_activities(services) -> list[dict[str, str]]:
+    activities = []
+    for service_key, kind, status, label in (
+        ("auto_selection", "course_selection", "attempting", "正在提交选课"),
+        ("lab_waitlist", "lab_selection", "submitting", "正在提交实验候补"),
+    ):
+        try:
+            service = services.get(service_key)
+            list_jobs = getattr(service, "list_jobs", None)
+            if list_jobs is None:
+                continue
+            for job in list_jobs():
+                if isinstance(job, dict) and job.get("status") == status and job.get("id"):
+                    activities.append({
+                        "id": f"{kind}:{job['id']}", "kind": kind, "status": "running", "label": label,
+                    })
+        except KeyError:
+            continue
+        except Exception:
+            logger.warning("Could not read desktop background activities from %s", service_key, exc_info=True)
+    return activities
+
+
 def create_desktop_runtime_app(
     config: AppConfig | None = None,
     *,
@@ -326,7 +369,7 @@ def create_desktop_runtime_app(
 ) -> ASGIApp:
     from platform import python_version
 
-    from .desktop_api import build_desktop_api_router
+    from .desktop_api import DesktopTaskManager, _active_migration, build_desktop_api_router
     from .desktop_plugin_ui import DesktopPluginUi
     from .web.reloadable import create_reloadable_app
 
@@ -336,7 +379,8 @@ def create_desktop_runtime_app(
     session_id = session_id or str(uuid4())
     started_at = time.monotonic()
     publisher = HostBridgePublisher(session_id, host_bridge_url, host_bridge_token)
-    tasks = TaskManager()
+    tasks = DesktopTaskManager()
+    rollback_active = asyncio.Event()
 
     def on_reloaded(generation: int, last_error: str) -> None:
         plugin_ui.invalidate(generation)
@@ -349,7 +393,7 @@ def create_desktop_runtime_app(
     reloadable = create_reloadable_app(
         app_config, headless=True, shared_task_manager=tasks, on_reloaded=on_reloaded,
     )
-    desktop_api = build_desktop_api_router(reloadable)
+    desktop_api = build_desktop_api_router(reloadable, rollback_active=rollback_active)
     plugin_ui = DesktopPluginUi(reloadable, desktop_api)
     app = FastAPI(title="FuckClassroom Desktop", docs_url=None, redoc_url=None, openapi_url=None)
     runtime_identity = {
@@ -391,7 +435,24 @@ def create_desktop_runtime_app(
 
     @app.get("/api/v1/tasks")
     async def list_tasks():
-        return JSONResponse({"tasks": [asdict(state) for state in tasks.list_for_overview()]})
+        generation = reloadable._current
+        runtime = getattr(generation.app.state, "plugin_runtime", None) if generation is not None else None
+        services = getattr(runtime, "services", None)
+        activities = await asyncio.to_thread(_scheduler_activities, services) if services is not None else []
+        migration = _active_migration(tasks.named_tasks)
+        if migration is not None:
+            activities.append({
+                "id": migration["id"], "kind": "migration", "status": "running", "label": migration["title"],
+            })
+        if rollback_active.is_set():
+            activities.append({
+                "id": "migration-rollback", "kind": "migration_rollback",
+                "status": "running", "label": "正在回滚桌面数据",
+            })
+        return JSONResponse({
+            "tasks": [asdict(state) for state in tasks.list_for_overview()],
+            "background_activities": activities,
+        })
 
     @app.post("/api/v1/tasks/{task_id}/cancel")
     async def cancel_task(task_id: str):

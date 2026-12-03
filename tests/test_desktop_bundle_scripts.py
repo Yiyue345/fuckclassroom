@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import base64
+from contextlib import redirect_stderr, redirect_stdout
 import csv
 from email import message_from_string
 import hashlib
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
@@ -69,6 +72,23 @@ class AppWheelTests(unittest.TestCase):
             self.assertEqual(prepare.build_app_wheel(package, wheelhouse).read_bytes(), original)
 
 
+class ReleaseVersionTests(unittest.TestCase):
+    def test_tag_matches_pep440_version_used_by_the_wheel(self):
+        with tempfile.TemporaryDirectory() as temp:
+            package = make_package(Path(temp))
+            init = package / "__init__.py"
+            init.write_text('__version__ = "0.3.0a1"\n', encoding="utf-8")
+            self.assertEqual(prepare.check_release_tag("v0.3.0-alpha.1", package), "0.3.0-alpha.1")
+            with self.assertRaisesRegex(ValueError, r"v0\.3\.0.*fuckclassroom\.__version__.*0\.3\.0a1"):
+                prepare.check_release_tag("v0.3.0", package)
+            with self.assertRaisesRegex(ValueError, "SemVer"):
+                prepare.check_release_tag("v0.3.0a1", package)
+            with self.assertRaisesRegex(ValueError, "PEP 440"):
+                prepare.check_release_tag("v0.3.0-preview-build", package)
+            init.write_text('__version__ = "0.3.0"\n', encoding="utf-8")
+            self.assertEqual(prepare.check_release_tag("v0.3.0", package), "0.3.0")
+
+
 class StagedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -117,8 +137,58 @@ class StagedRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stamp mismatch"):
             prepare.verify_staged_runtime(self.runtime)
 
+    def test_replaced_dependency_wheel_invalidates_stamp_without_requirements_change(self):
+        dependency = self.wheelhouse / "fastapi-0.115.0-py3-none-any.whl"
+        dependency.write_bytes(b"original dependency")
+        requirements = self.requirements.read_bytes()
+        args = ("1.2b3+win.1", self.requirements, self.wheel, self.uv, "Python 3.12.10")
+        self.manifest["stamp"] = prepare.runtime_stamp(*args)
+        self.manifest_path.write_text(json.dumps(self.manifest), encoding="utf-8")
+        self.assertEqual(prepare.verify_staged_runtime(self.runtime), self.manifest)
+
+        dependency.write_bytes(b"replaced dependency")
+        self.assertEqual(self.requirements.read_bytes(), requirements)
+        self.assertNotEqual(prepare.runtime_stamp(*args), self.manifest["stamp"])
+        with self.assertRaisesRegex(ValueError, "stamp mismatch"):
+            prepare.verify_staged_runtime(self.runtime)
+
 
 class CleanBundleTests(unittest.TestCase):
+    def test_strict_bundle_flag_rejects_missing_adjacent_runtime_without_backfill(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            exe = root / verify.EXE_NAME
+            exe.touch()
+            source = root / "source-runtime"
+            source.mkdir()
+            (source / "manifest.json").write_text('{"stamp": "source"}', encoding="utf-8")
+            work = root / "work"
+            work.mkdir()
+            staged, manifest = verify.stage_executable(exe, source, work)
+            self.assertEqual(staged, work / "installed" / exe.name)
+            self.assertEqual(manifest["stamp"], "source")
+
+            stdout, stderr = StringIO(), StringIO()
+            with (patch.object(verify, "os", SimpleNamespace(name="nt")),
+                  patch.object(verify.shutil, "copytree") as copy_runtime,
+                  redirect_stdout(stdout), redirect_stderr(stderr)):
+                exit_code = verify.main(["--strict-bundle", "--exe", str(exe), "--runtime-dir", str(source)])
+            self.assertEqual(exit_code, 1)
+            self.assertFalse(json.loads(stdout.getvalue())["passed"])
+            self.assertIn("Strict bundle mode requires an adjacent", stderr.getvalue())
+            copy_runtime.assert_not_called()
+
+    def test_strict_bundle_rejects_incomplete_adjacent_runtime(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            adjacent = root / "resources/runtime"
+            adjacent.mkdir(parents=True)
+            (adjacent / "manifest.json").write_text(json.dumps({
+                **prepare.RUNTIME_PATHS, "app_wheel": "fuckclassroom-0.3.0-py3-none-any.whl", "stamp": "bundled",
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"strict bundle mode: .*python\.exe"):
+                verify.stage_executable(root / verify.EXE_NAME, root / "source", root, strict_bundle=True)
+
     def test_environment_whitelists_only_windows_vars_and_bundle_settings(self):
         app_root = Path("test-app")
         env = verify.build_clean_environment(app_root, {

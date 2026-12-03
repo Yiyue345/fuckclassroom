@@ -411,6 +411,8 @@ fn emit_status(app: &AppHandle, status: &UpdaterStatus) -> UpdaterStatus {
 #[derive(Deserialize)]
 struct TaskList {
     tasks: Vec<TaskStatus>,
+    #[serde(default)]
+    background_activities: Vec<TaskStatus>,
 }
 
 #[derive(Deserialize)]
@@ -422,6 +424,7 @@ impl TaskList {
     fn has_unfinished_tasks(&self) -> bool {
         self.tasks
             .iter()
+            .chain(&self.background_activities)
             .any(|task| !matches!(task.status.as_str(), "succeeded" | "failed" | "cancelled"))
     }
 }
@@ -648,5 +651,23 @@ mod tests {
             assert!(active.has_unfinished_tasks());
         }
         assert!(serde_json::from_value::<TaskList>(json!({ "tasks": [{}] })).is_err());
+    }
+
+    #[test]
+    fn running_background_activity_blocks_non_forced_install() {
+        let tasks: TaskList = serde_json::from_value(json!({
+            "tasks": [],
+            "background_activities": [{ "status": "running" }]
+        }))
+        .unwrap();
+        assert!(tasks.has_unfinished_tasks());
+        let manager = downloaded();
+        assert_eq!(
+            manager.install_guard(Some(tasks.has_unfinished_tasks()), false),
+            Err(ACTIVE_TASKS.into())
+        );
+        assert!(manager
+            .install_guard(Some(tasks.has_unfinished_tasks()), true)
+            .is_ok());
     }
 }

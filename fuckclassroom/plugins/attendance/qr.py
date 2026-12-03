@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import threading
 from urllib.parse import urljoin
 
 from fastapi import APIRouter, HTTPException
 
+from ...auth.credentials import CredentialStoreError
 from ...classroom import ClassroomClient, ClassroomClientError
 from .ketangpai import (
     KetangpaiAuthenticationError,
@@ -30,6 +32,47 @@ _SIGN_MESSAGES = {
     "unknown_student": "当前账号不是本课程学生",
     "failed": "签到失败，请稍后重试",
 }
+
+
+class QrSignInCache:
+    def __init__(self) -> None:
+        self._locks = {platform: threading.Lock() for platform in ("changke", "ketangpai")}
+        self._sessions = {platform: "" for platform in self._locks}
+        self._successes = {platform: {} for platform in self._locks}
+
+    def invalidate(self, platform: str) -> None:
+        with self._locks[platform]:
+            self._sessions[platform] = ""
+            self._successes[platform].clear()
+
+    def sign(self, platform, read_identity, target, submit):
+        with self._locks[platform]:
+            identity = read_identity()
+            cache = self._successes[platform]
+            if identity != self._sessions[platform]:
+                cache.clear()
+                self._sessions[platform] = identity
+            key = (platform, identity, target)
+            if key in cache:
+                return dict(cache[key])
+            result = submit()
+            if identity and target and result["success"] and identity == read_identity():
+                cache[key] = dict(result)
+            return result
+
+
+def _ketangpai_identity(client: KetangpaiClient) -> str:
+    try:
+        credentials = client.store.load()
+    except CredentialStoreError:
+        return ""
+    if credentials is None:
+        return ""
+    return _session_digest(f"{credentials.account}\0{credentials.token}")
+
+
+def _session_digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest() if value else ""
 
 
 def submit_changke_qr(
@@ -133,6 +176,7 @@ def register_qr_assistant_routes(
     ketangpai_client: KetangpaiClient | None = None,
     scanner: WxScanService | None = None,
     desktop_prefix: str = "",
+    sign_in_cache: QrSignInCache | None = None,
 ) -> None:
     app_config = config or AppConfig()
     classroom_client = classroom_client or ClassroomClient(app_config)
@@ -140,8 +184,12 @@ def register_qr_assistant_routes(
         KetangpaiCredentialStore(app_config.data_dir / "account" / "ketangpai.json")
     )
     scanner = scanner or WxScanService(app_config)
-    successful_rollcalls: dict[str, dict[str, object]] = {}
-    successful_rollcalls_lock = threading.Lock()
+    sign_in_cache = sign_in_cache or QrSignInCache()
+    # The classroom service may be an IPC proxy. Read the saved session locally.
+    classroom_session = ClassroomClient(app_config)
+
+    def changke_identity() -> str:
+        return _session_digest(classroom_session._stored_changke_session())
 
     @app.post("/api/courses/{course_id}/lessons/{lesson_id}/live/ppt/{slide_id}/qr")
     def scan_live_ppt_qr(course_id: str, lesson_id: str, slide_id: int) -> dict[str, object]:
@@ -178,28 +226,15 @@ def register_qr_assistant_routes(
             if match["platform"] == "changke":
                 fields = match["fields"] if isinstance(match["fields"], dict) else {}
                 rollcall_id = str(fields.get("rollcallId") or "")
-                with successful_rollcalls_lock:
-                    cached_sign = successful_rollcalls.get(rollcall_id)
-                sign = dict(cached_sign) if cached_sign else submit_changke_qr(
-                    classroom_client,
-                    fields,
+                match["sign"] = sign_in_cache.sign(
+                    "changke", changke_identity, rollcall_id,
+                    lambda: submit_changke_qr(classroom_client, fields),
                 )
-                match["sign"] = sign
-                if rollcall_id and sign["success"]:
-                    with successful_rollcalls_lock:
-                        successful_rollcalls[rollcall_id] = dict(sign)
             elif match["platform"] == "ketangpai":
-                raw_key = f"ketangpai:{raw}"
-                with successful_rollcalls_lock:
-                    cached_sign = successful_rollcalls.get(raw_key)
-                sign = dict(cached_sign) if cached_sign else submit_ketangpai_qr(
-                    ketangpai_client,
-                    raw,
+                match["sign"] = sign_in_cache.sign(
+                    "ketangpai", lambda: _ketangpai_identity(ketangpai_client), _session_digest(raw),
+                    lambda: submit_ketangpai_qr(ketangpai_client, raw),
                 )
-                match["sign"] = sign
-                if sign["success"]:
-                    with successful_rollcalls_lock:
-                        successful_rollcalls[raw_key] = dict(sign)
             matches.append(match)
         return {
             "slide_id": slide.id,

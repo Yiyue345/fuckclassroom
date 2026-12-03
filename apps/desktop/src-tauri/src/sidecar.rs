@@ -430,11 +430,48 @@ impl Process {
 impl Drop for Process {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]
-        if matches!(self.0.try_wait(), Ok(None)) {
-            // The process group was created at spawn and covers future workers.
+        {
+            // Workers can outlive their group leader.
             unsafe { libc::kill(-(self.0.id() as libc::pid_t), libc::SIGKILL) };
         }
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drop_kills_workers_after_the_group_leader_exits() {
+        use std::io::BufRead;
+
+        let mut process = Process::spawn(
+            Path::new("/bin/sh"),
+            &["-c".into(), "sleep 30 & echo ready >&2".into()],
+            Path::new("/"),
+            &[],
+            None,
+        )
+        .unwrap();
+        let pid = process.0.id() as libc::pid_t;
+        assert!(process.0.wait().unwrap().success());
+        let mut stderr = std::io::BufReader::new(process.take_stderr().unwrap());
+        let mut ready = String::new();
+        stderr.read_line(&mut ready).unwrap();
+        assert_eq!(ready.trim(), "ready");
+
+        drop(process);
+        let (send, receive) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let _ = send.send(stderr.read_to_end(&mut Vec::new()));
+        });
+        let result = receive.recv_timeout(Duration::from_secs(3));
+        if result.is_err() {
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+        }
+        reader.join().unwrap();
+        assert_eq!(result.unwrap().unwrap(), 0);
     }
 }

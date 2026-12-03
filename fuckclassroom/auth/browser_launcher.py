@@ -39,9 +39,13 @@ def detect_system_chromium_browser() -> tuple[str, Path] | None:
     return None
 
 
-def resolve_browser_channel(preference: str | None = None) -> str | None:
+def _browser_preference(preference: str | None) -> str:
     choice = (preference if preference is not None else os.getenv("FC_BROWSER_CHANNEL", "auto"))
-    choice = choice.strip().lower()
+    return choice.strip().lower()
+
+
+def resolve_browser_channel(preference: str | None = None) -> str | None:
+    choice = _browser_preference(preference)
     if choice in {"msedge", "chrome"}:
         return choice
     if choice == "auto" and (detected := detect_system_chromium_browser()) is not None:
@@ -49,16 +53,28 @@ def resolve_browser_channel(preference: str | None = None) -> str | None:
     return None
 
 
+def _browser_channel_candidates(preference: str | None) -> tuple[str | None, ...]:
+    choice = _browser_preference(preference)
+    if choice not in {"auto", "msedge", "chrome"}:
+        return (None,)
+    detected = detect_system_chromium_browser()
+    candidates = [choice] if choice != "auto" else []
+    if detected is not None and detected[0] not in candidates:
+        candidates.append(detected[0])
+    return (*candidates, None)
+
+
 def launch_chromium(
     playwright_or_chromium: Any, *, headless: bool,
     browser_preference: str | None = None, **kwargs: Any,
 ) -> Any:
     chromium = getattr(playwright_or_chromium, "chromium", playwright_or_chromium)
-    channel = resolve_browser_channel(browser_preference)
-    if channel is not None:
+    for channel in _browser_channel_candidates(browser_preference):
+        if channel is None:
+            break
         try:
             return chromium.launch(channel=channel, headless=headless, **kwargs)
         except Exception:
             # System browsers may be unavailable to Playwright despite detection.
-            return chromium.launch(headless=headless, **kwargs)
+            continue
     return chromium.launch(headless=headless, **kwargs)

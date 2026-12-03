@@ -194,6 +194,34 @@ class AttendanceDesktopApiTests(unittest.TestCase):
         self.assertEqual(legacy.json()["matches"][0]["raw"], raw)
         self.upstream.assert_called_once()
 
+    def test_qr_success_is_not_reused_after_switching_accounts(self):
+        raw = "https://www.ketangpai.com/sign/scan?ticketid=one&expire=e1&sign=qr"
+        self.classroom.list_live_ppt_slides.return_value = [
+            SimpleNamespace(id=2, image_url="https://example.test/slide", created_at=123),
+        ]
+        self.classroom.download_live_ppt_image.return_value = (b"image", "image/png")
+        self.upstream.return_value = {"status": 1, "data": {"state": 8}}
+        scanner = self.services.get("qr_scanner")
+        scan_url = PREFIX + "/live/c/l/ppt/2/qr"
+
+        self.ketangpai.store.save(ACCOUNT, TOKEN)
+        with patch.object(scanner, "scan_image", return_value=[raw]):
+            self.assertTrue(self.client.post(scan_url).json()["matches"][0]["sign"]["success"])
+            self.assertTrue(self.client.post(scan_url).json()["matches"][0]["sign"]["success"])
+            with patch.object(self.ketangpai, "_login", return_value="account-b-token"):
+                response = self.client.post(
+                    PREFIX + "/ketangpai/login",
+                    json={"account": "other@example.edu", "password": PASSWORD},
+                )
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(self.client.post(scan_url).json()["matches"][0]["sign"]["success"])
+            self.assertTrue(self.client.post(scan_url).json()["matches"][0]["sign"]["success"])
+            self.assertEqual(self.client.post(PREFIX + "/ketangpai/logout").status_code, 200)
+            self.assertEqual(self.client.post(scan_url).json()["matches"][0]["sign"]["state"], "login_required")
+
+        self.assertEqual([call.kwargs["token"] for call in self.upstream.call_args_list],
+                         [TOKEN, "account-b-token"])
+
     def test_rpc_status_and_verify_use_the_same_public_session(self):
         self.ketangpai.store.save(ACCOUNT, TOKEN, password=PASSWORD)
         self.upstream.return_value = {"status": 1, "data": {"uid": "1"}}

@@ -15,6 +15,8 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from fuckclassroom.core.config import AppConfig
+from fuckclassroom.core.plugins import PLUGIN_API_VERSION
+from fuckclassroom.core.settings import SettingsStore
 from fuckclassroom.desktop_migration import BACKUP_PREFIX, RECEIPT_NAME, DesktopDataMigrator
 from fuckclassroom.desktop_runtime import create_desktop_runtime_app
 
@@ -172,6 +174,8 @@ class DesktopMigrationApiTests(unittest.TestCase):
                 task_id = started["task"]["id"]
                 status = self.request("GET", "/status")
                 self.assertEqual(status["active_task"]["id"], task_id)
+                activities = self.client.get("/api/v1/tasks", headers=AUTH).json()["background_activities"]
+                self.assertIn(task_id, {activity["id"] for activity in activities})
                 duplicate = self.run_migration()
                 self.assertTrue(duplicate["already_running"])
                 self.assertEqual(duplicate["task"]["id"], task_id)
@@ -204,10 +208,117 @@ class DesktopMigrationApiTests(unittest.TestCase):
                     next_run = executor.submit(self.run_migration)
                     self.assertFalse(next_run.done())
                     self.assertIsNone(self.request("GET", "/status")["active_task"])
+                    activities = self.client.get("/api/v1/tasks", headers=AUTH).json()["background_activities"]
+                    self.assertIn("migration_rollback", {activity["kind"] for activity in activities})
                 finally:
                     release.set()
                 self.assertEqual(previous.result(timeout=5)["result"]["rolled_back_files"], 1)
                 self.wait_for_task(next_run.result(timeout=5)["task"]["id"])
+
+    def test_migration_waits_for_in_flight_settings_save(self):
+        legacy = {"ai_model": "legacy-model", "ocr_cache_enabled": True}
+        self.write(self.source, "settings.json", json.dumps(legacy).encode())
+        self.write(self.config.data_dir, "settings.json", b'{"ai_model": "local-model"}')
+        entered, release, preflight = threading.Event(), threading.Event(), threading.Event()
+        load = SettingsStore.load
+        plan = DesktopDataMigrator.plan
+
+        def blocked_load(store):
+            snapshot = load(store)
+            if not entered.is_set():
+                entered.set()
+                if not release.wait(10):
+                    raise TimeoutError("Test did not release the settings save")
+            return snapshot
+
+        def observed_plan(migrator):
+            preflight.set()
+            return plan(migrator)
+
+        with (
+            ThreadPoolExecutor(max_workers=2) as executor,
+            patch.object(SettingsStore, "load", autospec=True, side_effect=blocked_load),
+            patch.object(DesktopDataMigrator, "plan", autospec=True, side_effect=observed_plan),
+        ):
+            save = executor.submit(self.client.put, "/api/v1/settings", headers=AUTH,
+                                   json={"ocr_cache_enabled": False})
+            try:
+                self.assertTrue(entered.wait(5))
+                run = executor.submit(self.run_migration, overwrite=True)
+                self.assertFalse(preflight.wait(0.25), "Migration started while settings were being saved")
+            finally:
+                release.set()
+            self.assertEqual(save.result(timeout=5).status_code, 200)
+            self.wait_for_task(run.result(timeout=5)["task"]["id"])
+        self.assertEqual(json.loads((self.config.data_dir / "settings.json").read_bytes()), legacy)
+
+    def test_plugin_list_preserves_migrated_state_and_runtime_reloads_after_each_change(self):
+        with patch.dict("os.environ") as environment:
+            environment.pop("FUCKCLASSROOM_PLUGINS")
+            self.client = self.start(self.config)
+            state = b'{"selected": ["core_ui", "incompatible_legacy", "future_demo", "ready_demo"]}\n'
+            self.write(self.source, "plugin_state.json", state)
+            for root, plugin_id, api_version in (
+                (self.config.plugins_dir, "future_demo", PLUGIN_API_VERSION + 1),
+                (self.source / "plugins", "ready_demo", PLUGIN_API_VERSION),
+                (self.source / "plugins", "incompatible_legacy", PLUGIN_API_VERSION + 1),
+            ):
+                self.write(root / plugin_id, "plugin.json", json.dumps({
+                    "id": plugin_id, "name": plugin_id, "version": "1.0.0", "entry": "plugin.py",
+                    "api_version": api_version, "ui_modes": ["desktop"],
+                }).encode())
+                self.write(root / plugin_id, "plugin.py", (
+                    "from fuckclassroom.core.plugins import PluginSpec\n"
+                    "def build_plugin():\n"
+                    f"    return PluginSpec(id={plugin_id!r}, name={plugin_id!r})\n"
+                ).encode())
+            generation_url = "/api/v1/health"
+            before = self.client.get(generation_url, headers=AUTH).json()["runtime_generation"]
+            self.wait_for_task(self.run_migration()["task"]["id"])
+            plugins = self.client.get("/api/v1/plugins", headers=AUTH)
+            self.assertEqual(plugins.status_code, 200, plugins.text)
+            rows = {row["id"]: row for row in plugins.json()["status_rows"]}
+            self.assertTrue(rows["ready_demo"]["current_enabled"])
+            self.assertNotIn("incompatible_legacy", rows)
+            self.assertFalse(rows["future_demo"]["desired_enabled"])
+            self.assertEqual(self.client.get(generation_url, headers=AUTH).json()["runtime_generation"], before + 1)
+            migrated = self.config.data_dir / "plugin_state.json"
+            self.assertEqual(migrated.read_bytes(), state)
+            self.request("POST", "/rollback")
+            plugins = self.client.get("/api/v1/plugins", headers=AUTH)
+            self.assertEqual(plugins.status_code, 200)
+            self.assertNotIn("ready_demo", {row["id"] for row in plugins.json()["status_rows"]})
+            self.assertEqual(self.client.get(generation_url, headers=AUTH).json()["runtime_generation"], before + 2)
+            self.assertFalse(migrated.exists())
+
+    def test_running_migration_rejects_task_cancellation_through_both_routes(self):
+        from fuckclassroom import desktop_migration
+
+        self.write(self.source, "settings.json", b'{"ai_model": "legacy-model"}')
+        entered, release = threading.Event(), threading.Event()
+        atomic_json = desktop_migration._atomic_json
+
+        def blocked_commit(path, receipt):
+            if receipt["state"] == "complete":
+                entered.set()
+                if not release.wait(10):
+                    raise TimeoutError("Test did not release the migration commit")
+            return atomic_json(path, receipt)
+
+        with patch.object(desktop_migration, "_atomic_json", side_effect=blocked_commit):
+            task_id = self.run_migration()["task"]["id"]
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(json.loads(self.receipt.read_bytes())["state"], "in_progress")
+                for prefix in ("/api/v1/tasks", "/api/tasks"):
+                    response = self.client.post(f"{prefix}/{task_id}/cancel", headers=AUTH)
+                    self.assertEqual(response.status_code, 409, response.text)
+                response = self.client.put("/api/v1/settings", headers=AUTH, json={"ai_model": "local"})
+                self.assertEqual(response.status_code, 409, response.text)
+            finally:
+                release.set()
+            self.wait_for_task(task_id)
+        self.assertEqual(json.loads(self.receipt.read_bytes())["state"], "complete")
 
     def test_rollback_rejects_outside_and_unrelated_receipts(self):
         outside = self.write(self.target, RECEIPT_NAME, b"{}")

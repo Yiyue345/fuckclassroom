@@ -94,8 +94,19 @@ export const useUpdaterStore = defineStore('updater', () => {
         initialized.value = true
         initPromise = null
       }
+      if (isConfigured.value && status.value.state === 'idle') {
+        void runBackgroundUpdateCheck()
+      }
     })()
     return initPromise
+  }
+
+  async function runBackgroundUpdateCheck() {
+    if (busy.value || !isConfigured.value) return
+    const checked = await checkForUpdates({ silent: true })
+    if (checked.state === 'available') {
+      await downloadUpdate({ silent: true })
+    }
   }
 
   function dispose() {
@@ -154,22 +165,28 @@ export const useUpdaterStore = defineStore('updater', () => {
     }
   }
 
-  async function downloadUpdate(): Promise<UpdaterStatus> {
+  async function downloadUpdate(options?: { silent?: boolean }): Promise<UpdaterStatus> {
     await init()
     if (!isConfigured.value) return status.value
     busy.value = true
-    bannerDismissed.value = false
+    if (!options?.silent) {
+      bannerDismissed.value = false
+    }
     try {
       const next = await invoke<UpdaterStatus>('download_app_update')
       applyStatus(next)
-      if (next.state === 'downloaded' && next.availableVersion) {
-        runtime.pushToast(`v${next.availableVersion} 下载并校验签名完成，可点击重启安装`, 'success', 4800)
-      } else if (next.state === 'error' && next.error) {
-        runtime.pushToast(next.error, 'error', 5200)
+      if (!options?.silent) {
+        if (next.state === 'downloaded' && next.availableVersion) {
+          runtime.pushToast(`v${next.availableVersion} 下载并校验签名完成，可点击重启安装`, 'success', 4800)
+        } else if (next.state === 'error' && next.error) {
+          runtime.pushToast(next.error, 'error', 5200)
+        }
       }
       return next
     } catch (error) {
-      runtime.pushToast(`下载更新失败：${errorText(error)}`, 'error', 5000)
+      if (!options?.silent) {
+        runtime.pushToast(`下载更新失败：${errorText(error)}`, 'error', 5000)
+      }
       return status.value
     } finally {
       busy.value = false

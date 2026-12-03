@@ -8,8 +8,8 @@
 > - `0.2.0` 性能基线：[`docs/phase0-baseline.md`](phase0-baseline.md)
 
 - **当前开发分支**：`tauri-migration`（远端：`origin/tauri-migration`）
-- **当前阶段**：**Phase 0–4 全栈开发（Rust Core、Python 生产 Sidecar、8 个业务插件后端 API + 独立 Vue 3 UI、`@fuckclassroom/ui-kit`、`@fuckclassroom/plugin-ui-sdk` v1、AppShell 多插件宿主、Ed25519 更新器、数据迁移与 CI）已全部落地并通过 641 Python / 31 Rust / 10 JS-TS 端到端全绿验收**；剩余项为 **Phase 5 真机验收、旧 `templates/` & `static/` 统一下线与 `0.3.0` 正式发版**
-- **最近更新时间**：`2026-12-02`
+- **当前阶段**：Phase 0–4 开发已落地。Phase 5 已完成 Windows x64 NSIS 构建与解包隔离验证，实测性能门禁为 FAIL。待完成桌面交互验收、旧 Web 资源下线、性能复测及 `0.3.0` 签名发布。
+- **最近更新时间**：`2026-12-03`
 - **协作分工约定**：
   - **架构约束、方向把控、全部前端/UI 设计与实现、代码审查与验收**：Antigravity 主导
   - **Python 后端运行时、Rust 基础设施、打包脚本、性能优化与全仓测试**：结合 Codex CLI（`gpt-6.2-sol high` / `xhigh`）并行实现与质检
@@ -25,7 +25,7 @@
 | **Phase 2** | 通用宿主界面（`core_ui`）与协议冻结 | ✅ 已完成 | Vue 3 完整 AppShell（概览/插件市场/任务中心/声明式设置/账户/验证码弹窗）、三套 v1 JSON Schema 与 `@fuckclassroom/contracts`（`fb84d14`） |
 | **Phase 3** | 独立插件 UI 体系与首个业务切片（`classroom`） | ✅ 已完成 | Rust 多插件子 WebView LRU 容器 + 原生弹出菜单 + HMAC Range 媒体流 + 插件 UI Host/L1 RPC + `@fuckclassroom/ui-kit` + `@fuckclassroom/plugin-ui-sdk` v1 + AppShell 多插件宿主视图 + Registry 双向矩阵 + `classroom` 独立 Vue UI 与发布打包闭环 |
 | **Phase 4** | 全量业务插件迁移 + 共享依赖冲突防线 | ✅ 开发完成，待下线旧模板 | 全部 8 个业务插件后端 API/RPC + 标准 `plugin.json` + 独立零 CDN Vue 3 UI 均已落地，并通过一键打包与真实 Sidecar 端到端加载验证；联合依赖冲突防线与 Playwright 系统浏览器优先已上线；待实机桌面联调确认后统一下线旧 `templates/` 与 `static/` |
-| **Phase 5** | `0.3.0` 正式发布验收 | 🚧 工程就绪，待真机验收 | Rust Ed25519 更新器前后端（后台下载 + 任务门禁确认安装）与 `latest.json` 生成器、`0.2.0 → 0.3.0` 无损迁移前后端、Sidecar 冷启动/内存优化（冷启动 `-28.7%` 至 `521ms`、空闲工作集 `63.2 MiB`、空闲 CPU `0.00%`）及全仓 CI 已落地；待真机桌面交互验收、干净 Windows VM 复核与正式 Ed25519 密钥发版 |
+| **Phase 5** | `0.3.0` 正式发布验收 | 🚧 打包与隔离通过，性能待达标 | 已实现 Ed25519 更新器、`latest.json` 生成器、`0.2.0 → 0.3.0` 数据迁移和 CI。`2026-12-03` 的 NSIS 隔离与性能实测见下方。 |
 | **Phase 6** | `0.4.0+` 按收益架构收敛 | ⏳ 规划中 | 进程化插件独立 venv、局部重启、按需引入 SQLite / `keyring` / 插件集 |
 
 ---
@@ -49,7 +49,7 @@
   - [scripts/build_plugin_release.py](../scripts/build_plugin_release.py) & [scripts/build_all_plugins.py](../scripts/build_all_plugins.py)（8 插件零 CDN 确定性 ZIP + SHA-256 + Registry 发布片段一键打包）。
   - [scripts/generate_updater_manifest.py](../scripts/generate_updater_manifest.py)（Tauri v2 `latest.json` 生成与多平台合并）与 [.github/workflows/desktop-ci.yml](../.github/workflows/desktop-ci.yml) 全量升级。
   - [scripts/audit_legacy_web_surface.py](../scripts/audit_legacy_web_surface.py)（9/9 必需插件后端就绪验证）与 [scripts/desktop_benchmark.py](../scripts/desktop_benchmark.py)。
-  - **C4 Sidecar 性能优化**：延迟导入与清单单次扫描使冷启动缩短 **28.7%**（`734.7 ms → 521.2 ms`，低于 `0.2.0` 基线 `650.32 ms`）、空闲工作集降至 **`63.21 MiB`**（低于基线 `68.01 MiB`）、空闲 CPU **`0.00%`**；Python 版本号对齐 `0.3.0-alpha.1`。
+  - **C4 Sidecar 性能优化**：历史开发样本中，延迟导入和清单单次扫描后，Sidecar 冷启动从 `734.7 ms` 降至 `521.2 ms`，空闲工作集为 `63.21 MiB`。本次发布验收数据见下方。
 
 ### Phase 3–5 前端全栈交付（本轮 F1–F6）
 - **公共设计系统 `@fuckclassroom/ui-kit`**：[packages/ui-kit/](../packages/ui-kit/)（基于 `tokens.css` 的 19 项深浅色 Token 与 12 个无外部依赖桌面组件，含支持 5,200 门课虚拟滚动的 `FcDataTable`，`5/5` Node + SSR + `npm pack` 测试通过）。
@@ -64,18 +64,38 @@
 
 ---
 
-## 三、下一步待办（Phase 5 真机验收与 `0.3.0` 正式收官）
+## 三、Phase 5 Windows x64 实测（2026-12-03 CST）
 
-- [ ] **桌面实机交互联调**：运行 `corepack pnpm --dir apps/desktop run tauri dev`，实机安装 `output/plugin-releases/*.zip` 验证全部 8 个插件子 WebView 切换、原生弹出菜单层级、深浅色实时同步、HLS 播放、虚拟表滚动与旧版数据迁移交互。
+- **NSIS 构建 PASS**。Tauri/NSIS 版本为 `0.3.0-alpha.1`，捆绑 Python 应用版本为 `0.3.0a1`。默认安装包为 41.54 MiB，补打包嵌入 WebView2 离线安装器后为 325.90 MiB（`341,729,398 B`）。
+- **干净环境隔离 PASS**。在本机用仅含 Windows 系统目录的 `PATH` 启动解包产物。首次离线创建核心 venv，第二次启动复用 venv。两次都通过 5 项检查，强制结束宿主后观测到的残留进程均为 0。缺少 WebView2 的干净 VM 仍待安装复核。
+- **性能门禁 FAIL**。两次采集均使用 Windows Job Object 统计进程树。Sidecar 冷启动测至认证 HTTP 健康检查。Desktop 冷启动测至 AppShell 在线且认证 HTTP 健康检查通过，包含新数据目录的捆绑 venv 准备。
+
+| 指标 | Sidecar 进程树 | Desktop 全进程树（含 Tauri、WebView2 和 Sidecar） |
+| :--- | ---: | ---: |
+| 冷启动 | 1,029.42 ms | 6,582.26 ms |
+| 空闲工作集 | 59.56 MiB | 492.68 MiB |
+| 空闲私有字节 | 40.72 MiB | 418.48 MiB |
+| 空闲 CPU（100% 为一个逻辑核） | 0.00% | 0.94% |
+| 本地 API 最高 P95 | 13.58 ms | 5.43 ms |
+| 事件传递最大值 | 13.00 ms（Host Bridge） | 51.00 ms（AppShell Channel） |
+| 总门禁 | **FAIL** | **FAIL** |
+
+两组的冷启动和本地 API 门禁均为 FAIL，Desktop 的空闲工作集也为 FAIL。本地 API 最高 P95 均低于 100 ms，四条有基线的接口因 P50 回退触发失败。`0.2.0` 基线来自旧 Web 启动和 HTML 页面请求，测量终点及请求负载与本轮有差异。
+
+原始数据保存在本机 `output/benchmarks/{sidecar,desktop}-0.3.0.json`，构建和隔离记录见 `output/benchmarks/phase5-windows-x64.md`。
+
+## 四、下一步待办（Phase 5 真机验收与 `0.3.0` 正式收官）
+
+- [ ] **桌面实机交互联调**：运行 `corepack pnpm --dir apps/desktop run tauri dev`。从 `output/plugin-releases/manifest-index.json` 读取各插件的 `archive` 路径，按 `batches/<批次 SHA-256>/<plugin_id>/<plugin_id>-<version>.zip` 安装全部 8 个插件，验证子 WebView 切换、原生弹出菜单层级、深浅色实时同步、HLS 播放、虚拟表滚动与旧版数据迁移交互。
 - [ ] **Phase 4 收尾（旧 Web 模板统一下线）**：在实机交互验收全部通过后，依据 `scripts/audit_legacy_web_surface.py` 清单移除旧 `templates/`、`static/` 与旧 Jinja2 路由依赖。
 - [ ] **Phase 5 正式发版门禁**：
-  - 在无系统 Python 的干净 Windows x64 VM 复核 NSIS 离线安装、二次复用与进程树回收；
-  - 在真实桌面进程下运行 `scripts/desktop_benchmark.py --mode desktop` 采集 Tauri + WebView2 + Sidecar 整棵进程树性能并与基线对比；
-  - 配置 GitHub Secrets（`TAURI_SIGNING_PRIVATE_KEY` + `TAURI_UPDATER_PUBLIC_KEY`）打 `v0.3.0` 标签验证真实签名更新闭环。
+  - 在无系统 Python 的干净 Windows x64 VM 复核 NSIS 离线安装、二次复用与进程树回收。
+  - 运行 `python -B scripts/desktop_benchmark.py --mode desktop --desktop-exe target/release/fuckclassroom-desktop.exe --json-out desktop-benchmark.json --markdown-out desktop-benchmark.md --fail-on-gate`，复测完整进程树与性能门禁。
+  - 在 GitHub 配置 Secret `TAURI_SIGNING_PRIVATE_KEY` 和 Variable `TAURI_UPDATER_PUBLIC_KEY`。将 Python 版本对齐 `0.3.0` 后打 `v0.3.0` 标签，按 [发布指南](desktop-development.md#签名与-release-资产) 上传安装包、`.sig` 和 `latest.json`，验证真实签名更新闭环。
 
 ---
 
-## 四、跨设备快速同步与开发命令
+## 五、跨设备快速同步与开发命令
 
 完整细节见 [`docs/desktop-development.md`](desktop-development.md)，换设备后常用命令速查：
 
@@ -95,20 +115,20 @@ cargo fetch --manifest-path Cargo.toml
 # 4. 启动桌面端开发模式
 corepack pnpm --dir apps/desktop run tauri dev
 
-# 5. 运行全仓验证（641 Python + 31 Rust + ui-kit/contracts/sdk/desktop）
+# 5. 运行全仓验证
 .\.venv\Scripts\python.exe -B -m unittest discover -s tests
-cargo test --offline --manifest-path apps/desktop/src-tauri/Cargo.toml
-node packages/ui-kit/scripts/build.mjs
-npm --prefix packages/ui-kit run test
-npm --prefix packages/contracts run build
-npm --prefix packages/plugin-ui-sdk run test
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+corepack pnpm --filter @fuckclassroom/contracts run build
+corepack pnpm --filter @fuckclassroom/ui-kit run test
+corepack pnpm --filter @fuckclassroom/plugin-ui-sdk run test
+corepack pnpm --dir apps/desktop run typecheck
 corepack pnpm --dir apps/desktop run build
 .\.venv\Scripts\python.exe -B scripts/audit_legacy_web_surface.py --require-backend-api-ready
 ```
 
 ---
 
-## 五、里程碑日志（Milestone Log）
+## 六、里程碑日志（Milestone Log）
 
 | 日期 | Commit | 变更摘要 |
 | :--- | :--- | :--- |
@@ -119,4 +139,5 @@ corepack pnpm --dir apps/desktop run build
 | 2026-12-02 | `bf9a6ab` | 落地 Phase 3 多插件子 WebView LRU 容器（`plugin_views.rs`）与后端插件 UI 托管服务（`desktop_plugin_ui.py`） |
 | 2026-12-02 | `7aca9e9` | 新增跨设备实时进度文档 `docs/tauri-migration-progress.md` |
 | 2026-12-02 | `0c301da` | 完成 Phase 3–5 后端全栈（B1–B6）：原生弹出菜单与 Ed25519 更新器后端、HMAC Range 媒体流、依赖冲突防线、Playwright 系统浏览器、Registry 双向矩阵、8 插件 API、`@fuckclassroom/plugin-ui-sdk` v1、迁移引擎与压测脚本 |
-| 2026-12-02 | *(本提交)* | 完成 Phase 3–5 全栈大合龙（F1–F6 + C1–C5）：`@fuckclassroom/ui-kit`、AppShell 多插件宿主/更新器/迁移 UI、全部 8 个独立零 CDN 插件 Vue 3 UI、8 插件 `plugin.json` 与一键打包器、迁移 HTTP API、`latest.json` 生成器与 CI 升级、Sidecar 冷启动 `-28.7%` 性能优化、5 项历史 Windows 测试清零与全仓 641 Python / 31 Rust / 8 插件真实包 E2E 全绿验收 |
+| 2026-12-02 | `2fa11ed` | 完成 Phase 3–5 全栈集成，交付 UI kit、插件宿主、更新器和迁移 UI、8 个独立插件 UI 及真实包 E2E。 |
+| 2026-12-03 | `613261e` 后的本地验收 | Windows x64 NSIS 构建及解包隔离通过，Sidecar 和 Desktop 性能门禁均为 FAIL。Wave 2C 增加标签签名、版本校验和严格解包验证，并加固运行时标记及插件批次发布。 |

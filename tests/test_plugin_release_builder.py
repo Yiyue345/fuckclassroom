@@ -22,6 +22,7 @@ from fuckclassroom.plugins.core_ui.services import _SETTINGS_FIELDS
 from fuckclassroom.plugins.manager import PluginManager
 from fuckclassroom.plugins.process_worker import _load_module
 from fuckclassroom.web.app import create_app
+from scripts import build_all_plugins as batch_release
 from scripts import build_plugin_release as release
 from tests.test_protocol_schemas import _errors
 
@@ -155,6 +156,57 @@ class OfficialManifestTests(ReleaseTestCase):
                     method = slot["rpc_method"]
                     self.assertTrue(method.startswith(f"{plugin_id}."))
                     self.assertIn(method, state.plugin_rpc.methods)
+
+
+class BatchReleaseTests(ReleaseTestCase):
+    def test_index_swap_failure_preserves_existing_artifacts(self):
+        plugins = ["attendance", "classroom"]
+        output = self.root / "releases"
+        for plugin_id in plugins:
+            shutil.copytree(OFFICIAL / plugin_id, self.root / "fuckclassroom/plugins" / plugin_id,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            dist = self.root / "plugins-ui" / plugin_id / "dist"
+            dist.mkdir(parents=True)
+            (dist / "index.html").write_text("<main>Existing plugin UI</main>", encoding="utf-8")
+
+        with patch.object(batch_release, "ROOT", self.root):
+            index = batch_release.build_all("0.3.0", output, plugins=plugins)
+            original_index = index.read_bytes()
+            entries = json.loads(original_index)["releases"]
+            original_files = {
+                output / entry[key]: (output / entry[key]).read_bytes()
+                for entry in entries for key in ("archive", "checksum", "release_record")
+            }
+            for plugin_id in plugins:
+                page = self.root / "plugins-ui" / plugin_id / "dist/index.html"
+                page.write_text("<main>Changed plugin UI</main>", encoding="utf-8")
+
+            original_replace = Path.replace
+
+            def fail_index_swap(source, destination):
+                if destination == index:
+                    raise OSError("injected index swap failure")
+                return original_replace(source, destination)
+
+            with patch.object(Path, "replace", fail_index_swap):
+                with self.assertRaisesRegex(OSError, "injected index swap failure"):
+                    batch_release.build_all("0.3.0", output, plugins=plugins)
+
+            self.assertEqual(index.read_bytes(), original_index)
+            self.assertEqual({path: path.read_bytes() for path in original_files}, original_files)
+            for entry in entries:
+                archive = output / entry["archive"]
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                self.assertEqual(read_json(output / entry["release_record"])["artifact"]["sha256"], digest)
+                self.assertEqual((output / entry["checksum"]).read_text(encoding="ascii"),
+                                 f"{digest}  {archive.name}\n")
+
+            # A retry can reuse the complete batch left by the failed index swap.
+            self.assertEqual(batch_release.build_all("0.3.0", output, plugins=plugins), index)
+            new_entries = read_json(index)["releases"]
+            self.assertEqual([entry["plugin_id"] for entry in new_entries], plugins)
+            self.assertTrue(all(output / entry["archive"] not in original_files for entry in new_entries))
+            self.assertEqual({path: path.read_bytes() for path in original_files}, original_files)
 
 
 class ReleaseBuilderTests(ReleaseTestCase):

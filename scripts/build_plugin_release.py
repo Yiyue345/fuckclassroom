@@ -94,6 +94,11 @@ def _json_bytes(value: object) -> bytes:
             + "\n").encode("utf-8")
 
 
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def _json_object(pairs: list[tuple[str, object]]) -> dict:
     result = {}
     for name, value in pairs:
@@ -483,8 +488,7 @@ def build(
         runtime = _runtime(manifest, entry, stage)
         archive = stage / filename
         _write_zip(archive, manifest, files, official=official)
-        with archive.open("rb") as stream:
-            sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+        sha256 = _file_sha256(archive)
         (stage / checksum_name).write_bytes(f"{sha256}  {filename}\n".encode("ascii"))
         (stage / record_name).write_bytes(_json_bytes({
             "plugin_id": plugin_id,

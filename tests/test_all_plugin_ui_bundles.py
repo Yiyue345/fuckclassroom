@@ -124,6 +124,11 @@ class OfficialPluginUiBundleTests(unittest.TestCase):
     def test_live_runtime_serves_all_eight_bundles_and_isolates_scoped_tokens(self):
         self.enterContext(patch.dict(os.environ))
         os.environ.pop("FUCKCLASSROOM_PLUGINS", None)
+        os.environ.update({
+            "FUCKCLASSROOM_AI_BASE_URL": "https://example.invalid",
+            "FUCKCLASSROOM_AI_MODEL": "qa-model",
+            "FUCKCLASSROOM_AI_API_KEY": "qa-placeholder",
+        })
         config = AppConfig(data_dir=self.root / "data")
         ClassroomClient(config).cache.set("course_detail_qa-course", {"data": {
             "id": "qa-course", "title": "QA course", "subject": [{"id": "qa-lesson", "title": "QA lesson"}],
@@ -163,6 +168,13 @@ class OfficialPluginUiBundleTests(unittest.TestCase):
                     self.assertEqual(api.status_code, 200 if plugin_id == target else 403, api.text)
                     host = client.post(f"{HOST}/plugins/{target}/view", headers=scoped)
                     self.assertEqual(host.status_code, 403, host.text)
+
+        missing_source = client.post(
+            "/api/v1/plugins/ai_summary/courses/qa-course/lessons/qa-lesson/summarize",
+            headers=child_headers(tokens["ai_summary"]),
+        )
+        self.assertEqual(missing_source.status_code, 409, missing_source.text)
+        self.assertEqual(missing_source.json()["detail"], "请先提取文字，再生成总结")
 
     def assert_extensions(self, client: TestClient, manifests: dict):
         response = client.get(f"{HOST}/ui-extensions", headers=HOST_HEADERS)
