@@ -586,6 +586,48 @@ def build_desktop_api_router(
         task, created = jobs.start(_REGISTRY_TASK_PREFIX + plugin_id, f"下载或更新插件 · {plugin_id}", worker)
         return {"ok": True, "task": asdict(task), "already_running": not created}
 
+    @router.post("/plugins/install-upload")
+    async def install_zip(request: Request, state: State = Depends(changing_plugins)):
+        from tempfile import TemporaryDirectory
+        if not state.plugin_manager.mutable:
+            raise HTTPException(409, "当前插件配置为只读")
+        with TemporaryDirectory(prefix="fc-upload-") as directory:
+            archive = Path(directory) / "plugin.zip"
+            size = 0
+            with archive.open("wb") as output:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > 50 * 1024 * 1024:
+                        raise HTTPException(413, "插件包不能超过 50 MB")
+                    output.write(chunk)
+            if not size:
+                raise HTTPException(400, "插件包为空")
+            plugin = await asyncio.to_thread(state.plugin_manager.install_from_path, str(archive))
+            return {"ok": True, "plugin_id": plugin.id, "name": plugin.name}
+
+    @router.post("/settings/cache/clear")
+    async def clear_cache(state: State = Depends(maintenance_state)):
+        await asyncio.to_thread(state.plugin_runtime.services.get("cache_store").clear)
+        return {"ok": True}
+
+    @router.post("/accounts/sessions/clear")
+    async def clear_sessions(state: State = Depends(maintenance_state)):
+        from .auth.cas import LoginVerificationError
+        async with credential_updates:
+            services = state.plugin_runtime.services
+            broker = services.get("verification_broker")
+            challenge = broker.current()
+            if challenge:
+                try:
+                    broker.request_cancel(str(challenge["id"]))
+                except LoginVerificationError:
+                    pass
+            await asyncio.to_thread(services.get("webvpn_session").clear_session)
+            errors = await state.plugin_runtime.clear_plugin_sessions()
+            if errors:
+                raise HTTPException(409, "部分会话清理失败：" + "；".join(errors))
+            return {"ok": True}
+
     @router.get("/settings")
     async def get_settings(state: State = Depends(current_state)):
         snapshot = await asyncio.to_thread(

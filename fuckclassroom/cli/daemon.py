@@ -40,6 +40,7 @@ def run_daemon_foreground(
 ) -> int:
     """Run the loopback HTTP runtime in the foreground and maintain cli_daemon.json."""
     import uvicorn
+    from starlette.responses import JSONResponse
 
     from ..core.logging_setup import build_uvicorn_log_config, configure_startup_logging
     from ..desktop_runtime import create_desktop_runtime_app
@@ -78,9 +79,20 @@ def run_daemon_foreground(
             sock.listen(socket.SOMAXCONN)
             bound_port = int(sock.getsockname()[1])
 
+            async def daemon_app(scope, receive, send):
+                if scope["type"] == "http" and scope["path"] == "/api/v1/daemon/stop":
+                    auth = dict(scope["headers"]).get(b"authorization", b"")
+                    if scope["method"] != "POST" or not secrets.compare_digest(auth, b"Bearer " + token.encode()):
+                        await JSONResponse({"detail": "Unauthorized"}, status_code=403)(scope, receive, send)
+                        return
+                    server.should_exit = True
+                    await JSONResponse({"ok": True})(scope, receive, send)
+                    return
+                await app(scope, receive, send)
+
             server = uvicorn.Server(
                 uvicorn.Config(
-                    app,
+                    daemon_app,
                     host=_LOOPBACK_HOST,
                     port=bound_port,
                     access_log=False,
@@ -294,18 +306,14 @@ def daemon_start(
 
 
 def _terminate_pid(pid: int) -> None:
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(pid), "/T", "/F"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        return
     try:
         os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
         return
+    except OSError as exc:
+        if is_pid_alive(pid):
+            raise CliError(f"无法停止进程 {pid}：{exc}", code="daemon_stop_failed",
+                           exit_code=ExitCode.CONFLICT) from exc
 
 
 def daemon_stop(
@@ -315,7 +323,7 @@ def daemon_stop(
 ) -> dict[str, Any]:
     config = build_app_config(options)
     store = DaemonStateStore(config.data_dir)
-    state = store.load()
+    state, health = store.probe(timeout=min(timeout, 2.0))
     if state is None:
         return {
             "stopped": True,
@@ -333,32 +341,26 @@ def daemon_stop(
     unique_pids = list(dict.fromkeys(target_pids))
     was_running = any(is_pid_alive(value) for value in unique_pids)
     if was_running:
-        for value in unique_pids:
-            if is_pid_alive(value):
-                _terminate_pid(value)
+        if (not health or not state.get("session_id") or health.get("pid") != pid
+                or health.get("session_id") != state["session_id"]):
+            raise CliError("无法验证守护进程身份，未终止进程", code="daemon_identity_mismatch",
+                           exit_code=ExitCode.CONFLICT)
+        with LoopbackHttpTransport(_LOOPBACK_HOST, state["port"], state["token"]) as client:
+            response = client.request("POST", "/api/v1/daemon/stop", timeout=min(timeout, 3.0))
+        if response.status == 404:
+            # Older daemons have no graceful stop endpoint. Only signal the verified worker.
+            _terminate_pid(pid)
+        elif response.status != 200:
+            raise CliError("守护进程拒绝停止请求", code="daemon_stop_failed", exit_code=ExitCode.CONFLICT)
         deadline = time.monotonic() + max(1.0, float(timeout))
-        while time.monotonic() < deadline:
-            if not any(is_pid_alive(value) for value in unique_pids):
-                break
-            time.sleep(0.15)
-        still_alive = [value for value in unique_pids if is_pid_alive(value)]
-        if still_alive:
-            if os.name != "nt":
-                for value in still_alive:
-                    try:
-                        os.kill(value, signal.SIGKILL)
-                    except OSError:
-                        pass
-                time.sleep(0.2)
-            still_alive = [value for value in unique_pids if is_pid_alive(value)]
-            if still_alive:
-                raise CliError(
-                    f"无法在 {timeout:g}s 内停止守护进程（pid={still_alive[0]}）",
-                    code="daemon_stop_timeout",
-                    exit_code=ExitCode.TIMEOUT,
-                )
+        while any(is_pid_alive(value) for value in unique_pids):
+            if time.monotonic() >= deadline:
+                raise CliError(f"无法在 {timeout:g}s 内停止守护进程（pid={pid}）",
+                               code="daemon_stop_timeout", exit_code=ExitCode.TIMEOUT)
+            time.sleep(0.1)
 
-    store.clear()
+    if store.load() == state:
+        store.clear()
     return {
         "stopped": True,
         "was_running": was_running,

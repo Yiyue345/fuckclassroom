@@ -85,9 +85,30 @@ class DesktopCoreApiTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"Runtime did not reach generation {wanted}")
 
+    def test_maintenance_actions_and_local_zip(self):
+        import io
+        import zipfile
+        self.start()
+        for route in ("/settings/cache/clear", "/accounts/sessions/clear"):
+            response = self.request("POST", route)
+            self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.request("POST", "/plugins/install-upload", content=b"").status_code, 400)
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as package:
+            package.writestr("plugin.json", json.dumps({
+                "id":"sample_zip", "name":"Sample", "version":"1.0.0", "entry":"plugin.py",
+                "api_version": PLUGIN_API_VERSION, "app_requires":">=0", "requires":[],
+            }))
+            package.writestr("plugin.py", "from fuckclassroom.core.plugins import PluginSpec")
+        installed = self.request("POST", "/plugins/install-upload", content=archive.getvalue())
+        self.assertEqual(installed.status_code, 200, installed.text)
+        self.assertEqual(installed.json()["plugin_id"], "sample_zip")
+
     def test_boundary_applies_to_every_new_route(self):
         self.start()
         routes = (
+            ("POST", "/settings/cache/clear"), ("POST", "/accounts/sessions/clear"),
+            ("POST", "/plugins/install-upload"),
             ("GET", "/plugins"), ("POST", "/plugins/demo/enabled"),
             ("POST", "/plugins/demo/dependencies/install"), ("DELETE", "/plugins/demo"),
             ("GET", "/plugins/registry"), ("POST", "/plugins/registry/preferences"),

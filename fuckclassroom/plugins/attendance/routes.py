@@ -146,6 +146,7 @@ def build_router(context) -> APIRouter:
         ketangpai_client=ketangpai_client,
         scanner=qr_scanner,
         desktop_prefix=API_PREFIX,
+        rpc=services.maybe("plugin_rpc"),
         sign_in_cache=sign_in_cache,
     )
     return router

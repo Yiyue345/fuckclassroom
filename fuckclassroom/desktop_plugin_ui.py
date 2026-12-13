@@ -76,6 +76,13 @@ class _UiSpec(TypedDict):
 _UI_SPEC = TypeAdapter(_UiSpec)
 
 
+class _LessonNavigation(BaseModel):
+    target: Literal["processing", "ai_summary", "classroom"]
+    tab: Literal["downloads"] | None = None
+    course_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+    lesson_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
 class _ThemeConfig(BaseModel):
     theme: Literal["light", "dark"]
     tokens: dict[StrictStr, StrictStr]
@@ -180,7 +187,8 @@ async def _call_rpc(state: State, plugin_id: str, method: str, params: object) -
 
 
 class DesktopPluginUi:
-    def __init__(self, reloadable: ReloadableApplication, desktop_api: APIRouter) -> None:
+    def __init__(self, reloadable: ReloadableApplication, desktop_api: APIRouter, *, publish=None) -> None:
+        self._publish = publish
         self._reloadable = reloadable
         self._desktop_api = desktop_api
         self._generation = reloadable.runtime_generation
@@ -230,7 +238,7 @@ class DesktopPluginUi:
         view = self._scoped_view(scope, token)
         if view is None:
             return False
-        if scope["path"] == f"{_PLUGIN_API_PREFIX}{view.plugin_id}/_rpc":
+        if scope["path"] in {f"{_PLUGIN_API_PREFIX}{view.plugin_id}/{action}" for action in ("_rpc", "_navigate")}:
             if scope["method"] != "POST":
                 return False
             child_scope = {**scope, "state": {**scope.get("state", {}), "desktop_plugin_view": view}}
@@ -306,6 +314,25 @@ class DesktopPluginUi:
                 raise HTTPException(403, "Invalid plugin view")
             return {"ok": True, "result": await _call_rpc(state, plugin_id, body.method, body.params)}
 
+        @child_app.post(f"{_PLUGIN_API_PREFIX}{{plugin_id}}/_navigate")
+        async def navigate(plugin_id: str, body: _LessonNavigation, request: Request,
+                           state: State = Depends(runtime_state)):
+            view = getattr(request.state, "desktop_plugin_view", None)
+            destinations = {"classroom": {"processing"}, "processing": {"ai_summary", "classroom"},
+                            "ai_summary": {"processing"}}
+            if not view or self._view(plugin_id) is not view or body.target not in destinations.get(plugin_id, set()):
+                raise HTTPException(403, "不支持此跳转")
+            if body.tab and body.target != "classroom":
+                raise HTTPException(400, "文件管理仅适用于课程录播")
+            target = _discover(state).get(body.target)
+            if target is None or "page" not in target.spec or not self._publish:
+                raise HTTPException(409, "目标插件未启用")
+            self._publish("plugin_runtime", view.runtime_generation, {
+                "type": "plugin.navigate", "task_id": None,
+                "payload": {"from": plugin_id, **body.model_dump(exclude_none=True)},
+            })
+            return {"ok": True}
+
         @router.post("/api/v1/host/plugins/{plugin_id}/view")
         async def create_view(plugin_id: str, request: Request, state: State = Depends(runtime_state)):
             plugin = _discover(state).get(plugin_id)
@@ -354,11 +381,12 @@ class DesktopPluginUi:
             if plugin is None or "page" not in plugin.spec:
                 raise HTTPException(404, "Plugin UI page not found")
             local_origin = f"http://{request.headers['host']}"
+            recordings = " https://classroom.guet.edu.cn/play/ https://classroom.guet.edu.cn/pgc/" if plugin_id == "classroom" else ""
             return FileResponse(_ui_file(plugin.root, path), headers={
                 "Content-Security-Policy": (
                     f"default-src 'none'; script-src {local_origin}; style-src {local_origin} 'unsafe-inline'; "
                     f"connect-src {local_origin}; img-src {local_origin} data: blob:; "
-                    f"media-src {local_origin} blob:; base-uri 'none'; form-action 'none'; "
+                    f"media-src {local_origin} blob:{recordings}; base-uri 'none'; form-action 'none'; "
                     "frame-ancestors 'none'"
                 ),
                 "Referrer-Policy": "no-referrer",

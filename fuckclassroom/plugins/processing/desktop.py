@@ -118,3 +118,15 @@ def build_desktop_router(context):
 def register_rpc(context):
     register_pipeline_rpc(context, "processing.extract_lesson", _ExtractParams, partial(extract, context))
     register_pipeline_rpc(context, "processing.get_outputs", LessonParams, partial(outputs, context))
+    registry = context.services.maybe("plugin_rpc")
+    if registry is None or "processing.summarize_lesson" in registry.methods:
+        return
+
+    async def summarize(_call, params):
+        if not context.registry.is_enabled("ai_summary"):
+            raise PluginRpcError("请先启用 AI 总结插件")
+        method = "ai_summary.summarize_lesson"
+        return await registry.call(plugin_id="processing", permissions=(method,),
+                                   method=method, params=dict(params))
+
+    registry.register("processing.summarize_lesson", summarize)

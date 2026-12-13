@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { VNode } from 'vue'
-import { RouterLink, RouterView, useRoute } from 'vue-router'
+import { taskResult } from './taskResult'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import type { PluginNavItem, PopupMenuItem } from './bridge'
 import AuthChallengeModal from './components/AuthChallengeModal.vue'
 import BootstrapScreen from './components/BootstrapScreen.vue'
@@ -23,6 +24,24 @@ const settings = useSettingsStore()
 const accounts = useAccountsStore()
 const updater = useUpdaterStore()
 const route = useRoute()
+const router = useRouter()
+const unsubscribeNavigation = runtime.subscribeEvents((event, transport) => {
+  if (transport === 'Snapshot' || event.runtime_generation !== runtime.generation) return
+  const data = event.payload
+  if (event.type === 'plugin.navigate' && data.from === route.params.pluginId &&
+      typeof data.target === 'string' && pluginHost.hasPage(data.target) &&
+      typeof data.course_id === 'string' && typeof data.lesson_id === 'string') {
+    const query = data.target === 'classroom' && data.tab === 'downloads'
+      ? { tab: 'downloads' }
+      : { course_id: data.course_id, lesson_id: data.lesson_id }
+    void router.push({ path: '/plugin/' + data.target, query })
+  }
+  if (event.type === 'task.completed' && data.auto_open_result === true && typeof data.result_url === 'string') {
+    const path = taskResult(data.result_url)
+    if (path) void router.push(path)
+  }
+})
+onUnmounted(unsubscribeNavigation)
 
 type NavItem = {
   url: string
@@ -34,8 +53,8 @@ type NavItem = {
 const primaryNav: NavItem[] = [
   {
     url: '/overview',
-    label: '运行概览',
-    subtitle: '桌面运行时状态、托管目录与本地后端控制',
+    label: '概览',
+    subtitle: '课程与近期任务',
     icon: 'overview',
   },
   {
@@ -97,14 +116,15 @@ const activePluginId = computed(() =>
 const currentNav = computed(() => {
   if (isPluginHostRoute.value && activePluginId.value) {
     const id = activePluginId.value
-    const navMatch = pluginHost.navItems.find((item) => item.plugin_id === id)
+    const navMatch = pluginHost.navItems.find((item) => item.plugin_id === id && (route.query.tab !== 'downloads' || item.id === 'downloads'))
     const pluginMatch = plugins.plugins.find((item) => item.id === id)
     return {
       url: route.path,
-      label: pluginMatch?.name || navMatch?.label || id,
+      label: navMatch?.label || pluginMatch?.name || id,
       subtitle: pluginMatch?.description || `独立沙箱隔离插件视图 · ${id}`,
     }
   }
+  if (route.path === '/about') return { ...primaryNav[0], label:'关于', subtitle:'' }
   const matched = allNav.find((item) => route.path.startsWith(item.url))
   if (matched && diagnosticNav.some((item) => item.url === matched.url)) {
     diagnosticsOpen.value = true
@@ -114,6 +134,7 @@ const currentNav = computed(() => {
 
 function pluginNavTarget(item: PluginNavItem): string {
   if (pluginHost.hasPage(item.plugin_id)) {
+    if (item.plugin_id === 'classroom' && item.id === 'downloads') return '/plugin/classroom?tab=downloads'
     return `/plugin/${item.plugin_id}`
   }
   if (item.route && item.route.startsWith('/')) {
@@ -271,6 +292,10 @@ onUnmounted(() => {
             v-for="item in pluginHost.navItems"
             :key="`${item.plugin_id}:${item.id}`"
             :to="pluginNavTarget(item)"
+            active-class="rail-route-match"
+            exact-active-class="rail-route-exact"
+            :class="{ 'router-link-active': activePluginId === item.plugin_id &&
+              (item.plugin_id !== 'classroom' || (item.id === 'downloads') === (route.query.tab === 'downloads')) }"
             class="rail-link"
           >
             <span class="rail-icon" aria-hidden="true">
@@ -321,7 +346,7 @@ onUnmounted(() => {
         </button>
 
         <div v-show="diagnosticsOpen" class="rail-sublist">
-          <RouterLink v-for="item in diagnosticNav" :key="item.url" :to="item.url" class="rail-link rail-link-sub">
+          <RouterLink v-for="item in diagnosticNav.filter(link => !runtime.isDesktopBackend || link.url === '/events')" :key="item.url" :to="item.url" class="rail-link rail-link-sub">
             <span class="rail-icon" aria-hidden="true">
               <svg v-if="item.icon === 'activity'" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="22 12 18 12 15 20 9 4 6 12 2 12" />
@@ -451,7 +476,12 @@ onUnmounted(() => {
 
       <main class="stage-content" :class="{ 'is-plugin-host': isPluginHostRoute }">
         <RouterView v-slot="{ Component }: { Component: VNode }">
-          <KeepAlive include="IsolationLab">
+          <section v-if="runtime.isDesktopBackend && ['/media', '/isolation'].includes(route.path)" class="card">
+            <h2>{{ currentNav.label }}</h2>
+            <p>此诊断需要 Phase 0 Sidecar。请使用 FC_SIDECAR_MODULE=fuckclassroom.desktop_sidecar 启动开发版。</p>
+            <RouterLink to="/events">查看运行事件</RouterLink>
+          </section>
+          <KeepAlive v-else include="IsolationLab">
             <component :is="Component" />
           </KeepAlive>
         </RouterView>

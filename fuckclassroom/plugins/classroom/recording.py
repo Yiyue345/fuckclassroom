@@ -15,6 +15,11 @@ def allowed_recording_url(url: str) -> bool:
     return any(_is_allowed_classroom_asset(url, prefix) for prefix in ("/play/", "/pgc/"))
 
 
+def recording_key(course_id, lesson_id, resource_index):
+    identity = json.dumps((course_id, lesson_id, resource_index), separators=(",", ":")).encode("utf-8")
+    return hashlib.blake2s(identity, digest_size=12).hexdigest()
+
+
 def save_recording(client, course_id: str, lesson_id: str, resource_index: int, progress) -> Path:
     detail = client.get_course_detail(course_id)
     lesson = next((lesson for lesson in detail.lessons if lesson.id == lesson_id), None)
@@ -28,8 +33,7 @@ def save_recording(client, course_id: str, lesson_id: str, resource_index: int, 
     course_name = _safe_filename(detail.course.title).rstrip(". ") or "未命名"
     lesson_name = _safe_filename(lesson.title).rstrip(". ") or "未命名"
     number = sum(item.kind == "video" for item in lesson.resources[:resource_index + 1])
-    identity = json.dumps((course_id, lesson_id, resource_index), separators=(",", ":")).encode("utf-8")
-    suffix = hashlib.blake2s(identity, digest_size=12).hexdigest()
+    suffix = recording_key(course_id, lesson_id, resource_index)
     target = root / course_name / lesson_name / f"录像_{number}_{suffix}.mp4"
     if target.resolve() != target:
         raise ClassroomClientError("录像保存路径非法")

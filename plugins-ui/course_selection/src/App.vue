@@ -100,6 +100,7 @@ const logoutModalOpen = ref(false)
 const activeTab = ref('info')
 const workspaceTabs = computed<FcTabItem[]>(() => [
   { id: 'info', label: '选课信息' },
+  { id: 'captures', label: '接口记录' },
   {
     id: 'catalog',
     label: '全校开课目录',
@@ -210,7 +211,7 @@ const infoColumns: readonly FcTableColumn<Record<string, unknown>>[] = [
   { key: 'time', label: '时间地点', minWidth: 210 },
   { key: 'credits', label: '学分', width: 68, align: 'right', numeric: true },
   { key: 'capacity', label: '已选 / 上限', width: 108, align: 'right', numeric: true },
-  { key: 'actions', label: '状态 / 操作', width: 132, align: 'right' },
+  { key: 'actions', label: '状态 / 操作', width: 208, align: 'right' },
 ]
 
 function setNotice(tone: FcBannerTone, title: string, text: string): void {
@@ -360,6 +361,70 @@ async function loadOverview(): Promise<void> {
   }
 }
 
+const autoCounts = ref(false)
+const counting = ref(false)
+const submitting = ref(false)
+const activeJob = ref('')
+async function refreshCounts() {
+  if (!clientRef.value || counting.value || infoLoading.value) return
+  counting.value = true
+  const sections = infoSections.value
+  try {
+    const data = await clientRef.value.apiFetch<{courses: Record<string, {selected_count: number; max_count: number}>}>('counts')
+    for (const section of sections) for (const row of section.courses) {
+      const count = data.courses?.[String(row.lesson_id)]
+      if (count && Number.isFinite(count.selected_count)) {
+        row.selected_count = count.selected_count
+        if (count.max_count > 0) row.max_count = count.max_count
+      }
+    }
+  } catch (error) {
+    autoCounts.value = false
+    setNotice('danger', '刷新人数失败', extractErrorMessage(error))
+  } finally { counting.value = false }
+}
+function isFull(row: SelectionCourseRow) {
+  return !!row.max_count && (row.selected_count ?? 0) >= row.max_count
+}
+function isEnrolled(row: SelectionCourseRow) {
+  return row.is_selected || activeViewKey.value === 'selected'
+}
+async function submitLesson(row: SelectionCourseRow) {
+  if (!row.lesson_id || !clientRef.value || submitting.value) return
+  const drop = isEnrolled(row)
+  const title = drop ? '退课' : '选课'
+  if (!window.confirm('确认' + title + '：' + row.course_name + ' · ' + (row.lesson_code || row.lesson_id) + '？')) return
+  submitting.value = true
+  try {
+    const result = await clientRef.value.apiFetch<{task:{id:string}}>(drop ? 'info/drop' : 'info/select', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({lesson_id:row.lesson_id, view:activeViewKey.value}),
+    })
+    activeJob.value = result.task.id
+    setNotice('info', title + '任务已提交', result.task.id)
+  } catch (error) {
+    submitting.value = false
+    setNotice('danger', title + '失败', extractErrorMessage(error))
+  }
+}
+let checkingJob = false
+async function checkJob() {
+  if (!clientRef.value || !activeJob.value || checkingJob) return
+  checkingJob = true
+  try {
+    const job = await clientRef.value.apiFetch<{status:string;error?:string}>('operations/' + encodeURIComponent(activeJob.value))
+    if (job.status === 'running') return
+    setNotice(job.status === 'succeeded' ? 'success' : 'danger', job.status === 'succeeded' ? '操作完成' : '操作未完成', job.error || '')
+    activeJob.value = ''
+    submitting.value = false
+    await loadInfoView()
+  } catch (error) {
+    activeJob.value = ''
+    submitting.value = false
+    setNotice('warning', '请在任务中心核对结果', extractErrorMessage(error))
+  } finally { checkingJob = false }
+}
+
 async function loadInfoView(viewKey = activeViewKey.value): Promise<void> {
   const client = clientRef.value
   if (!client) return
@@ -405,12 +470,67 @@ async function loadTimetable(): Promise<void> {
   }
 }
 
+const advanced = ref(false)
+const filters = ref<Record<string,string>>({})
+const periods = ref<string[]>([])
+const targetsOnly = ref(false)
+const fields = {
+  course_name:'课程名称', lesson_name:'教学班名称', course_code:'课程代码', lesson_code:'教学班代码',
+  room:'教室', credits_min:'最低学分', credits_max:'最高学分', week_start:'起始周', week_end:'结束周',
+  selected_count_min:'最少已选人数', selected_count_max:'最多已选人数',
+}
+const facets = {
+  semester_id:['semesters','学期'], department_id:['departments','院系'], campus_id:['campuses','校区'],
+  course_type_id:['course_types','课程类别'], exam_mode_id:['exam_modes','考核方式'], grade:['grades','年级'], weekday:['weekdays','星期'],
+} as const
+type Options = Record<string,{label:string;value:string}[]>
+const options = ref<Options>({})
+const teacherTerm = ref('')
+const teachers = ref<{id:string;name:string;department:string;code:string}[]>([])
+async function findTeachers() {
+  if (!clientRef.value || !teacherTerm.value.trim()) return
+  try {
+    const data = await clientRef.value.apiFetch<{teachers:typeof teachers.value}>('catalog/teachers?q=' + encodeURIComponent(teacherTerm.value.trim()))
+    teachers.value = data.teachers
+    filters.value.teacher_id = ''
+  } catch (error) { setNotice('danger','查询教师失败',extractErrorMessage(error)) }
+}
+async function loadAdvanced(client: PluginUiClient) {
+  const query = new URLSearchParams({page:String(catalogFilters.page),page_size:String(catalogFilters.page_size)})
+  for (const [key,value] of Object.entries(filters.value)) if (value) query.set(key,value)
+  for (const period of periods.value) query.append('periods',period)
+  if (targetsOnly.value) query.set('targets_only','1')
+  const data = await client.apiFetch<{courses:CatalogCourseRow[];options:Options;pagination:{total:number}}>('catalog/search?' + query)
+  options.value = data.options
+  catalogItems.value = data.courses
+  catalogTotal.value = data.pagination.total
+}
+const captures = ref<{name:string;request_count:number;updated_at:string}[]>([])
+const duration = ref(180)
+const captureText = ref('')
+const captureBusy = ref(false)
+async function captureAction(action:'list'|'start'|'read', name='') {
+  const client = clientRef.value
+  if (!client || captureBusy.value) return
+  captureBusy.value = true
+  try {
+    if (action === 'list') captures.value = await client.apiFetch<typeof captures.value>('captures')
+    if (action === 'read') captureText.value = (await client.apiFetch<{content:string}>('captures/' + encodeURIComponent(name))).content
+    if (action === 'start') {
+      const result = await client.apiFetch<{task:{id:string}}>('captures?duration_seconds=' + Number(duration.value), {method:'POST'})
+      setNotice('success','抓取任务已提交',result.task.id)
+    }
+  } catch(error) { setNotice('danger','接口记录操作失败',extractErrorMessage(error)) }
+  finally { captureBusy.value = false }
+}
+
 async function loadCatalog(resetPage = false): Promise<void> {
   const client = clientRef.value
   if (!client) return
   if (resetPage) catalogFilters.page = 1
   catalogLoading.value = true
   try {
+    if (advanced.value) return await loadAdvanced(client)
     const data = await queryCatalog(client, {
       q: catalogFilters.q.trim(),
       department: catalogFilters.department,
@@ -574,6 +694,11 @@ function handleCatalogSortChange(payload: FcTableSortChange): void {
 }
 
 function resetCatalogFilters(): void {
+  filters.value = {}
+  periods.value = []
+  targetsOnly.value = false
+  teacherTerm.value = ''
+  teachers.value = []
   catalogFilters.q = ''
   catalogFilters.department = ''
   catalogFilters.campus = ''
@@ -710,6 +835,7 @@ watch(activeViewKey, (nextView) => {
 
 watch(activeTab, (tab) => {
   if (!clientRef.value) return
+  if (tab === 'captures') void captureAction('list')
   if (tab === 'catalog' && !catalogLoadedOnce.value) {
     void loadCatalog(true)
   } else if (tab === 'auto') {
@@ -733,7 +859,11 @@ onMounted(async () => {
 
   if (connection.client) {
     await Promise.all([loadOverview(), loadInfoView('major-plan'), loadAutoJobs(true)])
+    const tab = new URLSearchParams(window.location.search).get('tab')
+    if (tab && workspaceTabs.value.some(item => item.id === tab)) activeTab.value = tab
     autoRefreshTimer = window.setInterval(() => {
+      void checkJob()
+      if (!document.hidden && activeTab.value === 'info' && autoCounts.value) void refreshCounts()
       if (!document.hidden && activeTab.value === 'auto' && scheduler.value.active > 0) {
         void loadAutoJobs(true)
       }
@@ -907,6 +1037,8 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
+          <label><input type="checkbox" v-model="autoCounts" /> 自动刷新人数</label>
+          <FcButton size="sm" :loading="counting" :disabled="standalone" @click="refreshCounts">刷新人数</FcButton>
           <div style="min-width: 240px; flex: 0 1 300px">
             <FcSearchInput
               v-model="infoSearch"
@@ -967,6 +1099,8 @@ onBeforeUnmount(() => {
               </template>
 
               <template #cell-capacity="{ row }">
+                <progress v-if="asInfoRow(row).max_count" style="width:100%;height:5px;display:block"
+                  :value="asInfoRow(row).selected_count || 0" :max="asInfoRow(row).max_count || 1" />
                 <span class="fc-tabular">
                   {{
                     asInfoRow(row).max_count !== null && asInfoRow(row).selected_count !== null
@@ -977,7 +1111,13 @@ onBeforeUnmount(() => {
               </template>
 
               <template #cell-actions="{ row }">
-                <FcBadge v-if="asInfoRow(row).is_selected" tone="success" size="sm" dot>
+                <FcButton v-if="asInfoRow(row).lesson_id" size="sm"
+                  :variant="isEnrolled(asInfoRow(row)) ? 'danger' : 'primary'"
+                  :disabled="standalone || submitting || (!isEnrolled(asInfoRow(row)) && isFull(asInfoRow(row)))"
+                  @click="submitLesson(asInfoRow(row))">
+                  {{ isEnrolled(asInfoRow(row)) ? '退课' : isFull(asInfoRow(row)) ? '已满' : '选课' }}
+                </FcButton>
+                <FcBadge v-if="isEnrolled(asInfoRow(row))" tone="success" size="sm" dot>
                   已选上
                 </FcBadge>
                 <FcBadge
@@ -995,7 +1135,7 @@ onBeforeUnmount(() => {
                   :disabled="standalone"
                   @click="handleQueueFromInfo(asInfoRow(row))"
                 >
-                  加入定时选课
+                  {{ isFull(asInfoRow(row)) ? '候补' : '定时' }}
                 </FcButton>
                 <span v-else class="muted">—</span>
               </template>
@@ -1048,8 +1188,29 @@ onBeforeUnmount(() => {
           </FcButton>
         </template>
 
-        <!-- Search & Facet Filters -->
-        <div class="filter-grid" style="margin-bottom: 12px">
+        <FcButton size="sm" variant="secondary" :disabled="catalogLoading" @click="advanced = !advanced; loadCatalog(true)">
+          {{ advanced ? '返回快照筛选' : '高级筛选（在线）' }}
+        </FcButton>
+        <div v-if="advanced" class="filter-grid" style="margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
+          <input v-for="(label,key) in fields" :key="key" class="fc-input" v-model="filters[key]" :aria-label="label" :placeholder="label" maxlength="100" />
+          <select v-for="(spec,key) in facets" :key="key" v-model="filters[key]" class="fc-select" :aria-label="spec[1]">
+            <option :value="undefined">{{ spec[1] }}</option>
+            <option v-for="o in options[spec[0]]" :key="o.value" :value="o.value">{{ o.label }}</option>
+          </select>
+          <select v-model="filters.compulsory" class="fc-select" aria-label="修读类型">
+            <option :value="undefined">修读类型</option><option value="COMPULSORY">必修</option><option value="ELECTIVE">选修</option>
+          </select>
+          <label>节次 <select multiple v-model="periods" class="fc-select"><option v-for="o in options.periods" :key="o.value" :value="o.value">{{ o.label }}</option></select></label>
+          <input class="fc-input" v-model="teacherTerm" placeholder="教师姓名或工号" maxlength="80" @keyup.enter="findTeachers" />
+          <FcButton size="sm" @click="findTeachers">查询教师</FcButton>
+          <select class="fc-select" v-model="filters.teacher_id" aria-label="教师">
+            <option value="">全部教师</option>
+            <option v-for="t in teachers" :key="t.id" :value="t.id">{{ t.name }} · {{ t.code }} · {{ t.department }}</option>
+          </select>
+          <label><input type="checkbox" v-model="targetsOnly" /> 仅匹配目标教学班</label>
+          <FcButton size="sm" :loading="catalogLoading" @click="loadCatalog(true)">查询</FcButton>
+        </div>
+        <div v-else class="filter-grid" style="margin-bottom: 12px">
           <FcSearchInput
             v-model="catalogFilters.q"
             placeholder="搜索课程名、代码、教师、教学班、时间地点…"
@@ -1411,7 +1572,7 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- TAB 4: 已选课表 (timetable) -->
-    <section v-else class="section-stack">
+    <section v-else-if="activeTab === 'timetable'" class="section-stack">
       <section class="stats-grid">
         <FcStatCard
           label="已选课程数"
@@ -1477,6 +1638,19 @@ onBeforeUnmount(() => {
         </div>
       </FcCard>
     </section>
+
+    <FcCard v-if="activeTab === 'captures'" title="接口记录">
+      <div class="toolbar">
+        <label>抓取时长（秒） <input class="fc-input" type="number" v-model.number="duration" min="30" max="900" /></label>
+        <FcButton :disabled="standalone || captureBusy" @click="captureAction('start')">开始抓取</FcButton>
+        <FcButton :disabled="standalone || captureBusy" @click="captureAction('list')">刷新</FcButton>
+      </div>
+      <p v-for="item in captures" :key="item.name">
+        <FcButton variant="ghost" @click="captureAction('read',item.name)">{{ item.name }}</FcButton>
+        {{ item.request_count }} 条 · {{ item.updated_at }}
+      </p>
+      <pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ captureText }}</pre>
+    </FcCard>
 
     <!-- Logout Confirm Modal -->
     <FcModal

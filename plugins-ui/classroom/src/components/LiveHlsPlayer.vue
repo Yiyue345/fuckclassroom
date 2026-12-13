@@ -29,6 +29,7 @@ const props = defineProps<{
   courseId: string
   lessonId: string
   lessonTitle: string
+  scanEnabled: boolean
 }>()
 
 const videoRef = ref<HTMLVideoElement | null>(null)
@@ -228,6 +229,26 @@ async function ensureSlideFull(slide: LivePptSlideItem, signal?: AbortSignal): P
   }
 }
 
+const scanMessage = ref('')
+const scanned = new Set<number>()
+let scanQueue = Promise.resolve()
+function scanSlide(id: number, signal?: AbortSignal) {
+  if (!props.scanEnabled || scanned.has(id)) return
+  scanned.add(id)
+  const request = {course_id: props.courseId, lesson_id: props.lessonId, slide_id: id}
+  scanQueue = scanQueue.then(async () => {
+    if (signal?.aborted) return
+    try {
+      const data = await props.client.rpc<{matches: {sign?: {message: string}}[]}>('classroom.scan_slide', request)
+      if (!signal?.aborted && data.matches.length) {
+        scanMessage.value = data.matches.map(match => match.sign?.message || '检测到二维码，请查看课件').join(' · ')
+      }
+    } catch (error) {
+      if (!signal?.aborted) scanMessage.value = extractErrorMessage(error, '二维码识别失败')
+    }
+  })
+}
+
 function mergeSlides(incoming: LivePptSlideItem[], nextLastId: number): void {
   if (incoming.length > 0) {
     const existingIds = new Set(slides.value.map((s) => s.id))
@@ -239,6 +260,7 @@ function mergeSlides(incoming: LivePptSlideItem[], nextLastId: number): void {
         activeSlideId.value = latest.id
       }
       const signal = activeAbort?.signal
+      for (const slide of (existingIds.size ? appended : appended.slice(-1))) scanSlide(slide.id, signal)
       for (const slide of appended.slice(-12)) {
         void ensureSlideThumb(slide, signal)
       }
@@ -369,6 +391,8 @@ watch(
     destroyHls()
     revokeAllSlideBlobs()
     liveInfo.value = null
+    scanned.clear()
+    scanMessage.value = ''
     slides.value = []
     lastSlideId.value = 0
     activeSlideId.value = null
@@ -390,7 +414,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="cr-live-workspace">
-    <!-- Top Live Control Strip -->
+    <FcBanner v-if="scanMessage" tone="info" :title="scanMessage" />
     <div class="cr-live-bar">
       <div class="cr-live-bar__left">
         <FcBadge

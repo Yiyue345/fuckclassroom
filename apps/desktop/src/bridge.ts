@@ -607,7 +607,7 @@ export async function hostRequest<T>(config: SidecarConfig, path: string, init?:
   if (url.origin !== config.baseUrl) throw new Error('URL is outside the desktop Sidecar')
   const headers = new Headers(init?.headers)
   headers.set('Authorization', `Bearer ${config.sessionToken}`)
-  if (init?.body) headers.set('Content-Type', 'application/json')
+  if (init?.body && !(init.body instanceof Blob)) headers.set('Content-Type', 'application/json')
   const response = await fetch(url, {
     ...init,
     headers,

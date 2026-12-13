@@ -15,7 +15,7 @@ const tasksStore = useTasksStore()
 const router = useRouter()
 
 type ActiveTab = 'installed' | 'marketplace'
-type InstalledFilter = 'all' | 'enabled' | 'attention'
+type InstalledFilter = 'all' | 'enabled' | 'attention' | 'external'
 
 const activeTab = ref<ActiveTab>('installed')
 const installedFilter = ref<InstalledFilter>('all')
@@ -26,9 +26,33 @@ const triggeringReload = ref(false)
 
 const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase())
 
+const uploading = ref(false)
+async function installZip(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || uploading.value) return
+  if (!file.name.toLowerCase().endsWith('.zip') || file.size > 50 * 1024 * 1024) {
+    runtime.pushToast('请选择不超过 50 MB 的 ZIP 文件', 'error')
+    return
+  }
+  if (!window.confirm('安装本地插件 ' + file.name + '？请确认来源可信。')) return
+  uploading.value = true
+  try {
+    const result = await runtime.request<{name:string}>('/api/v1/plugins/install-upload', {
+      method:'POST', body:file, signal:AbortSignal.timeout(120000),
+    })
+    runtime.pushToast(result.name + ' 已安装，默认停用', 'success')
+    await pluginsStore.fetchInstalled()
+  } catch (error) {
+    runtime.pushToast(String(error), 'error')
+  } finally { uploading.value = false }
+}
+
 const filteredInstalled = computed(() => {
   const q = normalizedQuery.value
   return pluginsStore.plugins.filter((item) => {
+    if (installedFilter.value === 'external' && item.builtin) return false
     if (installedFilter.value === 'enabled' && !item.current_enabled && !item.desired_enabled) {
       return false
     }
@@ -250,6 +274,10 @@ onMounted(() => {
         </div>
 
         <div class="plugins-toolbar-right">
+          <label v-if="activeTab === 'installed' && pluginsStore.mutable" class="btn-subtle">
+            {{ uploading ? '正在安装…' : '安装本地 ZIP' }}
+            <input hidden type="file" accept=".zip" :disabled="uploading" @change="installZip" />
+          </label>
           <div class="search-field">
             <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="7.5" />
@@ -328,6 +356,8 @@ onMounted(() => {
             >
               待处理 ({{ pluginsStore.issueCount }})
             </button>
+            <button class="segmented-item" :class="{ active: installedFilter === 'external' }"
+              @click="installedFilter = 'external'">外部插件</button>
           </div>
           <span v-if="pluginsStore.overview" class="plugins-meta-caption">
             Plugin API v{{ pluginsStore.overview.api_version }} · App v{{ pluginsStore.overview.app_version }}

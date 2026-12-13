@@ -2,11 +2,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import type { PluginSessionStatus, WebVpnState } from '../bridge'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import { usePluginHostStore } from '../stores/pluginHost'
 import { useAccountsStore } from '../stores/accounts'
 import { useRuntimeStore } from '../stores/runtime'
 
 const runtime = useRuntimeStore()
 const accounts = useAccountsStore()
+const pluginHost = usePluginHostStore()
 
 const usernameInput = ref('')
 const passwordInput = ref('')
@@ -14,6 +16,16 @@ const showPassword = ref(false)
 const confirmClearOpen = ref(false)
 const formError = ref('')
 
+const clearingSessions = ref(false)
+async function clearSessions() {
+  if (clearingSessions.value || !window.confirm('清除所有插件登录状态？已保存的自动登录凭据会保留。')) return
+  clearingSessions.value = true
+  try {
+    await runtime.request('/api/v1/accounts/sessions/clear', {method:'POST',signal:AbortSignal.timeout(30000)})
+    runtime.pushToast('已清除插件登录状态', 'success')
+  } catch (error) { runtime.pushToast(String(error), 'error') }
+  finally { clearingSessions.value = false; await accounts.fetchAccounts() }
+}
 const snapshot = computed(() => accounts.snapshot)
 
 const canSubmitCredentials = computed(
@@ -25,8 +37,7 @@ const canSubmitCredentials = computed(
     runtime.ready,
 )
 
-const webvpnStatusMeta = computed(() => {
-  const state: WebVpnState = snapshot.value?.sessions.webvpn?.state ?? 'unknown'
+function describeGateway(state: WebVpnState) {
   switch (state) {
     case 'authenticated':
       return { label: '已认证', tone: 'tone-green', pulse: false }
@@ -47,7 +58,9 @@ const webvpnStatusMeta = computed(() => {
     default:
       return { label: '待检测', tone: 'tone-neutral', pulse: false }
   }
-})
+}
+
+const webvpnStatusMeta = computed(() => describeGateway(snapshot.value?.sessions.webvpn?.state ?? 'unknown'))
 
 type SessionDisplayRow = {
   key: string
@@ -81,19 +94,12 @@ function describePluginSession(key: string, status: PluginSessionStatus | null):
 
   // WebVPN-shaped status (e.g. lab_selection)
   if (typeof status.state === 'string') {
-    const ok = status.state === 'authenticated'
-    const tone = ok
-      ? 'tone-green'
-      : status.state === 'failed' || status.state === 'unreachable'
-        ? 'tone-red'
-        : status.state === 'unknown' || status.state === 'logged_out'
-          ? 'tone-neutral'
-          : 'tone-amber'
+    const gateway = describeGateway(status.state)
     return {
       key,
       title,
-      badgeLabel: ok ? '已认证' : status.state === 'unknown' ? '待检测' : status.state,
-      badgeTone: tone,
+      badgeLabel: gateway.label,
+      badgeTone: gateway.tone,
       message: status.reason || '共享 WebVPN 网关会话',
       meta: status.checked_at ? `检测于 ${status.checked_at}` : '',
     }
@@ -123,7 +129,7 @@ function describePluginSession(key: string, status: PluginSessionStatus | null):
   else if (status.saved_at) metaParts.push(`保存：${status.saved_at}`)
 
   return {
-    key,
+    key: key === 'selection' ? 'course_selection' : key,
     title,
     badgeLabel,
     badgeTone,
@@ -359,6 +365,7 @@ onMounted(() => {
             </div>
           </div>
 
+          <button class="btn-danger-outline" :disabled="clearingSessions" @click="clearSessions">清除插件登录状态</button>
           <div v-if="accounts.loading && !snapshot" class="settings-empty-note">
             正在读取插件会话状态…
           </div>
@@ -371,6 +378,8 @@ onMounted(() => {
             <li v-for="row in pluginSessionRows" :key="row.key" class="session-item">
               <div class="session-item-top">
                 <strong>{{ row.title }}</strong>
+                <RouterLink v-if="pluginHost.hasPage(row.key)" class="btn-subtle btn-compact"
+                  :to="'/plugin/' + row.key">进入插件</RouterLink>
                 <span class="status-pill" :class="row.badgeTone">{{ row.badgeLabel }}</span>
               </div>
               <p class="session-item-msg">{{ row.message }}</p>

@@ -20,12 +20,12 @@ from ..rpc import PluginRpcError, PluginRpcInvalidParams
 from .queries import (
     AUTH_TASK_TITLES, LIVE_QUALITIES, ClassroomQueries, live_info_payload, live_media, live_playlist, live_ppt_payload,
 )
-from .recording import allowed_recording_url
+from .recording import allowed_recording_url, recording_key
 
 PREFIX = "/api/v1/plugins/classroom"
 LESSON = "/courses/{course_id}/lessons/{lesson_id}"
 Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
-TermIdentifier = Identifier | Literal[""] | None
+TermIdentifier = Identifier | Literal["", "__all__"] | None
 DOWNLOAD_KINDS = {"video", "ppt", "transcript"}
 
 
@@ -94,6 +94,10 @@ class _DownloadParams(_DownloadOptions):
     lesson_id: Identifier
 
 
+class _BatchDelete(BaseModel):
+    relative_paths: list[Annotated[str, Field(min_length=1, max_length=1024)]] = Field(min_length=1, max_length=500)
+
+
 class _DeleteOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     relative_path: str = Field(min_length=1)
@@ -131,6 +135,7 @@ class ClassroomDesktopService:
         services = context.services
         self.config = context.config
         self.registry = context.registry
+        self.services = services
         self._auth_lock = Lock()
         self._login_lock = services.get("login_lock")
         self.queries = ClassroomQueries(
@@ -157,6 +162,8 @@ class ClassroomDesktopService:
         }
 
     def _select_term(self, snapshot, term_id):
+        if term_id == "__all__":
+            return None
         selected = term_id or self._term_id(snapshot)
         term = next((term for term in snapshot.terms if term.id == selected), None)
         if term is None and term_id:
@@ -212,6 +219,7 @@ class ClassroomDesktopService:
                 {
                     **_public_fields(resource, "token", "url"),
                     "id": str(index), "is_downloadable": downloadable,
+                    "recording_key": recording_key(course_id, lesson.id, index) if resource.kind == "video" else None,
                     "url": resource.url if resource.url and (
                         (resource.kind == "video" and downloadable)
                         or (resource.kind == "cover" and _is_allowed_classroom_asset(resource.url, "/play/"))
@@ -220,11 +228,19 @@ class ClassroomDesktopService:
                 for index, resource, downloadable in _resources(lesson)
             ]
             actions = []
+            if self.registry.is_enabled("attendance") and lesson.is_live:
+                actions.append({"id": "scan", "label": "识别签到码", "rpc_method": "classroom.scan_slide"})
             if any(resource["is_downloadable"] for resource in resources):
                 actions.append({"id": "download", "label": "下载", "rpc_method": "classroom.download_lesson"})
             if self.registry.is_enabled("processing"):
-                actions.append({"id": "extract", "label": "提取文字", "rpc_method": "processing.extract_lesson"})
-            lessons.append({**_public_fields(lesson, "raw", "resources"), "resources": resources, "actions": actions})
+                actions.append({"id": "extract", "label": "提取文字", "rpc_method": "classroom.extract_lesson"})
+            extraction = self.services.maybe("extraction_service")
+            transcribed = False
+            if extraction is not None and hasattr(extraction, "_lesson_dir"):
+                directory = extraction._lesson_dir(self.config.outputs_dir, detail, lesson)
+                transcribed = (directory / "transcript.md").is_file()
+            lessons.append({**_public_fields(lesson, "raw", "resources"), "resources": resources,
+                            "actions": actions, "transcribed": transcribed})
         return {"course": _public_fields(detail.course, "raw"), "lessons": lessons}
 
     def live(self, course_id, lesson_id, after_id):
@@ -408,6 +424,47 @@ def build_desktop_router(context):
     def download(course_id: Identifier, lesson_id: Identifier, options: _DownloadOptions | None = None):
         return service.download(course_id, lesson_id, options or _DownloadOptions())
 
+    @router.get(LESSON + "/ppt")
+    def ppt(course_id: Identifier, lesson_id: Identifier):
+        service.require_session()
+        exported = client.download_lesson_export(course_id, lesson_id, "ppt")
+        return Response(exported.content, media_type="application/octet-stream",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    def checked_file(path):
+        library = service.queries.library
+        if not _valid_relative_path(path) or PurePosixPath(path).suffix == ".part":
+            raise HTTPException(400, "文件路径非法")
+        if library.resolve(path) != library.root.resolve() / path:
+            raise HTTPException(400, "文件路径非法")
+        return path
+
+    @router.post("/downloads/local/{action}")
+    def open_download(action: Literal["open", "reveal"], body: _DeleteOptions):
+        library = service.queries.library
+        try:
+            path = checked_file(body.relative_path)
+            if action == "open":
+                if PurePosixPath(path).suffix.lower() not in {
+                    ".mp4", ".mp3", ".m4a", ".wav", ".webm", ".mov", ".ppt", ".pptx",
+                    ".pdf", ".docx", ".srt", ".txt", ".md", ".png", ".jpg", ".jpeg", ".vtt",
+                }:
+                    raise HTTPException(400, "此类型请在文件夹中查看")
+                library.open_file(path)
+            else:
+                library.reveal_file(path)
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise HTTPException(409, "本地文件不可用") from exc
+        return {"ok": True}
+
+    @router.post("/downloads/delete-many")
+    def delete_many(body: _BatchDelete):
+        try:
+            paths = [checked_file(path) for path in dict.fromkeys(body.relative_paths)]
+            return {"deleted": service.queries.library.delete_many(paths)}
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise HTTPException(409, "删除失败，请刷新文件列表") from exc
+
     @router.get("/downloads")
     def downloads():
         return service.downloads()
@@ -435,6 +492,20 @@ def register_rpc(context):
     registry = context.services.maybe("plugin_rpc")
     if registry is None:
         return
+
+    async def lesson_action(destination, _call, params):
+        plugin_id = destination.split(".", 1)[0]
+        if not context.registry.is_enabled(plugin_id):
+            raise PluginRpcError("目标插件未启用")
+        return await registry.call(plugin_id="classroom", permissions=(destination,),
+                                   method=destination, params=dict(params))
+
+    for local, destination in (
+        ("classroom.extract_lesson", "processing.extract_lesson"),
+        ("classroom.scan_slide", "attendance.scan_slide"),
+    ):
+        if local not in registry.methods:
+            registry.register(local, partial(lesson_action, destination))
 
     def invoke(model, operation, _call, params):
         try:

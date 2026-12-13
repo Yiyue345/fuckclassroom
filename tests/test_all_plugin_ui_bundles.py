@@ -169,6 +169,31 @@ class OfficialPluginUiBundleTests(unittest.TestCase):
                     host = client.post(f"{HOST}/plugins/{target}/view", headers=scoped)
                     self.assertEqual(host.status_code, 403, host.text)
 
+        classroom_headers = child_headers(tokens["classroom"])
+        prefix = "/api/v1/plugins/classroom/"
+        context = {"course_id":"qa-course", "lesson_id":"qa-lesson"}
+        for target, code in (("processing", 200), ("ai_summary", 403)):
+            response = client.post(prefix + "_navigate", headers=classroom_headers, json={**context, "target":target})
+            self.assertEqual(response.status_code, code, response.text)
+        invalid = client.post(prefix + "_rpc", headers=classroom_headers, json={
+            "method":"classroom.extract_lesson", "params":{"course_id":"../invalid"},
+        })
+        self.assertEqual(invalid.status_code, 400, invalid.text)
+        forbidden = client.post(prefix + "_rpc", headers=classroom_headers, json={
+            "method":"processing.extract_lesson", "params":context,
+        })
+        self.assertEqual(forbidden.status_code, 403)
+        for target, expected in (("classroom", 200), ("ai_summary", 400)):
+            navigation = client.post(
+                "/api/v1/plugins/processing/_navigate", headers=child_headers(tokens["processing"]),
+                json={**context, "target": target, "tab": "downloads"},
+            )
+            self.assertEqual(navigation.status_code, expected, navigation.text)
+        invalid_summary = client.post(
+            "/api/v1/plugins/processing/_rpc", headers=child_headers(tokens["processing"]),
+            json={"method": "processing.summarize_lesson", "params": {"course_id": "../invalid"}},
+        )
+        self.assertEqual(invalid_summary.status_code, 400, invalid_summary.text)
         missing_source = client.post(
             "/api/v1/plugins/ai_summary/courses/qa-course/lessons/qa-lesson/summarize",
             headers=child_headers(tokens["ai_summary"]),
@@ -234,7 +259,11 @@ class OfficialPluginUiBundleTests(unittest.TestCase):
         response = client.get(path)
         self.assertEqual(response.status_code, 200, path)
         self.assertEqual(response.content, source.read_bytes(), path)
-        self.assertCountEqual(response.headers["Content-Security-Policy"].split("; "), CSP, path)
+        expected = set(CSP)
+        if "/plugin-ui/classroom/" in path:
+            expected.remove(f"media-src {ORIGIN} blob:")
+            expected.add(f"media-src {ORIGIN} blob: https://classroom.guet.edu.cn/play/ https://classroom.guet.edu.cn/pgc/")
+        self.assertCountEqual(response.headers["Content-Security-Policy"].split("; "), expected, path)
         self.assertEqual(response.headers["Cache-Control"], "no-store", path)
         self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff", path)
         return response.text

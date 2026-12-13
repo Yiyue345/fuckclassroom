@@ -117,7 +117,12 @@ async function ensureMounted(options?: { forceReload?: boolean }) {
   if (!isMountedOnHost || pluginId.value !== id) return
   if (!pluginHost.hasPage(id)) return
 
-  const signature = `${id}:${runtime.generation ?? 0}:${reloadNonce.value}`
+  const search = new URLSearchParams()
+  for (const key of ['tab', 'course_id', 'lesson_id']) {
+    const value = route.query[key]
+    if (typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(value)) search.set(key, value)
+  }
+  const signature = `${search}:${id}:${runtime.generation ?? 0}:${reloadNonce.value}`
   if (!options?.forceReload && signature === lastMountedSignature && isCurrentMounted.value) {
     scheduleResize(true)
     return
@@ -136,6 +141,7 @@ async function ensureMounted(options?: { forceReload?: boolean }) {
 
   await pluginHost.openPluginPage(id, bounds, {
     forceReload: options?.forceReload,
+    search: search.toString(),
   })
   if (isMountedOnHost && pluginId.value === id) {
     scheduleResize(true)
@@ -222,7 +228,7 @@ async function openMoreMenu(event: MouseEvent) {
 }
 
 watch(
-  () => pluginId.value,
+  () => route.fullPath,
   () => {
     userClosed.value = false
     lastMountedSignature = ''

@@ -394,7 +394,7 @@ def create_desktop_runtime_app(
         app_config, headless=True, shared_task_manager=tasks, on_reloaded=on_reloaded,
     )
     desktop_api = build_desktop_api_router(reloadable, rollback_active=rollback_active)
-    plugin_ui = DesktopPluginUi(reloadable, desktop_api)
+    plugin_ui = DesktopPluginUi(reloadable, desktop_api, publish=publisher.publish)
     app = FastAPI(title="FuckClassroom Desktop", docs_url=None, redoc_url=None, openapi_url=None)
     runtime_identity = {
         "app_version": __version__,

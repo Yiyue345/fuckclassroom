@@ -45,6 +45,21 @@ def _build_isolated_config(root: Path) -> AppConfig:
 
 
 class EmbeddedAsgiTransportTest(unittest.TestCase):
+    def test_early_lifespan_failure_restores_environment(self):
+        import os
+
+        async def broken_app(scope, receive, send):
+            await receive()
+            raise RuntimeError("worker unavailable")
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"FUCKCLASSROOM_PLUGINS": "original"}):
+            config = _build_isolated_config(Path(directory))
+            with patch("fuckclassroom.desktop_runtime.create_desktop_runtime_app", return_value=broken_app):
+                with self.assertRaisesRegex(CliError, "worker unavailable"):
+                    with EmbeddedAsgiTransport(config, enabled_plugins=("core_ui",)):
+                        self.fail("startup should fail")
+            self.assertEqual(os.environ["FUCKCLASSROOM_PLUGINS"], "original")
+
     def test_health_runtime_info_and_demo_task_lifecycle(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config = _build_isolated_config(Path(directory))

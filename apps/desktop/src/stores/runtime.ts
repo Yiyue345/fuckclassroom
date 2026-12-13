@@ -85,11 +85,15 @@ export const useRuntimeStore = defineStore('runtime', () => {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   }
 
-  function applyTheme(next: Theme) {
+  const systemTheme = window.matchMedia?.('(prefers-color-scheme: dark)')
+  const followSystem = ref(true)
+  try { followSystem.value = !['light','dark'].includes(localStorage.getItem(THEME_STORAGE_KEY) ?? '') } catch {}
+  function applyTheme(next: Theme, automatic = false) {
+    followSystem.value = automatic
     theme.value = next
     document.documentElement.dataset.theme = next
     try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, next)
+      window.localStorage.setItem(THEME_STORAGE_KEY, automatic ? 'auto' : next)
     } catch {
       // Ignore storage failures.
     }
@@ -102,7 +106,11 @@ export const useRuntimeStore = defineStore('runtime', () => {
     }
   }
 
-  applyTheme(theme.value)
+  function useSystemTheme() {
+    applyTheme(systemTheme?.matches ? 'dark' : 'light', true)
+  }
+  systemTheme?.addEventListener('change', () => { if (followSystem.value) useSystemTheme() })
+  applyTheme(theme.value, followSystem.value)
 
   function subscribeTheme(fn: ThemeSubscriber): () => void {
     themeSubscribers.add(fn)
@@ -525,6 +533,7 @@ export const useRuntimeStore = defineStore('runtime', () => {
     pluginHostActive,
     isDesktopBackend,
     showBootstrapOverlay,
+    followSystem, useSystemTheme,
     setTheme: applyTheme,
     subscribeTheme,
     getTheme,

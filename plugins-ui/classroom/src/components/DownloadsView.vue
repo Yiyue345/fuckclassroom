@@ -63,13 +63,35 @@ const deleteOpen = ref(false)
 const deleteTarget = ref<DownloadedFileItem | null>(null)
 const deleting = ref(false)
 
+const selected = ref<string[]>([])
+async function fileAction(action: 'open' | 'reveal' | 'delete-many', path?: string) {
+  if (!props.client || deleting.value) return
+  const batch = action === 'delete-many'
+  if (batch && !window.confirm('确认删除所选的 ' + selected.value.length + ' 个文件？')) return
+  deleting.value = true
+  try {
+    await props.client.apiFetch(batch ? 'downloads/delete-many' : 'downloads/local/' + action, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(batch ? {relative_paths: selected.value} : {relative_path: path}),
+    })
+    if (batch) {
+      selected.value = []
+      emit('refresh')
+    }
+  } catch (error) {
+    emit('notify', {tone: 'danger', title: '文件操作失败', detail: extractErrorMessage(error)})
+  } finally {
+    deleting.value = false
+  }
+}
+
 const columns: FcTableColumn<Record<string, unknown>>[] = [
   { key: 'name', label: '文件名', minWidth: 240, sortable: true },
   { key: 'course_title', label: '课程 / 课次', minWidth: 210, sortable: true },
   { key: 'category', label: '类型', width: 108, sortable: true },
   { key: 'size_bytes', label: '大小', width: 112, align: 'right', numeric: true, sortable: true },
   { key: 'modified_at', label: '修改时间', width: 156, numeric: true, sortable: true },
-  { key: 'actions', label: '操作', width: 224, align: 'right' },
+  { key: 'actions', label: '操作', width: 370, align: 'right' },
 ]
 
 const totalBytes = computed(() =>
@@ -197,6 +219,7 @@ async function confirmDelete(): Promise<void> {
   deleting.value = true
   try {
     await deleteDownloadedFile(props.client, target.relative_path)
+    selected.value = selected.value.filter(path => path !== target.relative_path)
     deleteOpen.value = false
     deleteTarget.value = null
     emit('notify', {
@@ -290,6 +313,11 @@ async function confirmDelete(): Promise<void> {
         </div>
       </template>
 
+      <div class="cr-toolbar">
+        <FcButton size="sm" @click="selected = filteredAndSortedRows.slice(0,500).map(r => r.relative_path)">选择筛选结果（最多 500 项）</FcButton>
+        <FcButton size="sm" :disabled="!selected.length" @click="selected = []">取消选择</FcButton>
+        <FcButton size="sm" variant="danger" :disabled="!selected.length || selected.length > 500 || deleting" @click="fileAction('delete-many')">删除所选 ({{ selected.length }})</FcButton>
+      </div>
       <FcDataTable
         :columns="columns"
         :rows="filteredAndSortedRows"
@@ -304,6 +332,7 @@ async function confirmDelete(): Promise<void> {
         @sort-change="handleSortChange"
       >
         <template #cell-name="{ row }">
+          <input v-model="selected" type="checkbox" :value="asRow(row).relative_path" :aria-label="'选择 ' + asRow(row).name" />
           <div class="cr-file-cell">
             <span class="cr-file-cell__name" :title="asRow(row).name">
               {{ asRow(row).name }}
@@ -343,6 +372,8 @@ async function confirmDelete(): Promise<void> {
 
         <template #cell-actions="{ row }">
           <div class="cr-table-actions">
+            <FcButton size="sm" variant="ghost" @click="fileAction('open', asRow(row).relative_path)">打开</FcButton>
+            <FcButton size="sm" variant="ghost" @click="fileAction('reveal', asRow(row).relative_path)">定位</FcButton>
             <FcButton
               v-if="isPreviewableFile(asRow(row).name)"
               variant="primary"

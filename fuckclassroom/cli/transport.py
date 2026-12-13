@@ -402,7 +402,11 @@ class EmbeddedAsgiTransport(CliTransport):
             os.environ["FUCKCLASSROOM_PLUGINS"] = ",".join(self.enabled_plugins)
             self._patched_plugins_env = True
 
-        self._app = create_desktop_runtime_app(self.config, session_token=self._token)
+        try:
+            self._app = create_desktop_runtime_app(self.config, session_token=self._token)
+        except BaseException:
+            self.close()
+            raise
         loop = asyncio.new_event_loop()
         self._loop = loop
         ready = threading.Event()
@@ -451,10 +455,14 @@ class EmbeddedAsgiTransport(CliTransport):
 
         scope = {"type": "lifespan", "asgi": {"version": "3.0", "spec_version": "2.0"}}
         self._lifespan_task = asyncio.create_task(self._app(scope, receive, send))
+        self._lifespan_task.add_done_callback(lambda _: started.set())
         await self._lifespan_in.put({"type": "lifespan.startup"})
         await started.wait()
         if failed:
             raise RuntimeError(failed[0])
+        if self._lifespan_task.done():
+            await self._lifespan_task
+            raise RuntimeError("本地运行时在启动完成前退出")
 
     async def _stop_lifespan(self) -> None:
         if self._lifespan_in is not None and self._lifespan_task is not None:

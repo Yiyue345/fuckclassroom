@@ -251,6 +251,34 @@ def build_desktop_router(context):
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @router.get("/captures")
+    def captures():
+        return [{"name": row.name, "request_count": row.request_count, "updated_at": row.updated_at}
+                for row in selection.list_captures()]
+
+    @router.get("/captures/{name}")
+    def capture_detail(name: str):
+        if not name or len(name) > 128 or not any(item.name == name for item in selection.list_captures()):
+            raise HTTPException(404, "抓取记录不存在")
+        try:
+            return {"content": selection.read_capture_markdown(name)}
+        except (OSError, ValueError) as exc:
+            raise HTTPException(404, "无法读取抓取记录") from exc
+
+    @router.post("/captures")
+    def capture(duration_seconds: int = Query(180, ge=30, le=900)):
+        def run(progress):
+            selection.capture_interfaces_for_web(progress=progress, duration_seconds=duration_seconds)
+            return "/selection/captures"
+        return _task_payload(tasks.start("抓取选课接口", run))
+
+    @router.get("/operations/{task_id}")
+    def operation(task_id: str):
+        job = tasks.as_dict(task_id)
+        if not job or job["title"] not in {"选择缓存课程", "退选缓存课程"}:
+            raise HTTPException(404, "选课任务不存在")
+        return {"status": job["status"], "error": job.get("error")}
+
     @router.get("/counts")
     def live_counts():
         return _public_data(selection.get_live_selection_counts())

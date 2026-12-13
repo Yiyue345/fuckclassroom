@@ -177,6 +177,7 @@ def register_qr_assistant_routes(
     scanner: WxScanService | None = None,
     desktop_prefix: str = "",
     sign_in_cache: QrSignInCache | None = None,
+    rpc=None,
 ) -> None:
     app_config = config or AppConfig()
     classroom_client = classroom_client or ClassroomClient(app_config)
@@ -277,3 +278,21 @@ def register_qr_assistant_routes(
                 matches.append(public_match)
             # QR payloads and URLs can contain sign-in tokens.
             return {**result, "matches": matches}
+
+        if rpc is not None:
+            from ..rpc import PluginRpcError, PluginRpcInvalidParams
+            import re
+
+            def scan_slide(call, params):
+                ids = [params.get(key) for key in ("course_id", "lesson_id")]
+                slide_id = params.get("slide_id")
+                if not all(isinstance(i, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", i) for i in ids):
+                    raise PluginRpcInvalidParams("课次标识无效")
+                if type(slide_id) is not int or slide_id < 1:
+                    raise PluginRpcInvalidParams("课件页码无效")
+                try:
+                    return scan_desktop_ppt_qr(*ids, slide_id)
+                except HTTPException as exc:
+                    raise PluginRpcError(exc.detail) from exc
+
+            rpc.register("attendance.scan_slide", scan_slide)

@@ -41,6 +41,19 @@ def _clean_up_test_daemon(store: DaemonStateStore, token: str) -> None:
 
 
 class DaemonStateStoreTest(unittest.TestCase):
+    def test_stop_refuses_reused_pid(self):
+        from fuckclassroom.cli.protocol import CliError
+
+        state = {"pid": 1234, "session_id": "old"}
+        health = {"pid": 1234, "session_id": "new"}
+        with patch.object(DaemonStateStore, "probe", return_value=(state, health)), \
+                patch("fuckclassroom.cli.daemon.is_pid_alive", return_value=True), \
+                patch("fuckclassroom.cli.daemon._terminate_pid") as kill:
+            with self.assertRaises(CliError) as error:
+                daemon_stop(CliRuntimeOptions())
+            self.assertEqual(error.exception.code, "daemon_identity_mismatch")
+            kill.assert_not_called()
+
     @patch("fuckclassroom.cli.transport.is_pid_alive", return_value=False)
     def test_save_load_clear_and_stale_cleanup(self, is_pid_alive) -> None:
         with tempfile.TemporaryDirectory() as directory:

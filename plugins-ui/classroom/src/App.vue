@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { FcBanner, FcButton, FcCard, FcEmptyState } from '@fuckclassroom/ui-kit'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ClassroomHeader from './components/ClassroomHeader.vue'
 import CourseDetailView from './components/CourseDetailView.vue'
 import CoursesView from './components/CoursesView.vue'
@@ -220,7 +220,7 @@ async function handleAuthLogin(): Promise<void> {
     pushNotice({
       tone: 'info',
       title: '已启动课程录播登录任务',
-      detail: '请在弹出的验证窗口或任务中心完成登录，完成后点击「刷新」同步课程。',
+      detail: '请在弹出的验证窗口或任务中心完成登录，完成后自动同步课程。',
     })
   } catch (error) {
     pushNotice({
@@ -291,9 +291,26 @@ function handleTaskStarted(task: TaskSummary): void {
 async function bootstrap(): Promise<void> {
   await connect()
   if (isConnected.value) {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('tab') === 'downloads') activeTab.value = 'downloads'
     await Promise.all([loadOverview(), loadDownloads()])
+    const course = params.get('course_id')
+    if (course) await openCourse(course, params.get('lesson_id'))
   }
 }
+
+// Reconcile tasks started here with the host after login, verification or download.
+let taskTimer: number | undefined
+watch(() => runningTaskCount.value > 0, (running) => {
+  window.clearInterval(taskTimer)
+  if (!running) return
+  taskTimer = window.setInterval(async () => {
+    if (overviewLoading.value || !isConnected.value) return
+    await loadOverview()
+    if (!runningTaskCount.value) await loadDownloads()
+  }, 3000)
+})
+onUnmounted(() => window.clearInterval(taskTimer))
 
 onMounted(() => {
   void bootstrap()

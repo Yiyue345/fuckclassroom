@@ -160,6 +160,19 @@ class CourseSelectionDesktopApiTests(SelectionTestCase):
     def refresh_catalog(self):
         return self.tasks.run(self.assert_task(self.client.post(COURSE + "/catalog/refresh")))
 
+    def test_online_filter_and_capture_records(self):
+        response = self.client.get(COURSE + "/catalog/search?teacher_id=99&periods=2&periods=5&week_start=1")
+        self.assertEqual(response.status_code, 200, response.text[:150])
+        self.assertNotIn(SECRET, response.text)
+        self.assertEqual(response.json()["pagination"]["total"], len(self.courses))
+        self.assertEqual(self.client.get(COURSE + "/catalog/search?page_size=1000").status_code, 400)
+        self.session.list_captures.return_value = [SimpleNamespace(name="sample", request_count=2, updated_at=STAMP)]
+        self.session.read_capture_markdown.return_value = "# Sample"
+        self.assertEqual(self.client.get(COURSE + "/captures").json()[0]["request_count"], 2)
+        self.assertEqual(self.client.get(COURSE + "/captures/sample").json()["content"], "# Sample")
+        self.assertEqual(self.client.get(COURSE + "/captures/other").status_code, 404)
+        self.assertEqual(self.client.post(COURSE + "/captures?duration_seconds=1").status_code, 422)
+
     def test_overview_and_every_saved_info_view(self):
         response = self.client.get(COURSE + "/overview")
         self.assertEqual(response.status_code, 200)

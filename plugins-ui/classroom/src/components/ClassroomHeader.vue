@@ -112,7 +112,8 @@ function onTermSelect(event: Event): void {
             :disabled="!connected || refreshing"
             @change="onTermSelect"
           >
-            <option value="">默认 / 全部学期</option>
+            <option value="">默认学期</option>
+            <option value="__all__">全部学期</option>
             <option v-for="term in terms" :key="term.id" :value="term.id">
               {{ term.name }}{{ term.current ? '（当前）' : '' }}
             </option>

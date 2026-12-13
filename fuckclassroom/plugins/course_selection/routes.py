@@ -66,6 +66,7 @@ def register_routes(
             },
         )
 
+    @router.get("/api/v1/plugins/course_selection/catalog/search")
     @router.get("/api/selection/catalog")
     def selection_catalog_api(request: Request) -> JSONResponse:
         allowed = {
@@ -101,15 +102,24 @@ def register_routes(
         try:
             page = int(request.query_params.get("page", "1"))
             page_size = int(request.query_params.get("page_size", "50"))
-            return JSONResponse(query_legacy_catalog(
+            desktop = request.url.path.startswith("/api/v1/")
+            if desktop and (page < 1 or not 1 <= page_size <= 200 or len(filters["periods"]) > 40
+                            or any(len(value) > 200 for _, value in request.query_params.multi_items())):
+                raise HTTPException(400, "筛选条件或分页无效")
+            result = query_legacy_catalog(
                 course_selection, auto_selection, filters,
                 page=page, page_size=page_size,
                 targets=settings_store.load().catalog_lesson_name_targets,
                 targets_only=request.query_params.get("targets_only") == "1",
-            ))
+            )
+            if desktop:
+                from .desktop import _public_data
+                result = _public_data({key: result.get(key) for key in ("courses", "options", "pagination")})
+            return JSONResponse(result)
         except (CourseSelectionApiError, RuntimeError, TypeError, ValueError) as exc:
             return JSONResponse({"detail": str(exc)}, status_code=409)
 
+    @router.get("/api/v1/plugins/course_selection/catalog/teachers")
     @router.get("/api/selection/catalog/teachers")
     def selection_catalog_teachers_api(q: str = "") -> JSONResponse:
         try:

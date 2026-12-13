@@ -68,6 +68,7 @@ const recentLessons = ref<RecentLessonEntry[]>([])
 
 const loadingOutputs = ref(false)
 const extracting = ref(false)
+const summarizing = ref(false)
 const downloading = ref(false)
 const copiedFilename = ref('')
 let copyResetTimer: number | undefined
@@ -169,6 +170,34 @@ function validateInputs(): { cid: string; lid: string } | null {
     return null
   }
   return { cid, lid }
+}
+
+async function startSummary() {
+  if (!client || !outputsData.value || summarizing.value) return
+  const { course_id, lesson_id } = outputsData.value
+  summarizing.value = true
+  errorNotice.value = successNotice.value = ''
+  try {
+    const result = await client.rpc<ExtractResponse>('processing.summarize_lesson', { course_id, lesson_id })
+    successNotice.value = `AI 总结任务已提交（任务 ID：${result.task.id}）`
+  } catch (error) {
+    errorNotice.value = extractErrorMessage(error, '生成 AI 总结失败')
+  } finally {
+    summarizing.value = false
+  }
+}
+
+async function goToLesson(target: 'ai_summary' | 'classroom', tab?: 'downloads') {
+  if (!client || !outputsData.value) return
+  const {course_id, lesson_id} = outputsData.value
+  try {
+    await client.apiFetch('_navigate', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ target, course_id, lesson_id, tab }),
+    })
+  } catch (error) {
+    errorNotice.value = error instanceof Error ? error.message : '目标插件不可用'
+  }
 }
 
 async function fetchOutputs(): Promise<void> {
@@ -559,6 +588,10 @@ onBeforeUnmount(() => {
       "
     >
       <template v-if="outputsData" #actions>
+        <FcButton size="sm" variant="ghost" @click="goToLesson('classroom')">返回课程</FcButton>
+        <FcButton size="sm" variant="ghost" @click="goToLesson('classroom', 'downloads')">本地文件</FcButton>
+        <FcButton v-if="orderedDocKeys.includes('combined.md')" size="sm" :disabled="summarizing" @click="startSummary">生成 AI 总结</FcButton>
+        <FcButton size="sm" variant="ghost" @click="goToLesson('ai_summary')">查看总结</FcButton>
         <FcButton
           size="sm"
           variant="ghost"

@@ -81,6 +81,8 @@ source <(fc completion zsh --format text)
 
 先用 `daemon start` 启动后台进程，再运行需要持续执行的 `selection auto`、`lab waitlist`，或支持 `--no-wait` 的任务命令。CAS 的 `auth challenge` 和课堂派短信登录也要在同一守护进程内完成各步骤。用 `daemon status` 查看状态，用 `daemon stop` 停止进程。
 
+停止前，CLI 会向本地服务核对 PID 和会话 ID。验证通过后，CLI 通过带令牌的本地接口请求正常退出，并等待进程结束。若提示 `daemon_identity_mismatch`，请先用相同的 `--data-dir` 执行 `daemon status --json`，核对实际运行的实例。CLI 不会终止身份无法核实的进程。旧版服务若没有停止接口，仅对已核实的工作进程发送退出信号。
+
 连接另一个已运行的本机服务时，将其会话令牌注入 `FC_SESSION_TOKEN`，并显式指定地址。把 `8766` 换成实际端口。
 
 ```powershell

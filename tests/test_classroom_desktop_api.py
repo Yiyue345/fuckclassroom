@@ -136,6 +136,27 @@ class ClassroomDesktopApiTests(unittest.TestCase):
             self.api("GET", path, 409)
         self.api("POST", LESSON + "/download", 409)
 
+    def test_explicit_all_terms_and_resource_identity(self):
+        self.assertIsNone(self.api("GET", "/overview?term_id=__all__").json()["selected_term_id"])
+        self.assertIsNone(self.list_courses.call_args.kwargs["term"])
+        data = self.api("GET", "/courses/course-1").json()
+        video = next(row for row in data["lessons"][0]["resources"] if row["kind"] == "video")
+        self.assertRegex(video["recording_key"], r"^[0-9a-f]{24}$")
+        self.assertEqual(video["url"], "https://classroom.guet.edu.cn/play/recording.mp4")
+        with patch.object(self.classroom, "download_lesson_export", return_value=Mock(content=b"slides")):
+            self.assertEqual(self.api("GET", LESSON + "/ppt").content, b"slides")
+
+    def test_bulk_delete_validates_every_path_before_removing_files(self):
+        path = self.file("Course/Lesson/slide.pptx")
+        name = "Course/Lesson/slide.pptx"
+        self.api("POST", "/downloads/delete-many", 400, json={"relative_paths": [name, "../other"]})
+        self.assertTrue(path.exists())
+        self.file("Course/Lesson/app.exe")
+        self.api("POST", "/downloads/local/open", 400, json={"relative_path": "Course/Lesson/app.exe"})
+        result = self.api("POST", "/downloads/delete-many", json={"relative_paths": [name, name]})
+        self.assertEqual(result.json()["deleted"], 1)
+        self.assertFalse(path.exists())
+
     def test_terms_courses_pagination_and_errors(self):
         terms = self.api("GET", "/terms").json()
         self.assertEqual(terms["terms"][0]["name"], "Autumn")

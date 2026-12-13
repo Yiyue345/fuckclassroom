@@ -100,6 +100,7 @@ export interface LessonResourceItem {
   url: string | null
   file_type: string | null
   status: string | null
+  recording_key?: string | null
   is_downloadable: boolean
 }
 
@@ -110,6 +111,7 @@ export interface LessonActionItem {
 }
 
 export interface LessonItem {
+  transcribed?: boolean
   id: string
   title: string
   status_label: string

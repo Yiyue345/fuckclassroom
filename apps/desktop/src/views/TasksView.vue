@@ -1,10 +1,24 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { taskResult } from '../taskResult'
 import type { TaskRecord } from '../bridge'
 import { useRuntimeStore } from '../stores/runtime'
 import { useTasksStore } from '../stores/tasks'
 import type { TaskFilter } from '../stores/tasks'
 
+const router = useRouter()
+function goBack() {
+  const previous = window.history.state?.back
+  if (typeof previous === 'string' && previous.startsWith('/') && !previous.startsWith('//') && router.resolve(previous).matched.length) router.back()
+  else void router.push('/overview')
+}
+async function copyLogs(task: TaskRecord) {
+  try {
+    await navigator.clipboard.writeText(task.logs.map(l => [l.timestamp,l.level,l.message].join(' ')).join('\n'))
+    runtime.pushToast('日志已复制','success')
+  } catch { runtime.pushToast('无法访问剪贴板','error') }
+}
 const runtime = useRuntimeStore()
 const tasks = useTasksStore()
 
@@ -76,6 +90,7 @@ async function startQuickDemo() {
         </div>
 
         <div class="action-btns">
+          <button class="btn-subtle" @click="goBack">返回上一页</button>
           <button
             type="button"
             class="btn-subtle"
@@ -121,6 +136,9 @@ async function startQuickDemo() {
             </div>
 
             <div class="task-controls">
+              <button v-if="taskResult(task.result_url)" class="btn-subtle btn-compact"
+                @click="router.push(taskResult(task.result_url)!)">查看结果</button>
+              <button v-if="task.logs.length" class="btn-subtle btn-compact" @click="copyLogs(task)">复制日志</button>
               <span class="task-percent">{{ task.progress }}%</span>
               <button
                 v-if="task.status === 'running'"

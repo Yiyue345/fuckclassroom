@@ -30,6 +30,7 @@ import {
   resourceKindLabel,
   resourceKindTone,
 } from '../utils/format'
+import ReplaySlides from './ReplaySlides.vue'
 import LiveHlsPlayer from './LiveHlsPlayer.vue'
 
 const props = defineProps<{
@@ -99,41 +100,15 @@ const downloadableResources = computed<LessonResourceItem[]>(() =>
 )
 
 const extractAction = computed(() =>
-  currentLesson.value?.actions.find((a) => a.rpc_method === 'processing.extract_lesson') ?? null,
+  currentLesson.value?.actions.find((a) => a.rpc_method === 'classroom.extract_lesson') ?? null,
 )
 
-function normalizeMatch(value: string | null | undefined): string {
-  return (value ?? '').trim().toLowerCase().replace(/\s+/g, '')
-}
-
-/**
- * Local downloaded media files matching the current lesson (or falling back to same course).
- */
-const matchingLocalMedia = computed<DownloadedFileItem[]>(() => {
-  const playable = props.downloadedFiles.filter((file) => {
-    const cat = inferFileCategory(file.name)
-    return cat === 'video' || cat === 'audio'
-  })
-  if (!props.detail || !currentLesson.value) return []
-
-  const courseNorm = normalizeMatch(props.detail.course.title)
-  const lessonNorm = normalizeMatch(currentLesson.value.title)
-
-  const exactLesson = playable.filter((file) => {
-    const fCourse = normalizeMatch(file.course_title)
-    const fLesson = normalizeMatch(file.lesson_title)
-    const fPath = normalizeMatch(file.relative_path)
-    const matchCourse = !courseNorm || fCourse.includes(courseNorm) || courseNorm.includes(fCourse)
-    const matchLesson =
-      lessonNorm.length > 0
-      && (fLesson.includes(lessonNorm) || lessonNorm.includes(fLesson) || fPath.includes(lessonNorm))
-    return matchCourse && matchLesson
-  })
-  if (exactLesson.length > 0) return exactLesson
-
-  return playable.filter((file) => {
-    const fCourse = normalizeMatch(file.course_title)
-    return courseNorm.length > 0 && fCourse.length > 0 && (fCourse.includes(courseNorm) || courseNorm.includes(fCourse))
+const onlineRecording = computed(() => currentLesson.value?.resources.find(r => r.kind === 'video' && r.url)?.url)
+const matchingLocalMedia = computed(() => {
+  const keys = new Set(currentLesson.value?.resources.map(r => r.recording_key).filter(Boolean))
+  return props.downloadedFiles.filter(file => {
+    const key = /^录像_\d+_([0-9a-f]{24})\.mp4$/i.exec(file.name)?.[1]
+    return key && keys.has(key)
   })
 })
 
@@ -171,7 +146,9 @@ function toggleSelectAllDownloadable(): void {
   }
 }
 
+let signSequence = 0
 async function signSelectedLocalFile(): Promise<void> {
+  const sequence = ++signSequence
   signedLocalMedia.value = null
   localSignError.value = null
   if (!props.client || !selectedLocalFile.value) return
@@ -181,15 +158,17 @@ async function signSelectedLocalFile(): Promise<void> {
 
   signingLocal.value = true
   try {
-    signedLocalMedia.value = await signDownloadMedia(
+    const media = await signDownloadMedia(
       props.client,
       selectedLocalFile.value.relative_path,
       purpose,
     )
+    if (sequence === signSequence) signedLocalMedia.value = media
   } catch (error) {
+    if (sequence !== signSequence) return
     localSignError.value = extractErrorMessage(error, '无法签发本地媒体播放地址')
   } finally {
-    signingLocal.value = false
+    if (sequence === signSequence) signingLocal.value = false
   }
 }
 
@@ -292,17 +271,30 @@ async function handleDownloadAll(): Promise<void> {
   }
 }
 
+async function viewOutputs() {
+  if (!props.client || !props.detail || !currentLesson.value) return
+  try {
+    await props.client.apiFetch('_navigate', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({target:'processing', course_id:props.detail.course.id, lesson_id:currentLesson.value.id}),
+    })
+  } catch (error) {
+    emit('notify', {tone:'danger', title:'打开结果失败', detail:extractErrorMessage(error)})
+  }
+}
+
 async function handleExtractRpc(): Promise<void> {
   if (!props.client || !props.detail || !currentLesson.value || !extractAction.value) return
   extracting.value = true
   try {
-    await props.client.rpc(extractAction.value.rpc_method, {
+    const result = await props.client.rpc<{ task: TaskSummary }>(extractAction.value.rpc_method, {
       course_id: props.detail.course.id,
       lesson_id: currentLesson.value.id,
     })
+    emit('task-started', result.task)
     emit('notify', {
       tone: 'success',
-      title: '已触发跨插件文字提取',
+      title: '已启动文字提取',
       detail: `已向 processing 插件发送课次「${currentLesson.value.title}」的提取请求。`,
     })
   } catch (error) {
@@ -352,6 +344,8 @@ watch(
   () => {
     const first = matchingLocalMedia.value[0]
     if (!first) {
+      ++signSequence
+      signingLocal.value = false
       selectedLocalPath.value = ''
       signedLocalMedia.value = null
       return
@@ -510,6 +504,8 @@ watch(selectedLocalPath, () => {
                 </div>
 
                 <div class="cr-lesson-item__title">{{ lesson.title }}</div>
+                <span v-if="lesson.transcribed">已转写</span>
+                <span v-else-if="lesson.resources.some(r => r.kind === 'transcript' && r.is_downloadable)">平台转写</span>
 
                 <div class="cr-lesson-item__foot">
                   <span>{{ lesson.lecturer || lesson.room_name || '课堂录播' }}</span>
@@ -569,12 +565,18 @@ watch(selectedLocalPath, () => {
                 :client="client"
                 :course-id="detail.course.id"
                 :lesson-id="currentLesson.id"
-                :lesson-title="currentLesson.title"
+                 :lesson-title="currentLesson.title"
+                :scan-enabled="currentLesson.actions.some(a => a.id === 'scan')"
               />
 
               <!-- Recorded / Local Downloaded Media Player -->
-              <div v-else class="cr-local-player">
-                <template v-if="selectedLocalFile">
+              <div v-else class="replay-grid">
+                <div class="cr-local-player">
+                <template v-if="onlineRecording && !selectedLocalFile">
+                  <a :href="onlineRecording" target="_blank" rel="noopener noreferrer">新窗口打开录像</a>
+                  <video :key="onlineRecording" controls preload="metadata" class="cr-video-el" :src="onlineRecording" />
+                </template>
+                <template v-else-if="selectedLocalFile">
                   <div class="cr-local-player__bar">
                     <div class="cr-local-player__meta">
                       <FcBadge tone="primary" size="sm">本地录播播放</FcBadge>
@@ -637,8 +639,7 @@ watch(selectedLocalPath, () => {
 
                 <FcEmptyState
                   v-else
-                  title="该课次尚未下载本地录播视频"
-                  description="为保障流畅拖拽与离线学习，录播视频需先下载至本地库，随后将通过 HMAC 签名地址直接播放。"
+                  title="暂无可播放录像"
                   compact
                 >
                   <template #action>
@@ -658,6 +659,10 @@ watch(selectedLocalPath, () => {
                     </div>
                   </template>
                 </FcEmptyState>
+                </div>
+                <ReplaySlides v-if="client && detail && currentLesson.resources.some(r => r.kind === 'ppt')"
+                  :key="detail.course.id + '/' + currentLesson.id" :client="client"
+                  :course-id="detail.course.id" :lesson-id="currentLesson.id" />
               </div>
             </FcCard>
 
@@ -684,6 +689,7 @@ watch(selectedLocalPath, () => {
             >
               <template #actions>
                 <div class="cr-inline-actions">
+                  <FcButton v-if="extractAction" variant="secondary" size="sm" @click="viewOutputs">查看提取结果</FcButton>
                   <FcButton
                     v-if="extractAction"
                     variant="ghost"
@@ -738,7 +744,7 @@ watch(selectedLocalPath, () => {
                     <span>全选可下载资源 ({{ selectedResourceIds.length }}/{{ downloadableResources.length }})</span>
                   </label>
                   <span class="cr-muted-hint">
-                    已下载的本地文件数：{{ formatFileSize(matchingLocalMedia.reduce((acc, f) => acc + f.size_bytes, 0)) }}
+                    本地媒体 {{ matchingLocalMedia.length }} 个 · {{ formatFileSize(matchingLocalMedia.reduce((acc, f) => acc + f.size_bytes, 0)) }}
                   </span>
                 </div>
 
@@ -799,3 +805,9 @@ watch(selectedLocalPath, () => {
     </template>
   </div>
 </template>
+
+<style scoped>
+.replay-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); gap:12px }
+.replay-grid > * { min-width:0 }
+.cr-video-el { width:100% }
+</style>

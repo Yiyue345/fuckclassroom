@@ -22,6 +22,36 @@ let scrollContainer: HTMLElement | null = null
 let rafId: number | null = null
 let lockUntil = 0
 
+const clearing = ref(false)
+async function clearCache() {
+  if (clearing.value || !window.confirm('确认清除课程与资源缓存？')) return
+  clearing.value = true
+  try {
+    await runtime.request('/api/v1/settings/cache/clear', {method:'POST'})
+    runtime.pushToast('缓存已清除','success')
+    await settingsStore.fetchSettings()
+  } catch (error) { runtime.pushToast(String(error),'error') }
+  finally { clearing.value = false }
+}
+
+type ModelInfo = {models:{model:string;installed:boolean}[];compute_types:{cpu:string[];cuda:string[]};auto_device:string;cuda_available:boolean}
+const modelInfo = ref<ModelInfo>()
+const terms = ref<{id:string;year:string;season:string}[]>([])
+const precisions = computed(() => {
+  const info = modelInfo.value
+  const device = settingsStore.draftValues.asr_device
+  const cuda = device === 'cuda' || (device === 'auto' && info?.auto_device === 'cuda')
+  return info?.compute_types[cuda ? 'cuda' : 'cpu'] ?? []
+})
+watch(() => [runtime.ready, settingsStore.schema] as const, ([ready,schema]) => {
+  if (!ready) return
+  const fields = schema.flatMap(s => s.fields.map(f => f.name))
+  if (fields.includes('asr_model')) void runtime.request<ModelInfo>('/api/v1/plugins/transcription/status', {signal:AbortSignal.timeout(30000)})
+    .then(data => { modelInfo.value = data }).catch(() => { modelInfo.value = undefined })
+  if (fields.includes('default_term_id')) void runtime.request<{terms:typeof terms.value}>('/api/v1/plugins/classroom/overview')
+    .then(data => { terms.value = data.terms }).catch(() => { terms.value = [] })
+}, {immediate:true})
+
 const sections = computed<SettingsSectionSchema[]>(() => settingsStore.schema)
 
 type ExtraPluginSettingsSection = PluginSettingsSection & {
@@ -346,6 +376,14 @@ onUnmounted(() => {
               <h2>{{ section.title }}</h2>
               <p v-if="section.description">{{ section.description }}</p>
             </div>
+            <template v-if="section.id === 'appearance'">
+              <div class="segmented">
+                <button class="segmented-item" :class="{active:runtime.followSystem}" @click="runtime.useSystemTheme()">跟随系统</button>
+                <button class="segmented-item" :class="{active:!runtime.followSystem && runtime.theme === 'light'}" @click="runtime.setTheme('light')">浅色</button>
+                <button class="segmented-item" :class="{active:!runtime.followSystem && runtime.theme === 'dark'}" @click="runtime.setTheme('dark')">深色</button>
+              </div>
+              <button class="btn-subtle" @click="router.push('/about')">关于</button>
+            </template>
             <button
               v-if="section.id === 'storage'"
               type="button"
@@ -355,6 +393,10 @@ onUnmounted(() => {
               打开数据目录
             </button>
           </div>
+
+          <button v-if="section.fields.some(f => f.name === 'cache_file_count')" class="btn-danger-outline"
+            :disabled="clearing || settingsStore.saving || settingsStore.isDirty"
+            @click="clearCache">清除缓存</button>
 
           <!-- Read-only Metrics Grid (e.g. Storage Cache) -->
           <div v-if="isReadOnlySection(section)" class="readonly-metrics-grid">
@@ -368,12 +410,12 @@ onUnmounted(() => {
           </div>
 
           <!-- Empty fields fallback -->
-          <p v-else-if="!section.fields.length" class="settings-empty-note">
+          <p v-else-if="!section.fields.length && section.id !== 'appearance'" class="settings-empty-note">
             该分组当前没有可编辑字段。
           </p>
 
           <!-- Declarative Field List -->
-          <div v-else class="settings-fields">
+          <div v-else-if="section.fields.length" class="settings-fields">
             <div
               v-for="field in section.fields"
               :key="field.name"
@@ -466,6 +508,30 @@ onUnmounted(() => {
               </template>
 
               <!-- Select Field -->
+              <template v-else-if="field.name === 'default_term_id'">
+                <label for="term-select" class="field-label">默认学期</label>
+                <select id="term-select" class="select" :value="settingsStore.draftValues[field.name]"
+                  @change="settingsStore.setFieldValue(field.name, ($event.target as HTMLSelectElement).value)">
+                  <option value="">当前学期</option><option value="__all__">全部学期</option>
+                  <option v-if="settingsStore.draftValues[field.name] && settingsStore.draftValues[field.name] !== '__all__' &&
+                    !terms.some(term => term.id === settingsStore.draftValues[field.name])"
+                    :value="settingsStore.draftValues[field.name]">{{ settingsStore.draftValues[field.name] }}</option>
+                  <option v-for="term in terms" :key="term.id" :value="term.id">{{ term.year }} 第 {{ term.season }} 学期</option>
+                </select>
+              </template>
+              <template v-else-if="modelInfo && (field.name === 'asr_model' || field.name === 'asr_compute_type')">
+                <label class="field-label" :for="field.name">{{ field.label }}</label>
+                <div class="setting-control-col">
+                  <input :id="field.name" class="input" :list="field.name + '-options'" :value="String(settingsStore.draftValues[field.name] ?? '')"
+                    @input="settingsStore.setFieldValue(field.name, ($event.target as HTMLInputElement).value)" />
+                  <datalist v-if="field.name === 'asr_model'" :id="field.name + '-options'">
+                    <option v-for="m in modelInfo.models" :key="m.model" :value="m.model">{{ m.installed ? '已安装' : '未安装' }}</option>
+                  </datalist>
+                  <datalist v-else :id="field.name + '-options'"><option v-for="value in precisions" :key="value" :value="value" /></datalist>
+                  <button v-if="field.name === 'asr_model'" class="btn-micro" @click="router.push('/plugin/transcription')">管理模型</button>
+                  <p v-else-if="!precisions.length" class="field-hint">当前设备不可用，已保留原设置</p>
+                </div>
+              </template>
               <template v-else-if="field.type === 'select'">
                 <div class="setting-label-col">
                   <label :for="`setting-${field.name}`" class="field-label">

@@ -169,7 +169,7 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
   async function openPluginPage(
     pluginId: string,
     bounds: PluginViewBounds,
-    options?: { forceReload?: boolean; keepAlive?: boolean },
+    options?: { forceReload?: boolean; keepAlive?: boolean; search?: string },
   ): Promise<PluginViewPoolSnapshot | null> {
     if (!runtime.ready || !runtime.isDesktopBackend) return null
     const seq = ++mountSeq
@@ -225,10 +225,12 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
         }
       }
 
+      const targetUrl = new URL(activeSession.pluginUiUrl)
+      targetUrl.search = options?.search ?? ''
       const desiredKeepAlive = options?.keepAlive ?? activeSession.keepAlive
       const snapshot = await invoke<PluginViewPoolSnapshot>('mount_or_activate_plugin_webview', {
         pluginId,
-        url: activeSession.pluginUiUrl,
+        url: targetUrl.href,
         x: bounds.x,
         y: bounds.y,
         width: bounds.width,
