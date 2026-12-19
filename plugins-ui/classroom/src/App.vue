@@ -241,8 +241,7 @@ async function handleAuthVerify(): Promise<void> {
     handleTaskStarted(res.task)
     pushNotice({
       tone: 'info',
-      title: '已提交会话验证任务',
-      detail: `任务编号 ${res.task.id}，系统正在校验当前登录态或尝试自动续期。`,
+      title: '正在检查登录状态',
     })
   } catch (error) {
     pushNotice({
@@ -345,16 +344,16 @@ onMounted(() => {
         <div class="cr-connecting-state">
           <span class="fc-spinner" />
           <div>
-            <div class="cr-connecting-state__title">正在初始化课程录播工作台…</div>
-            <div class="cr-connecting-state__sub">正在与桌面宿主建立作用域隔离授权并同步主题</div>
+            <div class="cr-connecting-state__title">正在加载课程…</div>
+
           </div>
         </div>
       </FcCard>
 
       <!-- Standalone / Offline Preview Notice -->
       <template v-else-if="mode === 'standalone'">
-        <FcBanner tone="info" title="独立预览 / 离线演示模式">
-          {{ statusDetail }}
+        <FcBanner tone="info" title="预览模式">
+          请在桌面应用中打开课程。
           <template #action>
             <FcButton variant="secondary" size="sm" @click="toggleStandaloneTheme">
               切换为{{ theme === 'dark' ? '浅色' : '深色' }}主题
@@ -362,25 +361,10 @@ onMounted(() => {
           </template>
         </FcBanner>
 
-        <FcCard
-          title="课程录播独立业务插件（Vue 3 + Plugin UI SDK v1）"
-          subtitle="零外部 CDN · 作用域隔离认证 · 实时主题同步"
-        >
-          <FcEmptyState
-            title="请在 FuckClassroom 桌面端打开此页面"
-            description="本插件通过 Tauri 子 WebView 提供的 #child= 一次性凭证完成握手，获取仅限于 classroom 命名空间的 Bearer 令牌、HLS 直播流代理、同步课件拉取与本地 HMAC 媒体签名。"
-          >
-            <template #action>
-              <FcButton variant="primary" size="sm" @click="bootstrap">
-                重新检测宿主连接
-              </FcButton>
-            </template>
-          </FcEmptyState>
-        </FcCard>
       </template>
 
       <!-- Bridge Error Notice -->
-      <FcBanner v-else-if="mode === 'error'" tone="danger" title="无法连接桌面桥接服务">
+      <FcBanner v-else-if="mode === 'error'" tone="danger" title="连接失败">
         {{ statusDetail }}
         <template #action>
           <FcButton variant="primary" size="sm" @click="bootstrap">重新连接</FcButton>

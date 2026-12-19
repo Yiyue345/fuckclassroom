@@ -190,7 +190,7 @@ async function attachStream(playlistUrl: string): Promise<void> {
     hls.attachMedia(videoEl)
   } else {
     streamStatus.value = 'error'
-    streamError.value = '当前 WebView 环境不支持 MSE/HLS 播放。'
+    streamError.value = '当前设备无法播放此直播。'
   }
 }
 

@@ -1,10 +1,10 @@
 <script setup lang="ts">
+import { diagnostics } from '../preferences'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { errorText } from '../bridge'
 import type { ManagedDirKind } from '../bridge'
 import MicroSlotBar from '../components/MicroSlotBar.vue'
-import UpdaterBanner from '../components/UpdaterBanner.vue'
 import { useRuntimeStore } from '../stores/runtime'
 import { usePluginHostStore } from '../stores/pluginHost'
 import { useTasksStore } from '../stores/tasks'
@@ -20,6 +20,7 @@ type Overview = {
   file_summary:{count:number}
   session:{is_logged_in:boolean}
 }
+const running = computed(() => tasks.tasks.filter(task => task.status === 'running'))
 const overview = ref<Overview>()
 const overviewError = ref('')
 watch(() => [runtime.ready,runtime.generation,plugins.hasPage('classroom')] as const, async ([ready,,enabled],_,cleanup) => {
@@ -105,13 +106,6 @@ function testNotification() {
   })
 }
 
-function toggleTrayBehavior(event: Event) {
-  const checked = (event.target as HTMLInputElement).checked
-  void runAction('tray', async () => {
-    await runtime.setMinimizeToTray(checked)
-  })
-}
-
 async function copyPath(key: string, value: string) {
   if (!value || value === '—') return
   try {
@@ -136,32 +130,46 @@ async function openDir(kind: ManagedDirKind) {
 
 <template>
   <div class="overview-page">
-    <section v-if="plugins.hasPage('classroom')" class="card">
-      <div class="card-head">
-        <h2>我的课程</h2>
-        <button class="btn-subtle" @click="router.push('/plugin/classroom?tab=downloads')">文件管理 {{ overview?.file_summary.count }}</button>
-        <button class="primary" @click="router.push('/plugin/classroom')">{{ overview?.session.is_logged_in ? '全部课程' : '课程录播' }}</button>
+    <section v-if="plugins.hasPage('classroom')" class="sec">
+      <div v-for="live in overview?.live_lessons" :key="live.course_id + '/' + live.lesson_id" class="live-strip">
+        <div>
+          <span class="live-state">直播中</span><strong>{{ live.course_title }}</strong>
+          <div class="row-sub">{{ live.lesson_title }}</div>
+        </div>
+        <button class="primary" @click="router.push({path:'/plugin/classroom',query:{course_id:live.course_id,lesson_id:live.lesson_id}})">进入课堂</button>
+      </div>
+      <div v-if="overview?.courses.length" class="sec-head">
+        <h2 class="sec-title">我的课程</h2>
       </div>
       <p v-if="overviewError" class="inline-alert">{{ overviewError }}</p>
-      <div v-for="live in overview?.live_lessons" :key="live.course_id + '/' + live.lesson_id">
-        <button class="btn-subtle" @click="router.push({path:'/plugin/classroom',query:{course_id:live.course_id,lesson_id:live.lesson_id}})">
-          直播中 · {{ live.course_title }} · {{ live.lesson_title }}
-        </button>
-      </div>
-      <div class="course-links">
-        <button v-for="course in overview?.courses.slice(0,8)" :key="course.id" class="btn-subtle"
+      <div class="course-grid">
+        <button v-for="course in overview?.courses.slice(0,8)" :key="course.id" class="course-tile"
           @click="router.push({path:'/plugin/classroom',query:{course_id:course.id}})">
-          {{ course.title }} · {{ course.teacher }}
+          <strong class="course-name">{{ course.title }}</strong><span v-if="course.teacher" class="course-meta">{{ course.teacher }}</span>
         </button>
       </div>
     </section>
-    <section class="card">
-      <div class="card-head"><h2>近期任务</h2><button class="btn-subtle" @click="router.push('/tasks')">任务中心</button></div>
-      <p v-if="!tasks.tasks.length">暂无任务</p>
-      <p v-for="task in tasks.tasks.slice(0,5)" :key="task.id">{{ task.title }} · {{ task.progress }}% · {{ task.message }}</p>
+    <section v-else class="sec">
+      <div class="sec-head"><h2 class="sec-title">常用功能</h2><button class="btn-ghost" @click="router.push('/plugins')">管理插件</button></div>
+      <div class="list-group">
+        <button v-for="item in plugins.navItems" :key="item.id" class="list-row" @click="router.push('/plugin/'+item.plugin_id)">{{ item.label }}</button>
+        <button v-if="!plugins.navItems.length" class="list-row" @click="router.push('/plugins')">添加插件</button>
+      </div>
     </section>
-    <UpdaterBanner mode="card" />
-    <details><summary>运行状态与诊断</summary>
+    <section v-if="running.length" class="sec">
+      <div class="sec-head"><h2 class="sec-title">正在进行</h2><button class="btn-ghost" @click="router.push('/tasks')">全部任务</button></div>
+      <div class="list-group">
+        <button v-for="task in running" :key="task.id" class="list-row" @click="router.push('/tasks')">
+          <strong class="row-main">{{ task.title }}</strong>
+          <span class="overview-progress">
+            <span class="task-progress-track"><span class="task-progress-fill" :style="{width:task.progress + '%'}" /></span>
+          </span>
+          {{ task.progress }}%
+        </button>
+      </div>
+    </section>
+    <MicroSlotBar slot-name="overview.actions" />
+    <details v-if="diagnostics"><summary>运行状态与诊断</summary>
     <section class="metric-strip" aria-label="核心运行指标">
       <article class="metric-tile">
         <div class="metric-top">
@@ -223,7 +231,7 @@ async function openDir(kind: ManagedDirKind) {
       <button type="button" class="btn-ghost" @click="actionError = ''">关闭</button>
     </div>
 
-    <MicroSlotBar slot-name="overview.actions" label="插件快捷操作" />
+
 
     <div class="overview-grid">
       <section class="card" aria-labelledby="controls-heading">
@@ -300,21 +308,7 @@ async function openDir(kind: ManagedDirKind) {
             </div>
           </div>
 
-          <div class="action-row">
-            <div class="action-copy">
-              <strong>关闭窗口时最小化到托盘</strong>
-              <span>防止语音转写、课堂提取或定时选课被误关闭中断；可在托盘菜单彻底退出。</span>
-            </div>
-            <label class="switch">
-              <input
-                type="checkbox"
-                :checked="runtime.trayBehavior.minimizeToTrayOnClose"
-                :disabled="busyAction === 'tray'"
-                @change="toggleTrayBehavior"
-              >
-              <span class="switch-track" aria-hidden="true" />
-            </label>
-          </div>
+
         </div>
 
         <div class="card-foot">
@@ -371,6 +365,5 @@ async function openDir(kind: ManagedDirKind) {
   </div>
 </template>
 <style scoped>
-.course-links { display:flex; flex-wrap:wrap; gap:8px }
 summary { cursor:pointer; padding:12px 0 }
 </style>

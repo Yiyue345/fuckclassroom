@@ -67,7 +67,7 @@ const engineCards = computed(() => {
       available: Boolean(s?.rapidocr_available),
       selected: s?.engine === 'rapidocr' || effectiveEngine.value === 'rapidocr',
       description:
-        '优先本地推理引擎，支持中英文排版、SHA-256 持久缓存与多线程并发，离线即可高速识别 PPT 截图。',
+        '支持离线识别中英文课件。',
     },
     {
       id: 'tesseract',
@@ -158,24 +158,11 @@ onBeforeUnmount(() => {
   <main class="plugin-page">
     <header class="plugin-header">
       <div class="plugin-header__titles">
-        <span class="plugin-header__eyebrow">Slide OCR Diagnostics</span>
-        <h1 class="plugin-header__title">PPT 文字识别诊断与缓存管理</h1>
-        <p class="plugin-header__subtitle">
-          查看本地 RapidOCR、Tesseract 与 AI 视觉引擎就绪状态、并发推理参数及图片识别持久缓存。
-        </p>
+        <h1 class="plugin-header__title">课件文字识别</h1>
       </div>
 
       <div class="plugin-header__actions">
-        <FcBadge v-if="bridgeMode === 'connected'" tone="success" dot>
-          已连接桌面宿主
-        </FcBadge>
-        <FcBadge v-else-if="bridgeMode === 'connecting'" tone="primary" dot pulse>
-          正在建立宿主桥接
-        </FcBadge>
-        <FcBadge v-else-if="bridgeMode === 'standalone'" tone="warning" dot>
-          独立预览模式
-        </FcBadge>
-        <FcBadge v-else tone="danger" dot>桥接失败</FcBadge>
+
 
         <FcButton
           v-if="isConnected"
@@ -184,7 +171,7 @@ onBeforeUnmount(() => {
           :loading="loadingStatus"
           @click="loadStatus"
         >
-          刷新诊断状态
+          刷新
         </FcButton>
 
         <FcButton
@@ -201,12 +188,9 @@ onBeforeUnmount(() => {
     <FcBanner
       v-if="bridgeMode === 'standalone'"
       tone="info"
-      title="当前处于独立预览模式（未检测到宿主 #child 凭证）"
-    >
-      请在 FuckClassroom 桌面端主窗口中打开「PPT 文字识别」插件页面，以读取子进程 OCR 引擎状态与管理缓存。
-    </FcBanner>
+      title="预览模式">请在桌面应用中打开此功能。</FcBanner>
 
-    <FcBanner v-else-if="bridgeMode === 'error'" tone="danger" title="插件桥接初始化失败">
+    <FcBanner v-else-if="bridgeMode === 'error'" tone="danger" title="连接失败">
       {{ bridgeError }}
     </FcBanner>
 
@@ -238,12 +222,13 @@ onBeforeUnmount(() => {
       {{ successNotice }}
     </FcBanner>
 
+    <details class="fc-expander"><summary>查看状态</summary>
     <section class="stat-grid" aria-label="OCR 状态概览">
       <FcStatCard
         label="配置引擎策略"
         :value="statusData ? statusData.engine : '—'"
         :tone="statusData ? (effectiveEngine ? 'success' : 'danger') : 'neutral'"
-        :hint="statusData ? `实际生效：${effectiveEngineLabel}` : '连接宿主后显示'"
+        :hint="statusData ? `实际生效：${effectiveEngineLabel}` : '等待连接'"
       >
         <template v-if="statusData" #badge>
           <FcBadge :tone="effectiveEngine ? 'success' : 'danger'" size="sm" dot>
@@ -291,11 +276,10 @@ onBeforeUnmount(() => {
         </template>
       </FcStatCard>
     </section>
+    </details>
 
-    <FcCard
-      title="识别引擎可用性诊断"
-      subtitle="当策略设为 auto 时，系统按 RapidOCR → Tesseract → AI 视觉模型的顺序自动回退。"
-    >
+    <details class="fc-expander"><summary>识别引擎</summary>
+      <div class="fc-expander__body">
       <template v-if="statusData">
         <div class="engine-grid">
           <article
@@ -351,11 +335,11 @@ onBeforeUnmount(() => {
         :title="loadingStatus ? '正在诊断 OCR 引擎...' : '暂无诊断信息'"
         description="连接至 FuckClassroom 桌面端后即可查看本地 OCR 引擎状态。"
       />
-    </FcCard>
+    </div>
+    </details>
 
     <FcCard
-      title="OCR 持久缓存管理"
-      subtitle="RapidOCR 按图片 SHA-256 指纹与推理参数命名空间缓存识别结果，避免重复推理相同幻灯片。"
+      title="识别缓存"
     >
       <div class="cache-panel">
         <div class="cache-panel__info">
@@ -397,7 +381,7 @@ onBeforeUnmount(() => {
       @update:open="(open) => { if (!open) closeConfirmModal() }"
     >
       <p style="margin: 0">
-        确定要清空所有本地 OCR 持久缓存吗？已生成的课次文档（<code>ppt_ocr.md</code>、<code>combined.md</code>）不会被删除。
+        清空识别缓存？已生成的文档会保留。
       </p>
       <div v-if="statusData" class="modal-summary">
         <span>待清理条目：<strong>{{ statusData.cache.entries }} 条</strong></span>

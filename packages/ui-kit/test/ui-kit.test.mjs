@@ -60,6 +60,7 @@ const EXPECTED_THEME_TOKENS = [
 ]
 
 const EXPECTED_COMPONENTS = [
+  'FcExpander',
   'FcButton',
   'FcBadge',
   'FcCard',
@@ -74,7 +75,7 @@ const EXPECTED_COMPONENTS = [
   'FcDataTable',
 ]
 
-test('exports all 12 components, virtual scroll helper, and plugin installer', () => {
+test('exports all 13 components, virtual scroll helper, and plugin installer', () => {
   for (const name of EXPECTED_COMPONENTS) {
     const comp = uiKit[name]
     assert.ok(comp, `Expected export ${name} to exist`)
@@ -324,4 +325,31 @@ test('npm pack --dry-run contains only clean dist/, README.md, and package.json'
   } finally {
     rmSync(cacheDir, { recursive: true, force: true })
   }
+})
+
+test('undo cancels a pending submission, including when the view closes', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const renderer = vue.createRenderer({
+    createElement: () => ({}), insert() {}, remove() {}, patchProp() {}, setElementText() {},
+  })
+  let pending
+  const app = renderer.createApp({
+    setup() {
+      pending = uiKit.usePendingSubmit()
+      return () => vue.h('div')
+    },
+  })
+  app.mount({})
+  const first = pending.waitForSubmit()
+  assert.equal(await pending.waitForSubmit(), false)
+  t.mock.timers.tick(1000)
+  assert.equal(pending.remaining.value, 2)
+  pending.undo()
+  assert.equal(await first, false)
+  const next = pending.waitForSubmit()
+  for (let i = 0; i < 3; i++) t.mock.timers.tick(1000)
+  assert.equal(await next, true)
+  const last = pending.waitForSubmit()
+  app.unmount()
+  assert.equal(await last, false)
 })

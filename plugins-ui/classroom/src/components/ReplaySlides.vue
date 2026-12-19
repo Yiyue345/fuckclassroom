@@ -80,7 +80,7 @@ button:disabled { opacity:.45 }
   overflow: hidden;
   padding: 0;
   color: #111;
-  font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+  font-family: var(--font-sans);
   white-space: pre-wrap;
   word-break: break-word;
 }

@@ -177,7 +177,7 @@ export const useUpdaterStore = defineStore('updater', () => {
       applyStatus(next)
       if (!options?.silent) {
         if (next.state === 'downloaded' && next.availableVersion) {
-          runtime.pushToast(`v${next.availableVersion} 下载并校验签名完成，可点击重启安装`, 'success', 4800)
+          runtime.pushToast(`v${next.availableVersion} 已下载，重启即可安装`, 'success', 4800)
         } else if (next.state === 'error' && next.error) {
           runtime.pushToast(next.error, 'error', 5200)
         }

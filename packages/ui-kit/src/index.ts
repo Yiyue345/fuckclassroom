@@ -1,4 +1,5 @@
 import type { App, Plugin } from 'vue'
+import { FcExpander } from './components/FcExpander.js'
 import { FcBadge } from './components/FcBadge.js'
 import { FcBanner } from './components/FcBanner.js'
 import { FcButton } from './components/FcButton.js'
@@ -13,6 +14,7 @@ import { FcSwitch } from './components/FcSwitch.js'
 import { FcTabs } from './components/FcTabs.js'
 
 export {
+  FcExpander,
   FcBadge,
   FcBanner,
   FcButton,
@@ -27,6 +29,7 @@ export {
   FcTabs,
 }
 
+export { usePendingSubmit } from './utils/usePendingSubmit.js'
 export { computeVirtualWindow } from './utils/virtualScroll.js'
 export type { VirtualWindow, VirtualWindowInput } from './utils/virtualScroll.js'
 
@@ -47,6 +50,7 @@ export type {
 } from './types.js'
 
 const ALL_COMPONENTS = {
+  FcExpander,
   FcBadge,
   FcBanner,
   FcButton,

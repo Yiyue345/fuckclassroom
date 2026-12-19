@@ -557,6 +557,26 @@ mod tests {
     }
 
     #[test]
+    fn active_child_tracks_sidebar_motion_even_under_an_overlay() {
+        let mut pool = PluginViewPool::default();
+        let child = activate(&mut pool, "classroom", "ticket", None);
+        pool.set_visible(false).unwrap();
+        for left in [224., 136., 52.] {
+            let bounds = Rect {
+                position: LogicalPosition::new(left, 42.).into(),
+                size: LogicalSize::new(1280. - left, 798.).into(),
+            };
+            pool.resize_active(bounds).unwrap();
+            let actual = child.bounds.get().unwrap();
+            assert_eq!(actual.position, bounds.position);
+            assert_eq!(actual.size, bounds.size);
+            assert!(!child.visible.get());
+        }
+        pool.set_visible(true).unwrap();
+        assert!(child.visible.get());
+    }
+
+    #[test]
     fn rotating_the_ticket_replaces_the_child() {
         let mut pool = PluginViewPool::default();
         let first = activate(&mut pool, "alpha", "one", None);

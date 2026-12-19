@@ -161,7 +161,7 @@ async function startDownload(modelName: string): Promise<void> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: modelName }),
     })
-    successNotice.value = `模型 ${modelName} 下载任务已启动（任务 ID：${response.task.id}）。`
+    successNotice.value = `模型 ${modelName} 下载任务已启动。`
     await loadStatus(true)
   } catch (error) {
     errorNotice.value = extractErrorMessage(error, `启动模型 ${modelName} 下载失败`)
@@ -234,23 +234,10 @@ onBeforeUnmount(() => {
   <main class="plugin-page">
     <header class="plugin-header">
       <div class="plugin-header__titles">
-        <span class="plugin-header__eyebrow">Local Whisper ASR</span>
-        <h1 class="plugin-header__title">本地语音转写与 ASR 模型管理</h1>
-        <p class="plugin-header__subtitle">
-          诊断 CPU / CUDA 加速环境，管理本地 faster-whisper 模型缓存与后台下载任务。
-        </p>
+        <h1 class="plugin-header__title">语音转写</h1>
       </div>
       <div class="plugin-header__actions">
-        <FcBadge v-if="bridgeMode === 'connected'" tone="success" dot>
-          已连接桌面宿主
-        </FcBadge>
-        <FcBadge v-else-if="bridgeMode === 'connecting'" tone="primary" dot pulse>
-          正在建立宿主桥接
-        </FcBadge>
-        <FcBadge v-else-if="bridgeMode === 'standalone'" tone="warning" dot>
-          独立预览模式
-        </FcBadge>
-        <FcBadge v-else tone="danger" dot>桥接失败</FcBadge>
+
 
         <FcButton
           v-if="isConnected"
@@ -259,7 +246,7 @@ onBeforeUnmount(() => {
           :loading="loadingStatus"
           @click="loadStatus()"
         >
-          刷新诊断状态
+          刷新
         </FcButton>
 
         <FcButton
@@ -276,12 +263,9 @@ onBeforeUnmount(() => {
     <FcBanner
       v-if="bridgeMode === 'standalone'"
       tone="info"
-      title="当前处于独立预览模式（未检测到宿主 #child 凭证）"
-    >
-      请在 FuckClassroom 桌面端主窗口中打开「本地语音转写」插件页面，以实时读取推理硬件状态并管理本地 Whisper 模型。
-    </FcBanner>
+      title="预览模式">请在桌面应用中打开此功能。</FcBanner>
 
-    <FcBanner v-else-if="bridgeMode === 'error'" tone="danger" title="插件桥接初始化失败">
+    <FcBanner v-else-if="bridgeMode === 'error'" tone="danger" title="连接失败">
       {{ bridgeError }}
     </FcBanner>
 
@@ -313,6 +297,7 @@ onBeforeUnmount(() => {
       {{ successNotice }}
     </FcBanner>
 
+    <details class="fc-expander"><summary>查看状态</summary>
     <section class="stat-grid" aria-label="语音转写运行诊断">
       <FcStatCard
         label="推理加速环境"
@@ -339,7 +324,7 @@ onBeforeUnmount(() => {
             ? statusData.cuda_available
               ? `CTranslate2 ${statusData.ctranslate2_version || '可用'}`
               : statusData.cuda_reason || `CTranslate2 ${statusData.ctranslate2_version || '未知'}`
-            : '连接宿主后显示硬件检测结果'
+            : '等待连接'
         "
       >
         <template v-if="statusData" #badge>
@@ -399,12 +384,10 @@ onBeforeUnmount(() => {
         </template>
       </FcStatCard>
     </section>
+    </details>
 
-    <FcCard
-      v-if="statusData"
-      title="硬件与计算精度支持矩阵"
-      subtitle="由本地 CTranslate2 运行时自动探测，修改默认模型或推理设备请前往桌面端「设置 → 语音转写」。"
-    >
+    <details v-if="statusData" class="fc-expander"><summary>设备与精度</summary>
+      <div class="fc-expander__body">
       <div class="runtime-grid">
         <div class="runtime-box">
           <div class="runtime-box__head">
@@ -457,7 +440,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
-    </FcCard>
+    </div>
+    </details>
 
     <FcCard
       v-if="statusData && statusData.active_download_tasks.length > 0"
@@ -491,8 +475,7 @@ onBeforeUnmount(() => {
     </FcCard>
 
     <FcCard
-      title="faster-whisper 语音模型库"
-      subtitle="按需下载到本地磁盘，或清理不再使用的模型缓存以释放存储空间。"
+      title="语音模型"
     >
       <template v-if="statusData">
         <div class="table-toolbar">

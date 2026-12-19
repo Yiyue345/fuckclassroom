@@ -183,7 +183,7 @@ async function triggerSummarize(): Promise<void> {
       method: 'POST',
     })
     submittedTask.value = response.task
-    successNotice.value = `AI 课程总结任务已提交（任务 ID：${response.task.id}），生成完成后点击“刷新总结”即可查看。`
+    successNotice.value = '正在生成总结'
     recordRecentLesson(ids.cid, ids.lid, `${ids.cid} / ${ids.lid}`)
   } catch (error) {
     errorNotice.value = extractErrorMessage(error, '提交 AI 课程总结任务失败')
@@ -313,24 +313,11 @@ onBeforeUnmount(() => {
   <main class="plugin-page">
     <header class="plugin-header">
       <div class="plugin-header__titles">
-        <span class="plugin-header__eyebrow">AI Course Summary</span>
-        <h1 class="plugin-header__title">AI 课程总结工作台</h1>
-        <p class="plugin-header__subtitle">
-          检查 AI 服务配置就绪状态，基于课次合并文本一键生成并安全阅读结构化 Markdown 课程总结。
-        </p>
+        <h1 class="plugin-header__title">AI 总结</h1>
       </div>
 
       <div class="plugin-header__actions">
-        <FcBadge v-if="bridgeMode === 'connected'" tone="success" dot>
-          已连接桌面宿主
-        </FcBadge>
-        <FcBadge v-else-if="bridgeMode === 'connecting'" tone="primary" dot pulse>
-          正在建立宿主桥接
-        </FcBadge>
-        <FcBadge v-else-if="bridgeMode === 'standalone'" tone="warning" dot>
-          独立预览模式
-        </FcBadge>
-        <FcBadge v-else tone="danger" dot>桥接失败</FcBadge>
+
 
         <FcButton
           v-if="isConnected"
@@ -356,12 +343,9 @@ onBeforeUnmount(() => {
     <FcBanner
       v-if="bridgeMode === 'standalone'"
       tone="info"
-      title="当前处于独立预览模式（未检测到宿主 #child 凭证）"
-    >
-      请在 FuckClassroom 桌面端主窗口中打开「AI 课程总结」插件页面，以自动获取受限作用域令牌并生成课程总结。
-    </FcBanner>
+      title="预览模式">请在桌面应用中打开此功能。</FcBanner>
 
-    <FcBanner v-else-if="bridgeMode === 'error'" tone="danger" title="插件桥接初始化失败">
+    <FcBanner v-else-if="bridgeMode === 'error'" tone="danger" title="连接失败">
       {{ bridgeError }}
     </FcBanner>
 
@@ -370,7 +354,7 @@ onBeforeUnmount(() => {
       tone="warning"
       title="AI 服务配置尚未完整"
     >
-      请前往桌面端「设置 → AI 服务」补全服务地址、总结模型与 API Key 后再执行总结生成。本页面仅显示布尔就绪状态，绝不暴露密钥内容。
+      请先在设置中填写 AI 服务地址、模型和密钥。
     </FcBanner>
 
     <FcBanner
@@ -393,6 +377,7 @@ onBeforeUnmount(() => {
       {{ successNotice }}
     </FcBanner>
 
+    <details class="fc-expander"><summary>查看状态</summary>
     <section class="stat-grid" aria-label="AI 服务配置状态">
       <FcStatCard
         label="AI 服务总状态"
@@ -402,8 +387,8 @@ onBeforeUnmount(() => {
           statusData
             ? statusData.configured
               ? '所有必需参数均已配置，可直接生成总结'
-              : '缺少必要配置项，请前往宿主设置'
-            : '连接宿主后显示'
+              : '请先完成设置'
+            : '等待连接'
         "
       >
         <template v-if="statusData" #badge>
@@ -448,7 +433,7 @@ onBeforeUnmount(() => {
       </FcStatCard>
 
       <FcStatCard
-        label="API Key 状态"
+        label="服务密钥"
         :value="statusData ? (statusData.api_key_configured ? '已安全保存' : '未配置') : '—'"
         :tone="statusData?.api_key_configured ? 'success' : 'warning'"
         hint="仅以布尔状态展示，密钥永不返回前端"
@@ -460,14 +445,14 @@ onBeforeUnmount(() => {
         </template>
       </FcStatCard>
     </section>
+    </details>
 
     <FcCard
-      title="选择课次并生成 AI 总结"
-      subtitle="AI 总结基于该课次已生成的合并文本（combined.md）；请先确保已完成文字提取。"
+      title="选择课次"
     >
       <form class="lesson-form" @submit.prevent="loadSummary">
         <label class="field">
-          <span class="field__label">课程 ID (course_id)</span>
+          <span class="field__label">课程编号</span>
           <input
             v-model="courseId"
             class="field__input"
@@ -478,7 +463,7 @@ onBeforeUnmount(() => {
         </label>
 
         <label class="field">
-          <span class="field__label">课次 ID (lesson_id)</span>
+          <span class="field__label">课次编号</span>
           <input
             v-model="lessonId"
             class="field__input"
@@ -525,7 +510,6 @@ onBeforeUnmount(() => {
     <FcCard
       v-if="submittedTask"
       title="最近提交的总结任务"
-      subtitle="AI 生成在独立子进程中异步执行，完成后点击右侧按钮刷新总结内容。"
     >
       <template #actions>
         <FcButton
@@ -565,11 +549,6 @@ onBeforeUnmount(() => {
 
     <FcCard
       :title="summaryData ? `${summaryData.course_title} · ${summaryData.lesson_title}` : 'AI 课程总结阅读器'"
-      :subtitle="
-        summaryData
-          ? `课程 ${summaryData.course_id} / 课次 ${summaryData.lesson_id} · summary.md`
-          : '加载课次总结后，可在此安全阅读 Markdown 排版内容、一键复制或下载保存。'
-      "
     >
       <template v-if="summaryData" #actions>
         <FcButton

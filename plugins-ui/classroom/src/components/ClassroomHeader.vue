@@ -86,7 +86,7 @@ function onTermSelect(event: Event): void {
           </FcBadge>
           <FcBadge
             v-if="liveCount > 0"
-            tone="success"
+            tone="danger"
             dot
             pulse
             size="sm"
@@ -94,12 +94,7 @@ function onTermSelect(event: Event): void {
             {{ liveCount }} 节直播中
           </FcBadge>
         </div>
-        <p class="cr-header__subtitle">
-          {{
-            session?.message
-              || (connected ? '查看课程录播、实时课堂直播与同步课件，统一管理已下载文件' : '课程录播插件工作台')
-          }}
-        </p>
+
       </div>
 
       <div class="cr-header__controls">
@@ -129,7 +124,7 @@ function onTermSelect(event: Event): void {
             :loading="authBusy === 'login'"
             @click="emit('auth-login')"
           >
-            登录会话
+            登录
           </FcButton>
           <FcButton
             variant="secondary"
@@ -138,7 +133,7 @@ function onTermSelect(event: Event): void {
             :loading="authBusy === 'verify'"
             @click="emit('auth-verify')"
           >
-            验证会话
+            检查登录状态
           </FcButton>
           <FcButton
             v-if="session?.is_logged_in"

@@ -187,9 +187,9 @@ export const usePluginsStore = defineStore('plugins', () => {
       }
       const actionLabel = enabled ? '已启用' : '已禁用'
       const suffix = res.reloading
-        ? '，正在热重载运行时'
+        ? '，正在重新加载'
         : res.restart_required
-          ? '，重启后端后生效'
+          ? '，重启服务后生效'
           : ''
       runtime.pushToast(`${actionLabel}「${plugin.name}」${suffix}`, 'success')
       void runtime.refreshRuntimeInfo()
@@ -248,7 +248,7 @@ export const usePluginsStore = defineStore('plugins', () => {
         runtime.pushToast(`已卸载「${plugin.name}」（提示：${res.cleanup_warning}）`, 'warning', 5200)
       } else {
         runtime.pushToast(
-          `已卸载「${plugin.name}」${res.reloading ? '，正在热重载运行时' : ''}`,
+          `已卸载「${plugin.name}」${res.reloading ? '，正在重新加载' : ''}`,
           'success',
         )
       }

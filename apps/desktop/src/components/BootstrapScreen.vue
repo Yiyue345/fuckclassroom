@@ -1,169 +1,85 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { BootstrapPhase } from '../bridge'
+import { favorites, groups } from '../preferences'
+import { useAccountsStore } from '../stores/accounts'
 import { useRuntimeStore } from '../stores/runtime'
+import NavIcon from './NavIcon.vue'
 
+defineProps<{ welcome: boolean }>()
+const emit = defineEmits<{ finish: [] }>()
 const runtime = useRuntimeStore()
-const copied = ref(false)
-const showDetail = ref(false)
+const accounts = useAccountsStore()
+const step = ref(0)
+const user = ref('')
+const password = ref('')
+const failed = computed(() => runtime.bootstrap.phase === 'failed' || (runtime.connectionError && !runtime.ready && !runtime.syncing))
+const selected = ref(groups.map(group => favorites.value.includes(group.ids[0])))
+const error = ref(false)
 
-type StepDef = {
-  id: BootstrapPhase
-  label: string
-  hint: string
+async function save() {
+  if (!runtime.ready || accounts.savingCredentials || !user.value.trim() || !password.value) return
+  error.value = !(await accounts.saveCredentials(user.value, password.value))
+  password.value = ''
+  if (!error.value) step.value = 2
 }
-
-const steps: StepDef[] = [
-  { id: 'checking_runtime', label: '校验托管运行时', hint: '定位 Python 解释器与目录结构' },
-  { id: 'provisioning_env', label: '准备核心环境', hint: '检查或离线同步核心依赖' },
-  { id: 'starting_sidecar', label: '启动本地后端', hint: '完成随机端口绑定与安全握手' },
-  { id: 'ready', label: '建立事件通道', hint: '拉取运行状态与任务快照' },
-]
-
-const phaseOrder: Record<BootstrapPhase, number> = {
-  checking_runtime: 0,
-  provisioning_env: 1,
-  starting_sidecar: 2,
-  ready: 3,
-  failed: -1,
-}
-
-const currentIndex = computed(() => {
-  const phase = runtime.bootstrap.phase
-  if (phase === 'ready' && !runtime.ready) return 3
-  return phaseOrder[phase] ?? 0
-})
-
-const isFailed = computed(() => runtime.bootstrap.phase === 'failed' || (!!runtime.connectionError && !runtime.ready && !runtime.syncing))
-
-const displayProgress = computed(() => {
-  if (isFailed.value) return Math.max(12, runtime.bootstrap.progress || 0)
-  if (runtime.bootstrap.phase === 'ready' && !runtime.ready) return 92
-  return Math.min(100, Math.max(6, runtime.bootstrap.progress || 10))
-})
-
-const headline = computed(() => {
-  if (isFailed.value) return '本地后端未能正常启动'
-  if (runtime.bootstrap.phase === 'ready' && !runtime.ready) return '正在连接桌面事件中心'
-  return runtime.bootstrap.message || '正在准备桌面工作台…'
-})
-
-const subline = computed(() => {
-  if (isFailed.value) return runtime.bootstrap.error || runtime.connectionError || '请查看日志目录定位启动原因'
-  if (runtime.bootstrap.detail) return runtime.bootstrap.detail
-  return runtime.bootstrap.runtimeMode === 'bundled'
-    ? '首次启动将自动完成离线核心环境初始化，随后数秒内进入工作台。'
-    : '开发工作区模式：正在连接本地虚拟环境并完成安全握手。'
-})
-
-function stepState(index: number): 'done' | 'active' | 'error' | 'pending' {
-  if (isFailed.value) {
-    if (index < currentIndex.value) return 'done'
-    if (index === Math.max(0, currentIndex.value)) return 'error'
-    return 'pending'
+function finish() {
+  if (step.value === 2) {
+    favorites.value = groups.flatMap((group,i) => selected.value[i] ? group.ids : [])
+    localStorage.setItem('fc.favorites', favorites.value.join(','))
+    runtime.pushToast('设置完成', 'success')
   }
-  if (index < currentIndex.value) return 'done'
-  if (index === currentIndex.value) return 'active'
-  return 'pending'
-}
-
-async function copyDiagnostics() {
-  const payload = [
-    `Phase: ${runtime.bootstrap.phase}`,
-    `Mode: ${runtime.bootstrap.runtimeMode}`,
-    `AppRoot: ${runtime.bootstrap.appRoot}`,
-    `LogsDir: ${runtime.bootstrap.logsDir}`,
-    `Python: ${runtime.bootstrap.pythonExecutable ?? 'N/A'}`,
-    `UV: ${runtime.bootstrap.uvPath ?? 'N/A'}`,
-    `Error: ${runtime.bootstrap.error || runtime.connectionError || 'N/A'}`,
-    runtime.bootstrap.detail ? `Detail:\n${runtime.bootstrap.detail}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n')
-
-  try {
-    await navigator.clipboard.writeText(payload)
-    copied.value = true
-    window.setTimeout(() => {
-      copied.value = false
-    }, 2000)
-  } catch {
-    // Clipboard unavailable.
-  }
-}
-
-async function openLogs() {
-  try {
-    await runtime.openManagedDir('logs')
-  } catch {
-    // Ignore if unavailable.
-  }
+  localStorage.setItem('fc.onboarded', '1')
+  emit('finish')
 }
 </script>
 
 <template>
-  <div class="bootstrap-backdrop" role="dialog" aria-modal="true" aria-labelledby="bootstrap-title">
-    <div class="bootstrap-card" :class="{ 'is-failed': isFailed }">
-      <header class="bootstrap-head">
-        <div class="bootstrap-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="4" width="18" height="14" rx="2.5" />
-            <path d="M8 21h8" />
-            <path d="M12 18v3" />
-            <path d="m9.5 11 2 2 3.5-4" />
-          </svg>
-        </div>
-        <div class="bootstrap-brand">
-          <strong>FuckClassroom</strong>
-          <span>Desktop Runtime · {{ runtime.bootstrap.runtimeMode === 'bundled' ? '托管环境' : '开发模式' }}</span>
-        </div>
-        <span class="bootstrap-percent" aria-live="polite">{{ displayProgress }}%</span>
-      </header>
-
-      <div class="bootstrap-copy">
-        <h2 id="bootstrap-title">{{ headline }}</h2>
-        <p>{{ subline }}</p>
+  <div class="oobe open">
+    <div v-if="failed" class="oobe-stage" role="alert">
+      <h2 class="oobe-title">启动失败</h2>
+      <div class="oobe-foot">
+        <button @click="runtime.openManagedDir('logs')">查看日志</button>
+        <button class="primary" @click="runtime.restartSidecar()">重试</button>
       </div>
-
-      <div class="bootstrap-progress" role="progressbar" :aria-valuenow="displayProgress" aria-valuemin="0" aria-valuemax="100">
-        <div class="bootstrap-progress-bar" :class="{ error: isFailed }" :style="{ width: `${displayProgress}%` }" />
+    </div>
+    <div v-else-if="!welcome" role="status"><span class="spin-ring" /> 正在启动…</div>
+    <div v-else class="oobe-stage">
+      <div class="oobe-dots"><i v-for="n in 3" :key="n" :class="{active:n === step+1, done:n <= step}" /></div>
+      <div v-if="step === 0" class="oobe-body">
+        <h2 class="oobe-title">欢迎使用 FuckClassroom</h2>
+        <div class="list-group">
+          <div class="list-row"><NavIcon name="classroom" />看直播与回放</div>
+          <div class="list-row"><NavIcon name="ai_summary" />整理课程笔记</div>
+          <div class="list-row"><NavIcon name="course_selection" />选课与空位候补</div>
+        </div>
+        <div class="oobe-foot">
+          <button class="btn-ghost" @click="finish">跳过</button>
+          <button class="primary" @click="step++">开始设置</button>
+        </div>
       </div>
-
-      <ol class="bootstrap-steps">
-        <li v-for="(step, idx) in steps" :key="step.id" class="bootstrap-step" :class="`state-${stepState(idx)}`">
-          <span class="step-indicator" aria-hidden="true">
-            <svg v-if="stepState(idx) === 'done'" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="m3.5 8.5 3 3 6-6.5" />
-            </svg>
-            <svg v-else-if="stepState(idx) === 'error'" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-              <path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5" />
-            </svg>
-            <span v-else class="step-dot" />
-          </span>
-          <div class="step-copy">
-            <strong>{{ step.label }}</strong>
-            <span>{{ step.hint }}</span>
-          </div>
-        </li>
-      </ol>
-
-      <div v-if="isFailed" class="bootstrap-error-box">
-        <div class="bootstrap-error-actions">
-          <button type="button" class="primary" @click="runtime.reconnect">重试启动</button>
-          <button type="button" @click="openLogs">打开日志目录</button>
-          <button type="button" class="btn-subtle" @click="copyDiagnostics">
-            {{ copied ? '已复制诊断信息' : '复制诊断信息' }}
-          </button>
-          <button
-            v-if="runtime.bootstrap.detail"
-            type="button"
-            class="btn-ghost"
-            @click="showDetail = !showDetail"
-          >
-            {{ showDetail ? '收起日志' : '展开详情' }}
+      <form v-else-if="step === 1" class="oobe-body" @submit.prevent="save">
+        <h2 class="oobe-title">登录桂电账号</h2>
+        <input v-model="user" required autocomplete="username" aria-label="学号" placeholder="学号" />
+        <input v-model="password" required type="password" autocomplete="current-password" aria-label="密码" placeholder="统一身份认证密码" />
+        <span>保存后，使用相关功能时会自动登录。</span>
+        <span v-if="error" role="alert">保存失败，请重试</span>
+        <div class="oobe-foot">
+          <button type="button" :disabled="accounts.savingCredentials" @click="password = ''; step--">上一步</button>
+          <button type="button" :disabled="accounts.savingCredentials" @click="password = ''; step++">稍后再说</button>
+          <button class="primary" :disabled="!runtime.ready || accounts.savingCredentials || !user.trim() || !password">
+            {{ accounts.savingCredentials ? '保存中…' : runtime.ready ? '保存并继续' : '准备中…' }}
           </button>
         </div>
-        <pre v-if="showDetail && runtime.bootstrap.detail" class="bootstrap-stderr">{{ runtime.bootstrap.detail }}</pre>
+      </form>
+      <div v-else class="oobe-body">
+        <h2 class="oobe-title">选择常用功能</h2>
+        <label v-for="(group,i) in groups" :key="group.label" class="oobe-choice" :class="{selected:selected[i]}">
+          {{ group.label }}<input v-model="selected[i]" type="checkbox" />
+        </label>
+        <div class="oobe-foot">
+          <button @click="step--">上一步</button>
+          <button class="primary" @click="finish">进入应用</button>
+        </div>
       </div>
     </div>
   </div>

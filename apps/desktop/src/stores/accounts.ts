@@ -132,11 +132,11 @@ export const useAccountsStore = defineStore('accounts', () => {
           credential_status: res.credential_status,
         }
       }
-      runtime.pushToast('统一桂电账号凭据已安全保存', 'success')
+      runtime.pushToast('账号已保存', 'success')
       await fetchAccounts()
       return true
     } catch (error) {
-      runtime.pushToast(`保存账号凭据失败：${errorText(error)}`, 'error')
+      runtime.pushToast(`保存账号失败：${errorText(error)}`, 'error')
       return false
     } finally {
       savingCredentials.value = false

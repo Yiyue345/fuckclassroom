@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { FcExpander } from '../../../../packages/ui-kit/src/components/FcExpander'
+
+import { diagnostics } from '../preferences'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { PluginSettingsSection, SettingFieldSchema, SettingsSectionSchema } from '../bridge'
 import MigrationCard from '../components/MigrationCard.vue'
@@ -7,20 +10,13 @@ import { usePluginHostStore } from '../stores/pluginHost'
 import { useRuntimeStore } from '../stores/runtime'
 import { useSettingsStore } from '../stores/settings'
 
-const MIGRATION_SECTION_ID = 'desktop-migration'
 
 const router = useRouter()
 const runtime = useRuntimeStore()
 const settingsStore = useSettingsStore()
 const pluginHost = usePluginHostStore()
 
-const settingsPageRef = ref<HTMLElement | null>(null)
-const activeSectionId = ref('')
 const revealedSecrets = ref<Record<string, boolean>>({})
-
-let scrollContainer: HTMLElement | null = null
-let rafId: number | null = null
-let lockUntil = 0
 
 const clearing = ref(false)
 async function clearCache() {
@@ -74,12 +70,6 @@ const extraPluginSections = computed<ExtraPluginSettingsSection[]>(() => {
       navKey: `plugin-ext-${section.plugin_id}-${section.id}`,
     }))
 })
-
-const allNavSectionIds = computed<string[]>(() => [
-  ...sections.value.map((item) => item.id),
-  ...extraPluginSections.value.map((item) => item.navKey),
-  MIGRATION_SECTION_ID,
-])
 
 function formatExtraFieldValue(field: Record<string, unknown>): string {
   const name = typeof field.name === 'string' ? field.name : ''
@@ -164,97 +154,6 @@ function toggleSecretReveal(name: string) {
   }
 }
 
-function resolveScrollContainer(): HTMLElement | null {
-  const root = settingsPageRef.value
-  if (!root) return null
-  return (root.closest('.stage-content') as HTMLElement | null) ?? document.documentElement
-}
-
-function updateActiveSectionFromScroll() {
-  const ids = allNavSectionIds.value
-  if (!ids.length) return
-  if (performance.now() < lockUntil) return
-  const container = scrollContainer ?? resolveScrollContainer()
-  if (!container) return
-
-  const isDoc = container === document.documentElement
-  const containerTop = isDoc ? 0 : container.getBoundingClientRect().top
-  const scrollTop = isDoc ? window.scrollY : container.scrollTop
-  const clientHeight = isDoc ? window.innerHeight : container.clientHeight
-  const scrollHeight = container.scrollHeight
-
-  if (scrollTop + clientHeight >= scrollHeight - 8 && scrollHeight > clientHeight + 8) {
-    activeSectionId.value = ids[ids.length - 1]
-    return
-  }
-
-  const threshold = containerTop + 96
-  let current = ids[0]
-  for (const id of ids) {
-    const el = document.getElementById(`setting-section-${id}`)
-    if (!el) continue
-    if (el.getBoundingClientRect().top <= threshold) {
-      current = id
-    } else {
-      break
-    }
-  }
-  activeSectionId.value = current
-}
-
-function handleScroll() {
-  if (rafId !== null) return
-  rafId = window.requestAnimationFrame(() => {
-    rafId = null
-    updateActiveSectionFromScroll()
-  })
-}
-
-function detachScrollSpy() {
-  if (scrollContainer) {
-    scrollContainer.removeEventListener('scroll', handleScroll)
-    scrollContainer = null
-  }
-  window.removeEventListener('scroll', handleScroll)
-  window.removeEventListener('resize', handleScroll)
-  if (rafId !== null) {
-    window.cancelAnimationFrame(rafId)
-    rafId = null
-  }
-}
-
-function attachScrollSpy() {
-  detachScrollSpy()
-  scrollContainer = resolveScrollContainer()
-  if (scrollContainer && scrollContainer !== document.documentElement) {
-    scrollContainer.addEventListener('scroll', handleScroll, { passive: true })
-  } else {
-    window.addEventListener('scroll', handleScroll, { passive: true })
-  }
-  window.addEventListener('resize', handleScroll, { passive: true })
-  updateActiveSectionFromScroll()
-}
-
-function scrollToSection(sectionId: string) {
-  activeSectionId.value = sectionId
-  lockUntil = performance.now() + 650
-  const el = document.getElementById(`setting-section-${sectionId}`)
-  el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-
-watch(
-  allNavSectionIds,
-  (ids) => {
-    if (ids.length && !ids.includes(activeSectionId.value)) {
-      activeSectionId.value = ids[0]
-    }
-    if (ids.length) {
-      void nextTick(() => attachScrollSpy())
-    }
-  },
-  { immediate: true },
-)
-
 watch(
   () => runtime.ready,
   (ready) => {
@@ -268,91 +167,38 @@ onMounted(() => {
   if (runtime.ready && runtime.isDesktopBackend) {
     void settingsStore.fetchSettings()
   }
-  void nextTick(() => attachScrollSpy())
 })
 
-onUnmounted(() => {
-  detachScrollSpy()
-})
+const traySaving = ref(false)
+async function changeTray(event: Event) {
+  const input = event.target as HTMLInputElement
+  traySaving.value = true
+  try {
+    await runtime.setMinimizeToTray(input.checked)
+  } catch {
+    input.checked = runtime.trayBehavior.minimizeToTrayOnClose
+    runtime.pushToast('无法更改关闭方式', 'error')
+  } finally {
+    traySaving.value = false
+  }
+}
 </script>
 
 <template>
-  <div ref="settingsPageRef" class="settings-page">
+  <div class="settings-page">
     <div v-if="settingsStore.loadError" class="inline-alert" role="alert">
       <span>加载设置项失败：{{ settingsStore.loadError }}</span>
       <button type="button" class="btn-ghost" @click="settingsStore.fetchSettings()">重试</button>
     </div>
 
     <div class="settings-layout">
-      <!-- Sticky Section Navigation -->
-      <aside class="settings-nav-wrap" aria-label="设置分组导航">
-        <nav class="settings-nav card">
-          <div class="settings-nav-head">
-            <span>配置分组</span>
-            <button
-              type="button"
-              class="btn-micro"
-              :disabled="settingsStore.loading || settingsStore.saving"
-              title="重新读取本地配置文件"
-              @click="settingsStore.fetchSettings()"
-            >
-              刷新
-            </button>
-          </div>
-          <button
-            v-for="section in sections"
-            :key="section.id"
-            type="button"
-            class="settings-nav-item"
-            :class="{ active: activeSectionId === section.id }"
-            @click="scrollToSection(section.id)"
-          >
-            <span class="settings-nav-label">{{ section.title }}</span>
-            <span
-              v-if="settingsStore.dirtyBySection[section.id]"
-              class="seg-badge"
-              :title="`${settingsStore.dirtyBySection[section.id]} 项未保存更改`"
-            >
-              {{ settingsStore.dirtyBySection[section.id] }}
-            </span>
-          </button>
-
-          <template v-if="extraPluginSections.length">
-            <div class="settings-nav-divider" />
-            <div class="settings-nav-subhead">插件扩展声明</div>
-            <button
-              v-for="extra in extraPluginSections"
-              :key="extra.navKey"
-              type="button"
-              class="settings-nav-item"
-              :class="{ active: activeSectionId === extra.navKey }"
-              @click="scrollToSection(extra.navKey)"
-            >
-              <span class="settings-nav-label">{{ extra.label }}</span>
-            </button>
-          </template>
-
-          <div class="settings-nav-divider" />
-          <div class="settings-nav-subhead">数据与维护</div>
-          <button
-            type="button"
-            class="settings-nav-item"
-            :class="{ active: activeSectionId === MIGRATION_SECTION_ID }"
-            @click="scrollToSection(MIGRATION_SECTION_ID)"
-          >
-            <span class="settings-nav-label">旧版数据迁移</span>
-          </button>
-        </nav>
-      </aside>
-
-      <!-- Declarative Settings Sections -->
       <div class="settings-content">
         <div
           v-if="settingsStore.loading && !sections.length && !extraPluginSections.length"
           class="card empty-state"
         >
           <h3>正在加载设置清单…</h3>
-          <p>正在从当前已启用的插件收集声明式配置 Schema 与本地配置值。</p>
+
         </div>
 
         <div
@@ -360,22 +206,20 @@ onUnmounted(() => {
           class="card empty-state"
         >
           <h3>暂无可配置的设置项</h3>
-          <p>请确认本地后端已连接且至少启用了一个声明设置面板的插件。</p>
+
           <button type="button" class="btn-subtle" :disabled="!runtime.ready" @click="settingsStore.fetchSettings()">
             重新加载
           </button>
         </div>
-        <section
+        <FcExpander
           v-for="section in sections"
+          :title="section.id === 'storage' ? '存储与高级' : section.title"
+          :open="section.id === 'appearance'"
           :id="`setting-section-${section.id}`"
           :key="section.id"
-          class="card settings-section-card"
+          class="settings-section-card"
         >
-          <div class="card-head">
-            <div>
-              <h2>{{ section.title }}</h2>
-              <p v-if="section.description">{{ section.description }}</p>
-            </div>
+          <div v-if="section.id === 'appearance' || section.id === 'storage'" class="card-head">
             <template v-if="section.id === 'appearance'">
               <div class="segmented">
                 <button class="segmented-item" :class="{active:runtime.followSystem}" @click="runtime.useSystemTheme()">跟随系统</button>
@@ -398,6 +242,18 @@ onUnmounted(() => {
             :disabled="clearing || settingsStore.saving || settingsStore.isDirty"
             @click="clearCache">清除缓存</button>
 
+          <label v-if="section.id === 'appearance'" class="setting-row">
+            关闭窗口时留在后台
+            <span class="switch">
+              <input type="checkbox" role="switch" :checked="runtime.trayBehavior.minimizeToTrayOnClose"
+                :disabled="traySaving" @change="changeTray">
+              <span class="switch-track" />
+            </span>
+          </label>
+          <label v-if="section.id === 'storage'" class="setting-row">
+            开发者诊断入口
+            <span class="switch"><input v-model="diagnostics" type="checkbox" role="switch"><span class="switch-track" /></span>
+          </label>
           <!-- Read-only Metrics Grid (e.g. Storage Cache) -->
           <div v-if="isReadOnlySection(section)" class="readonly-metrics-grid">
             <div v-for="field in section.fields" :key="field.name" class="readonly-metric-box">
@@ -408,11 +264,6 @@ onUnmounted(() => {
               </span>
             </div>
           </div>
-
-          <!-- Empty fields fallback -->
-          <p v-else-if="!section.fields.length && section.id !== 'appearance'" class="settings-empty-note">
-            该分组当前没有可编辑字段。
-          </p>
 
           <!-- Declarative Field List -->
           <div v-else-if="section.fields.length" class="settings-fields">
@@ -643,23 +494,24 @@ onUnmounted(() => {
               </template>
             </div>
           </div>
-        </section>
+        </FcExpander>
 
         <!-- Extra Declarative Plugin Settings Sections from /api/v1/host/ui-extensions -->
-        <section
+        <FcExpander
+          :title="extra.label"
           v-for="extra in extraPluginSections"
           :id="`setting-section-${extra.navKey}`"
           :key="extra.navKey"
-          class="card settings-section-card"
+          class="settings-section-card"
         >
-          <div class="card-head">
+          <div v-if="diagnostics || pluginHost.hasPage(extra.plugin_id)" class="card-head">
             <div>
               <div class="plugin-title-line">
-                <h2>{{ extra.label }}</h2>
-                <code class="plugin-id">{{ extra.plugin_id }}</code>
-                <span class="status-pill tone-primary">插件声明</span>
+
+                <code v-if="diagnostics" class="plugin-id">{{ extra.plugin_id }}</code>
+
               </div>
-              <p>来自插件 <code>{{ extra.plugin_id }}</code> 的声明式配置扩展分区（ID: {{ extra.id }}）。</p>
+
             </div>
             <button
               v-if="pluginHost.hasPage(extra.plugin_id)"
@@ -672,7 +524,7 @@ onUnmounted(() => {
           </div>
 
           <p v-if="!extra.fields || !extra.fields.length" class="settings-empty-note">
-            该插件扩展分区未声明额外字段，可在对应插件界面中进行配置。
+            请在插件中设置。
           </p>
 
           <div v-else class="settings-fields">
@@ -684,8 +536,8 @@ onUnmounted(() => {
               <div class="setting-label-col">
                 <div class="field-label-row">
                   <span class="field-label">{{ String(field.label || field.name || `字段 ${idx + 1}`) }}</span>
-                  <code v-if="typeof field.name === 'string'" class="dep-req">{{ field.name }}</code>
-                  <span v-if="typeof field.type === 'string'" class="status-pill tone-neutral">{{ field.type }}</span>
+                  <code v-if="diagnostics && typeof field.name === 'string'" class="dep-req">{{ field.name }}</code>
+                  <span v-if="diagnostics && typeof field.type === 'string'" class="status-pill tone-neutral">{{ field.type }}</span>
                 </div>
                 <p v-if="typeof field.description === 'string' && field.description" class="field-hint">
                   {{ field.description }}
@@ -698,13 +550,11 @@ onUnmounted(() => {
               </div>
             </div>
           </div>
-        </section>
+        </FcExpander>
 
-        <!-- 0.2.0 -> 0.3.0 Lossless Data Migration -->
-        <MigrationCard
-          :id="`setting-section-${MIGRATION_SECTION_ID}`"
-          class="settings-section-card"
-        />
+        <FcExpander title="导入旧版数据">
+          <MigrationCard />
+        </FcExpander>
 
         <!-- Sticky Unsaved Changes Bar -->
         <div
@@ -717,7 +567,7 @@ onUnmounted(() => {
             <span class="status-dot" :class="settingsStore.saveError ? 'error' : ''" />
             <span v-if="settingsStore.saveError" class="text-danger">{{ settingsStore.saveError }}</span>
             <span v-else>
-              共有 <strong>{{ settingsStore.dirtyCount }}</strong> 项未保存更改（仅提交已修改字段）
+              共有 <strong>{{ settingsStore.dirtyCount }}</strong> 项未保存更改
             </span>
           </div>
           <div class="action-btns">

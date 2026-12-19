@@ -43,7 +43,7 @@ const emit = defineEmits<{
   (e: 'notify', payload: { tone: 'info' | 'success' | 'warning' | 'danger'; title: string; detail?: string }): void
 }>()
 
-const searchQuery = ref('')
+const searchQuery = ref(new URLSearchParams(location.search).get('q')?.slice(0, 120) ?? '')
 const categoryFilter = ref<'all' | FileCategory>('all')
 const sortKey = ref<string>('modified_at')
 const sortDir = ref<FcSortDirection>('desc')
@@ -252,7 +252,7 @@ async function confirmDelete(): Promise<void> {
       <FcStatCard
         label="录播视频"
         :value="videoCount"
-        hint="支持本地 HMAC 签名即时播放"
+        hint="可直接播放"
         tone="success"
       />
       <FcStatCard
@@ -427,7 +427,7 @@ async function confirmDelete(): Promise<void> {
 
         <div v-else-if="previewLoading" class="cr-preview-loading">
           <span class="fc-spinner" />
-          <span>正在获取临时媒体播放签名…</span>
+          <span>正在准备播放…</span>
         </div>
 
         <template v-else-if="previewMedia">

@@ -25,6 +25,7 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [target.'cfg(windows)'.dependencies]
+window-vibrancy = "0.8"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { FcTabs } from '../../../../packages/ui-kit/src/components/FcTabs'
+import { diagnostics } from '../preferences'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { taskResult } from '../taskResult'
@@ -8,11 +10,6 @@ import { useTasksStore } from '../stores/tasks'
 import type { TaskFilter } from '../stores/tasks'
 
 const router = useRouter()
-function goBack() {
-  const previous = window.history.state?.back
-  if (typeof previous === 'string' && previous.startsWith('/') && !previous.startsWith('//') && router.resolve(previous).matched.length) router.back()
-  else void router.push('/overview')
-}
 async function copyLogs(task: TaskRecord) {
   try {
     await navigator.clipboard.writeText(task.logs.map(l => [l.timestamp,l.level,l.message].join(' ')).join('\n'))
@@ -54,15 +51,13 @@ function statusMeta(task: TaskRecord): { label: string; tone: string } {
 async function startQuickDemo() {
   launching.value = true
   try {
-    const created = await tasks.startDemoTask({
+    await tasks.startDemoTask({
       title: '后台实时进度演示任务',
       steps: 8,
       step_delay_ms: 450,
       notify: true,
     })
-    if (created?.id) {
-      expandedLogs.value = { ...expandedLogs.value, [created.id]: true }
-    }
+
   } finally {
     launching.value = false
   }
@@ -71,37 +66,23 @@ async function startQuickDemo() {
 
 <template>
   <div class="tasks-page">
-    <section class="card" aria-labelledby="tasks-heading">
+    <section aria-label="任务列表">
       <div class="tasks-toolbar">
-        <div class="segmented" role="tablist" aria-label="任务状态筛选">
-          <button
-            v-for="tab in filterTabs"
-            :key="tab.id"
-            type="button"
-            role="tab"
-            class="segmented-item"
-            :class="{ active: tasks.filter === tab.id }"
-            :aria-selected="tasks.filter === tab.id"
-            @click="tasks.filter = tab.id"
-          >
-            {{ tab.label }}
-            <span v-if="tab.id === 'running' && tasks.runningCount" class="seg-badge">{{ tasks.runningCount }}</span>
-          </button>
-        </div>
+        <FcTabs :items="filterTabs" :model-value="tasks.filter" @change="tasks.filter = $event as TaskFilter" />
 
         <div class="action-btns">
-          <button class="btn-subtle" @click="goBack">返回上一页</button>
+
           <button
             type="button"
             class="btn-subtle"
             :disabled="tasks.loading || !runtime.ready"
             @click="tasks.fetchSnapshot"
           >
-            {{ tasks.loading ? '同步中…' : '刷新快照' }}
+            {{ tasks.loading ? '同步中…' : '刷新' }}
           </button>
           <button
             type="button"
-            class="primary"
+            v-if="diagnostics" class="primary"
             :disabled="launching || !runtime.ready || !runtime.isDesktopBackend"
             @click="startQuickDemo"
           >
@@ -119,12 +100,13 @@ async function startQuickDemo() {
             <path d="M8 10h8M8 14h5" />
           </svg>
         </div>
-        <h3 id="tasks-heading">暂无匹配的任务记录</h3>
-        <p>插件后台任务（下载、转写、提取、选课监控或演示任务）启动后会在此实时推送进度与日志。</p>
+        <h3 id="tasks-heading">暂无任务</h3>
+
       </div>
 
       <ul v-else class="task-list">
-        <li v-for="task in tasks.filteredTasks" :key="task.id" class="task-item">
+        <li v-for="task in tasks.filteredTasks" :key="task.id" class="task-item" @click="toggleLogs(task.id)">
+
           <div class="task-head">
             <div class="task-title-group">
               <span class="status-pill" :class="statusMeta(task).tone">
@@ -132,10 +114,10 @@ async function startQuickDemo() {
                 {{ statusMeta(task).label }}
               </span>
               <strong class="task-title">{{ task.title }}</strong>
-              <code class="task-id" :title="task.id">{{ task.id.slice(0, 8) }}</code>
+              <code v-if="diagnostics" class="task-id" :title="task.id">{{ task.id.slice(0, 8) }}</code>
             </div>
 
-            <div class="task-controls">
+            <div class="task-controls" @click.stop>
               <button v-if="taskResult(task.result_url)" class="btn-subtle btn-compact"
                 @click="router.push(taskResult(task.result_url)!)">查看结果</button>
               <button v-if="task.logs.length" class="btn-subtle btn-compact" @click="copyLogs(task)">复制日志</button>
@@ -152,7 +134,7 @@ async function startQuickDemo() {
               <button
                 type="button"
                 class="btn-subtle btn-compact"
-                @click="toggleLogs(task.id)"
+                :aria-expanded="!!expandedLogs[task.id]" @click="toggleLogs(task.id)"
               >
                 {{ expandedLogs[task.id] ? '收起日志' : `日志 (${task.logs.length})` }}
               </button>
@@ -181,7 +163,7 @@ async function startQuickDemo() {
 
           <p v-if="task.error" class="task-error">{{ task.error }}</p>
 
-          <div v-if="expandedLogs[task.id]" class="task-logs">
+          <div v-if="expandedLogs[task.id]" class="task-logs" @click.stop>
             <div v-if="!task.logs.length" class="task-log-empty">暂无日志条目</div>
             <div v-for="(entry, idx) in task.logs" :key="`${entry.timestamp}-${idx}`" class="task-log-row">
               <span class="log-time">{{ entry.timestamp }}</span>

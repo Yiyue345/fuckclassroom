@@ -609,7 +609,7 @@ watch(selectedLocalPath, () => {
                     </div>
                   </div>
 
-                  <FcBanner v-if="localSignError" tone="danger" title="本地媒体签名失败">
+                  <FcBanner v-if="localSignError" tone="danger" title="无法播放文件">
                     {{ localSignError }}
                   </FcBanner>
 
@@ -633,7 +633,7 @@ watch(selectedLocalPath, () => {
                   </div>
                   <div v-else class="cr-video-frame cr-video-frame--placeholder">
                     <span class="fc-spinner" />
-                    <span>正在获取本地 HMAC 媒体签名…</span>
+                    <span>正在准备播放…</span>
                   </div>
                 </template>
 

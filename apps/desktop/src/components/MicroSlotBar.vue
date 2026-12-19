@@ -74,7 +74,6 @@ async function confirmSlotExecution() {
         type="button"
         class="micro-slot-pill"
         :disabled="!runtime.ready || pluginHost.isSlotInvoking(slot.plugin_id, slot.id)"
-        :title="`来自插件 ${slot.plugin_id}（${slot.rpc_method}）`"
         @click="handleSlotClick(slot)"
       >
         <span
@@ -90,7 +89,6 @@ async function confirmSlotExecution() {
       :open="pendingConfirmSlot !== null"
       :title="pendingConfirmSlot ? `确认执行「${pendingConfirmSlot.label}」` : '确认操作'"
       :message="pendingConfirmSlot?.confirm || ''"
-      :detail="pendingConfirmSlot ? `来源插件：${pendingConfirmSlot.plugin_id} · RPC：${pendingConfirmSlot.rpc_method}` : ''"
       confirm-text="确认执行"
       cancel-text="取消"
       :busy="Boolean(pendingConfirmSlot && pluginHost.isSlotInvoking(pendingConfirmSlot.plugin_id, pendingConfirmSlot.id))"

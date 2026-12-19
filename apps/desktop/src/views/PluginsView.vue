@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { FcTabs } from '../../../../packages/ui-kit/src/components/FcTabs'
+import { diagnostics } from '../preferences'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { PluginStatusRow, RegistryPluginRow, TaskRecord } from '../bridge'
@@ -99,7 +101,7 @@ const selectionSourceHint = computed(() => {
 const uninstallDetail = computed(() => {
   const target = uninstallTarget.value
   if (!target) return ''
-  const parts: string[] = [`插件 ID：${target.id}（v${target.version}）`]
+  const parts: string[] = diagnostics.value ? [`插件 ID：${target.id}（v${target.version}）`] : []
   if (target.dependents.length) {
     parts.push(`以下插件依赖此插件，卸载后可能无法正常工作：${target.dependents.join('、')}`)
   }
@@ -214,14 +216,14 @@ onMounted(() => {
     <div v-if="pluginsStore.reloading" class="status-banner tone-primary" role="status">
       <div class="status-banner-copy">
         <span class="pulse-dot" />
-        <span>插件运行时正在热重载，完成后列表与功能状态将自动刷新…</span>
+        <span>正在更新插件…</span>
       </div>
     </div>
 
     <div v-else-if="pluginsStore.restartRequired" class="status-banner tone-amber" role="status">
       <div class="status-banner-copy">
         <strong>部分插件变更尚未生效</strong>
-        <span>存在启停状态与当前运行代次不一致的插件，触发热重载或重启后端后即可应用。</span>
+
       </div>
       <button
         type="button"
@@ -229,49 +231,27 @@ onMounted(() => {
         :disabled="triggeringReload || !runtime.ready"
         @click="handleReloadOrRestart"
       >
-        {{ triggeringReload ? '执行中…' : (!pluginsStore.sidecarRestartRequired && pluginsStore.overview?.hot_reload_available ? '立即热重载' : '重启 Sidecar') }}
+        {{ triggeringReload ? '执行中…' : (!pluginsStore.sidecarRestartRequired && pluginsStore.overview?.hot_reload_available ? '立即重新加载' : '重启服务') }}
       </button>
     </div>
 
     <div v-if="!pluginsStore.mutable" class="status-banner tone-neutral" role="note">
       <div class="status-banner-copy">
-        <span>{{ selectionSourceHint }}</span>
+        <span>{{ diagnostics ? selectionSourceHint : '当前只能查看插件' }}</span>
       </div>
     </div>
 
     <div v-if="pluginsStore.overview?.reload_status?.last_error" class="inline-alert" role="alert">
-      <span>上次插件热重载错误：{{ pluginsStore.overview.reload_status.last_error }}</span>
+      <span>更新失败：{{ pluginsStore.overview.reload_status.last_error }}</span>
     </div>
 
     <!-- Workspace Toolbar Card -->
-    <section class="card plugins-workspace">
+    <section class="plugins-workspace">
       <div class="plugins-toolbar">
-        <div class="segmented" role="tablist" aria-label="插件管理视图切换">
-          <button
-            type="button"
-            role="tab"
-            class="segmented-item"
-            :class="{ active: activeTab === 'installed' }"
-            :aria-selected="activeTab === 'installed'"
-            @click="switchTab('installed')"
-          >
-            已安装插件
-            <span class="seg-badge">{{ pluginsStore.plugins.length }}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="segmented-item"
-            :class="{ active: activeTab === 'marketplace' }"
-            :aria-selected="activeTab === 'marketplace'"
-            @click="switchTab('marketplace')"
-          >
-            插件市场
-            <span v-if="pluginsStore.updatableCount" class="seg-badge">
-              {{ pluginsStore.updatableCount }} 可更新
-            </span>
-          </button>
-        </div>
+        <FcTabs :items="[
+          {id:'installed',label:'已安装',badge:pluginsStore.plugins.length},
+          {id:'marketplace',label:'插件市场',badge:pluginsStore.updatableCount || undefined}
+        ]" :model-value="activeTab" @change="switchTab($event as ActiveTab)" />
 
         <div class="plugins-toolbar-right">
           <label v-if="activeTab === 'installed' && pluginsStore.mutable" class="btn-subtle">
@@ -359,7 +339,7 @@ onMounted(() => {
             <button class="segmented-item" :class="{ active: installedFilter === 'external' }"
               @click="installedFilter = 'external'">外部插件</button>
           </div>
-          <span v-if="pluginsStore.overview" class="plugins-meta-caption">
+          <span v-if="diagnostics && pluginsStore.overview" class="plugins-meta-caption">
             Plugin API v{{ pluginsStore.overview.api_version }} · App v{{ pluginsStore.overview.app_version }}
           </span>
         </div>
@@ -371,7 +351,7 @@ onMounted(() => {
 
         <div v-if="pluginsStore.loadingInstalled && !pluginsStore.plugins.length" class="empty-state">
           <h3>正在加载插件清单…</h3>
-          <p>正在检查本地插件兼容状态与依赖环境。</p>
+
         </div>
 
         <div v-else-if="!filteredInstalled.length" class="empty-state">
@@ -381,7 +361,7 @@ onMounted(() => {
             </svg>
           </div>
           <h3>没有匹配的插件</h3>
-          <p>可以清除筛选关键字，或切换到「插件市场」浏览并安装新插件。</p>
+
         </div>
 
         <ul v-else class="plugin-list">
@@ -396,17 +376,17 @@ onMounted(() => {
                 <div class="plugin-title-line">
                   <strong class="plugin-name">{{ plugin.name }}</strong>
                   <code class="plugin-version">v{{ plugin.version }}</code>
-                  <code class="plugin-id">{{ plugin.id }}</code>
+                  <code v-if="diagnostics" class="plugin-id">{{ plugin.id }}</code>
                   <span class="status-pill tone-neutral">
                     {{ plugin.builtin ? '内置' : (plugin.source_label || '外部') }}
                   </span>
-                  <span v-if="plugin.isolated" class="status-pill tone-primary">进程隔离</span>
+                  <span v-if="diagnostics && plugin.isolated" class="status-pill tone-primary">进程隔离</span>
                   <span
                     v-if="plugin.sidecar_restart_required"
                     class="status-pill tone-amber"
                     title="原生扩展已更新，重启后台服务后生效"
                   >
-                    需重启后端
+                    需重启服务
                   </span>
                   <span v-else-if="plugin.restart_required" class="status-pill tone-amber">待生效</span>
                   <span
@@ -419,7 +399,7 @@ onMounted(() => {
                   </span>
                 </div>
 
-                <p class="plugin-desc">{{ plugin.description || '暂无插件说明' }}</p>
+                <p v-if="plugin.description" class="plugin-desc">{{ plugin.description }}</p>
 
                 <div
                   v-if="!plugin.compatible && plugin.compatibility_message"
@@ -454,7 +434,7 @@ onMounted(() => {
                   </span>
                   <span
                     v-if="
-                      plugin.dependencies.length &&
+                      diagnostics && plugin.dependencies.length &&
                       !plugin.missing_required_dependencies.length &&
                       !plugin.missing_optional_dependencies.length
                     "
@@ -463,10 +443,10 @@ onMounted(() => {
                     依赖已就绪 ({{ plugin.dependencies.length }})
                   </span>
 
-                  <span v-if="plugin.requires.length" class="plugin-rel-tag">
+                  <span v-if="diagnostics && plugin.requires.length" class="plugin-rel-tag">
                     前置：{{ plugin.requires.join(', ') }}
                   </span>
-                  <span v-if="plugin.dependents.length" class="plugin-rel-tag">
+                  <span v-if="diagnostics && plugin.dependents.length" class="plugin-rel-tag">
                     被依赖：{{ plugin.dependents.join(', ') }}
                   </span>
 
@@ -476,7 +456,7 @@ onMounted(() => {
                     class="btn-link-inline"
                     @click="toggleDepDetails(plugin.id)"
                   >
-                    {{ expandedDeps[plugin.id] ? '收起依赖明细' : '查看依赖明细' }}
+                    {{ expandedDeps[plugin.id] ? '收起详情' : '查看详情' }}
                   </button>
                 </div>
               </div>
@@ -488,7 +468,7 @@ onMounted(() => {
                   class="btn-subtle btn-compact"
                   @click="router.push(`/plugin/${plugin.id}`)"
                 >
-                  打开界面
+                  打开
                 </button>
 
                 <button
@@ -629,7 +609,7 @@ onMounted(() => {
             <span class="status-pill" :class="pluginsStore.includeBeta ? 'tone-amber' : 'tone-neutral'">
               {{ pluginsStore.includeBeta ? '稳定 + Beta 通道' : '稳定版通道' }}
             </span>
-            <code v-if="pluginsStore.registry?.registry_url" class="registry-url" :title="pluginsStore.registry.registry_url">
+            <code v-if="diagnostics && pluginsStore.registry?.registry_url" class="registry-url" :title="pluginsStore.registry.registry_url">
               {{ pluginsStore.registry.registry_url }}
             </code>
           </div>
@@ -645,7 +625,7 @@ onMounted(() => {
 
         <div v-if="pluginsStore.loadingRegistry && !pluginsStore.registryPlugins.length" class="empty-state">
           <h3>正在获取插件市场目录…</h3>
-          <p>正在从官方 Registry 拉取插件索引并校验当前运行时兼容性。</p>
+
         </div>
 
         <div v-else-if="!filteredRegistry.length" class="empty-state">
@@ -674,7 +654,7 @@ onMounted(() => {
                   <strong class="plugin-name">{{ item.name }}</strong>
                   <span v-if="item.official" class="status-pill tone-primary">官方</span>
                   <span v-if="item.channel === 'beta'" class="status-pill tone-amber">Beta</span>
-                  <span v-if="item.signed" class="status-pill tone-green" title="已通过 Ed25519 签名验证">已签名</span>
+                  <span v-if="item.signed" class="status-pill tone-green" title="签名有效">已签名</span>
                   <span
                     v-if="item.ui_support === 'desktop'"
                     class="status-pill tone-green"
@@ -685,7 +665,7 @@ onMounted(() => {
                   <span
                     v-else-if="item.ui_support === 'headless_only'"
                     class="status-pill tone-amber"
-                    title="该插件仅提供后台服务或 RPC 能力，无独立桌面界面"
+                    title="此插件在后台运行"
                   >
                     仅无头服务
                   </span>
@@ -697,7 +677,7 @@ onMounted(() => {
                   </span>
                 </div>
                 <div class="market-subline">
-                  <code class="plugin-id">{{ item.id }}</code>
+                  <code v-if="diagnostics" class="plugin-id">{{ item.id }}</code>
                   <span v-if="item.publisher">· {{ item.publisher }}</span>
                   <span v-if="item.released_at">· {{ item.released_at.slice(0, 10) }}</span>
                 </div>

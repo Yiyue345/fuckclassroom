@@ -456,10 +456,10 @@ export const useRuntimeStore = defineStore('runtime', () => {
     try {
       const next = await invoke<BootstrapStatus>('restart_sidecar')
       applyBootstrapUpdate(next)
-      pushToast('正在重启本地 Python 后端…', 'info')
+      pushToast('正在重启服务…', 'info')
     } catch (error) {
       connectionError.value = errorText(error)
-      pushToast(`重启后端失败：${connectionError.value}`, 'error')
+      pushToast(`重启失败：${connectionError.value}`, 'error')
     }
   }
 
@@ -478,7 +478,7 @@ export const useRuntimeStore = defineStore('runtime', () => {
       '/api/v1/runtime/reload',
       { method: 'POST' },
     )
-    pushToast(`已调度插件运行时热重载（当前 Gen ${result.runtime_generation}）`, 'info')
+    pushToast(`正在重新加载插件`, 'info')
     window.setTimeout(() => void refreshRuntimeInfo(), 450)
     return result
   }
@@ -489,7 +489,7 @@ export const useRuntimeStore = defineStore('runtime', () => {
     })
     trayBehavior.value = updated
     pushToast(
-      updated.minimizeToTrayOnClose ? '已开启：关闭窗口时隐藏到系统托盘' : '已关闭：关闭窗口时直接退出应用',
+      updated.minimizeToTrayOnClose ? '关闭窗口后留在后台' : '关闭窗口后退出应用',
       'success',
     )
   }

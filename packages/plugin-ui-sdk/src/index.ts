@@ -240,6 +240,7 @@ async function checkHostCommand(
 /** Apply the host palette to the current document. */
 export function applyThemeConfig(config: ThemeConfig): void {
   const root = document.documentElement
+  root.style.colorScheme = config.theme
   root.dataset.theme = config.theme
   for (const name of THEME_TOKENS) {
     const value = config.tokens[name]

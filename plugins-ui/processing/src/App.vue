@@ -179,7 +179,7 @@ async function startSummary() {
   errorNotice.value = successNotice.value = ''
   try {
     const result = await client.rpc<ExtractResponse>('processing.summarize_lesson', { course_id, lesson_id })
-    successNotice.value = `AI 总结任务已提交（任务 ID：${result.task.id}）`
+    successNotice.value = '正在生成总结'
   } catch (error) {
     errorNotice.value = extractErrorMessage(error, '生成 AI 总结失败')
   } finally {
@@ -253,7 +253,7 @@ async function startExtraction(): Promise<void> {
       body: JSON.stringify({ run_ocr: runOcr.value }),
     })
     submittedTask.value = response.task
-    successNotice.value = `文字提取任务已提交（任务 ID：${response.task.id}），可在宿主任务中心查看实时进度，完成后点击“刷新输出”。`
+    successNotice.value = '正在提取文字'
     recordRecentLesson(ids.cid, ids.lid, `${ids.cid} / ${ids.lid}`)
   } catch (error) {
     errorNotice.value = extractErrorMessage(error, '启动文字提取任务失败')
@@ -389,36 +389,10 @@ onBeforeUnmount(() => {
   <main class="plugin-page">
     <header class="plugin-header">
       <div class="plugin-header__titles">
-        <span class="plugin-header__eyebrow">Processing Pipeline</span>
-        <h1 class="plugin-header__title">文字提取与输出阅读器</h1>
-        <p class="plugin-header__subtitle">
-          触发课次本地语音转写与课件 PPT OCR，统一阅读、复制并安全下载各阶段产物。
-        </p>
+        <h1 class="plugin-header__title">文字提取</h1>
       </div>
       <div class="plugin-header__actions">
-        <FcBadge
-          v-if="bridgeMode === 'connected'"
-          tone="success"
-          dot
-        >
-          已连接桌面宿主
-        </FcBadge>
-        <FcBadge
-          v-else-if="bridgeMode === 'connecting'"
-          tone="primary"
-          dot
-          pulse
-        >
-          正在建立宿主桥接
-        </FcBadge>
-        <FcBadge
-          v-else-if="bridgeMode === 'standalone'"
-          tone="warning"
-          dot
-        >
-          独立预览模式
-        </FcBadge>
-        <FcBadge v-else tone="danger" dot>桥接失败</FcBadge>
+
 
         <FcButton
           v-if="bridgeMode === 'standalone'"
@@ -434,15 +408,12 @@ onBeforeUnmount(() => {
     <FcBanner
       v-if="bridgeMode === 'standalone'"
       tone="info"
-      title="当前处于独立预览模式（未检测到宿主 #child 凭证）"
-    >
-      请在 FuckClassroom 桌面端主窗口中打开「文字提取与输出」插件页面，以自动获取受限作用域令牌并访问课次数据。
-    </FcBanner>
+      title="预览模式">请在桌面应用中打开此功能。</FcBanner>
 
     <FcBanner
       v-else-if="bridgeMode === 'error'"
       tone="danger"
-      title="插件桥接初始化失败"
+      title="连接失败"
     >
       {{ bridgeError }}
     </FcBanner>
@@ -468,12 +439,11 @@ onBeforeUnmount(() => {
     </FcBanner>
 
     <FcCard
-      title="选择课次并触发文字提取"
-      subtitle="支持通过 URL 参数 (?course_id=...&lesson_id=...) 自动带入上下文，或手动输入课次标识。"
+      title="选择课次"
     >
       <form class="lesson-form" @submit.prevent="fetchOutputs">
         <label class="field">
-          <span class="field__label">课程 ID (course_id)</span>
+          <span class="field__label">课程编号</span>
           <input
             v-model="courseId"
             class="field__input"
@@ -484,7 +454,7 @@ onBeforeUnmount(() => {
         </label>
 
         <label class="field">
-          <span class="field__label">课次 ID (lesson_id)</span>
+          <span class="field__label">课次编号</span>
           <input
             v-model="lessonId"
             class="field__input"
@@ -507,7 +477,7 @@ onBeforeUnmount(() => {
       <div class="form-controls">
         <FcSwitch
           v-model="runOcr"
-          label="同时执行课件 PPT OCR"
+          label="识别课件文字"
           description="启用后将自动识别课件幻灯片中的截图与公式文字（需启用 OCR 插件）。"
           :disabled="!isConnected"
         />
@@ -541,7 +511,6 @@ onBeforeUnmount(() => {
     <FcCard
       v-if="submittedTask"
       title="最近提交的提取任务"
-      subtitle="任务在后端异步执行，完成后点击右侧按钮刷新课次文档。"
     >
       <template #actions>
         <FcButton
@@ -581,11 +550,6 @@ onBeforeUnmount(() => {
 
     <FcCard
       :title="outputsData ? `${outputsData.course_title} · ${outputsData.lesson_title}` : '课次文档输出'"
-      :subtitle="
-        outputsData
-          ? `课程 ${outputsData.course_id} / 课次 ${outputsData.lesson_id} · 共 ${orderedDocKeys.length} 份可用文档`
-          : '输入课程与课次 ID 后即可加载语音转写、课件 OCR、合并全文与 AI 总结。'
-      "
     >
       <template v-if="outputsData" #actions>
         <FcButton size="sm" variant="ghost" @click="goToLesson('classroom')">返回课程</FcButton>
@@ -661,7 +625,7 @@ onBeforeUnmount(() => {
 
       <FcEmptyState
         v-else-if="outputsData && orderedDocKeys.length === 0"
-        title="该课次尚未生成任何文字产物"
+        title="暂无提取结果"
         description="点击上方「开始文字提取」即可自动生成语音转写与课件 OCR 文档。"
       >
         <template #action>

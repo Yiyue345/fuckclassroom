@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
+  usePendingSubmit,
   FcBadge,
   FcBanner,
   FcButton,
@@ -98,9 +99,10 @@ const logoutModalOpen = ref(false)
 
 // Active Workspace Tab
 const activeTab = ref('info')
+const diagnostics = new URLSearchParams(location.search).get('diagnostics') === '1'
 const workspaceTabs = computed<FcTabItem[]>(() => [
   { id: 'info', label: '选课信息' },
-  { id: 'captures', label: '接口记录' },
+  ...(diagnostics ? [{ id: 'captures', label: '接口记录' }] : []),
   {
     id: 'catalog',
     label: '全校开课目录',
@@ -389,19 +391,27 @@ function isFull(row: SelectionCourseRow) {
 function isEnrolled(row: SelectionCourseRow) {
   return row.is_selected || activeViewKey.value === 'selected'
 }
+const { remaining, undo, waitForSubmit } = usePendingSubmit()
+
 async function submitLesson(row: SelectionCourseRow) {
   if (!row.lesson_id || !clientRef.value || submitting.value) return
   const drop = isEnrolled(row)
   const title = drop ? '退课' : '选课'
   if (!window.confirm('确认' + title + '：' + row.course_name + ' · ' + (row.lesson_code || row.lesson_id) + '？')) return
   submitting.value = true
+  const view = activeViewKey.value
+  const lessonId = row.lesson_id
   try {
+    if (!await waitForSubmit()) {
+      submitting.value = false
+      return
+    }
     const result = await clientRef.value.apiFetch<{task:{id:string}}>(drop ? 'info/drop' : 'info/select', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({lesson_id:row.lesson_id, view:activeViewKey.value}),
+      body:JSON.stringify({lesson_id:lessonId, view}),
     })
     activeJob.value = result.task.id
-    setNotice('info', title + '任务已提交', result.task.id)
+    setNotice('info', title + '任务已提交', row.course_name)
   } catch (error) {
     submitting.value = false
     setNotice('danger', title + '失败', extractErrorMessage(error))
@@ -585,7 +595,7 @@ async function handleLogin(): Promise<void> {
     setNotice(
       'info',
       '已启动本科教务登录任务',
-      `任务「${res.task.title}」正在后台运行，请在弹出窗口完成登录后点击「刷新总览」。`,
+      `任务「${res.task.title}」正在后台运行，请在弹出窗口完成登录后点击「刷新」。`,
     )
   } catch (error) {
     setNotice('danger', '启动教务登录失败', extractErrorMessage(error))
@@ -603,7 +613,7 @@ async function handleVerify(): Promise<void> {
     setNotice(
       'info',
       '已启动会话验证任务',
-      `任务「${res.task.title}」已开始执行，稍后可点击「刷新总览」查看结果。`,
+      `任务「${res.task.title}」已开始执行，稍后可点击「刷新」查看结果。`,
     )
   } catch (error) {
     setNotice('danger', '验证教务会话失败', extractErrorMessage(error))
@@ -884,10 +894,7 @@ onBeforeUnmount(() => {
     <!-- Header -->
     <header class="top-strip">
       <div class="page-title-group">
-        <h1 class="page-title">本科选课中心</h1>
-        <p class="page-subtitle">
-          培养方案与已选课程查看、全校开课目录虚拟滚动检索，以及定时选课自动调度队列
-        </p>
+        <h1 class="page-title">本科选课</h1>
       </div>
       <div class="toolbar-group">
         <FcButton v-if="standalone" variant="ghost" size="sm" @click="togglePreviewTheme">
@@ -900,13 +907,13 @@ onBeforeUnmount(() => {
           :disabled="standalone || initializing"
           @click="loadOverview"
         >
-          刷新总览
+          刷新
         </FcButton>
       </div>
     </header>
 
-    <FcBanner v-if="standalone" tone="warning" title="独立预览模式">
-      {{ standaloneReason }}
+    <FcBanner v-if="standalone" tone="warning" title="预览模式">
+      请在桌面应用中打开此功能。
     </FcBanner>
 
     <FcBanner
@@ -918,6 +925,11 @@ onBeforeUnmount(() => {
     >
       {{ notice.text }}
     </FcBanner>
+
+    <div v-if="remaining" class="fc-undo" role="status">
+      {{ remaining }} 秒后提交
+      <FcButton size="sm" @click="undo">撤销</FcButton>
+    </div>
 
     <!-- Top Academic Session + Hy2 Proxy Strip -->
     <section class="status-bar" aria-label="教务会话与代理状态">
@@ -960,7 +972,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Compact Hy2 Proxy Status Chip (ADR-07) -->
-      <div class="hy2-chip" :title="hy2.message">
+      <div v-if="diagnostics" class="hy2-chip" :title="hy2.message">
         <FcBadge :tone="hy2Tone" size="sm" dot :pulse="hy2.building">
           {{ hy2BadgeText }}
         </FcBadge>
@@ -987,7 +999,7 @@ onBeforeUnmount(() => {
 
     <!-- TAB 1: 选课信息 (info) -->
     <section v-if="activeTab === 'info'" class="section-stack">
-      <FcCard title="选课信息视图" :subtitle="infoUpdatedAt ? `缓存更新于 ${formatTime(infoUpdatedAt)}` : '尚无选课信息缓存，可先登录并点击刷新选课信息'">
+      <FcCard title="选课信息" :subtitle="infoUpdatedAt ? `缓存更新于 ${formatTime(infoUpdatedAt)}` : '尚无选课信息缓存，可先登录并点击刷新选课信息'">
         <template #actions>
           <select
             v-model="selectedBatchKey"
@@ -1189,7 +1201,7 @@ onBeforeUnmount(() => {
         </template>
 
         <FcButton size="sm" variant="secondary" :disabled="catalogLoading" @click="advanced = !advanced; loadCatalog(true)">
-          {{ advanced ? '返回快照筛选' : '高级筛选（在线）' }}
+          {{ advanced ? '返回常用筛选' : '在线筛选' }}
         </FcButton>
         <div v-if="advanced" class="filter-grid" style="margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
           <input v-for="(label,key) in fields" :key="key" class="fc-input" v-model="filters[key]" :aria-label="label" :placeholder="label" maxlength="100" />
@@ -1219,6 +1231,8 @@ onBeforeUnmount(() => {
             @search="loadCatalog(true)"
           />
 
+          <details class="more-filters">
+            <summary>更多筛选</summary>
           <select
             v-model="catalogFilters.department"
             class="fc-select"
@@ -1261,6 +1275,7 @@ onBeforeUnmount(() => {
             </option>
           </select>
 
+          </details>
           <FcSwitch
             v-model="catalogFilters.only_available"
             label="仅看有余量"
@@ -1432,7 +1447,7 @@ onBeforeUnmount(() => {
         />
       </section>
 
-      <FcCard title="添加定时选课任务" subtitle="选择选课批次并输入教学班 ID（lesson_id），或直接在选课信息 / 开课目录中一键加入">
+      <FcCard title="添加定时选课任务">
         <form class="enqueue-form" @submit.prevent="handleManualEnqueue">
           <div class="field">
             <label class="field-label" for="auto-batch">目标选课批次</label>
@@ -1476,7 +1491,7 @@ onBeforeUnmount(() => {
         </form>
       </FcCard>
 
-      <FcCard title="任务队列列表" subtitle="任务停止后可重新启动或删除；保持桌面端运行即可在开抢或出现空位时自动尝试">
+      <FcCard title="任务队列列表">
         <template #actions>
           <FcButton
             variant="secondary"
@@ -1594,7 +1609,7 @@ onBeforeUnmount(() => {
         />
       </section>
 
-      <FcCard title="已选课程时间安排" subtitle="支持按星期快速过滤，核对选课时间分布">
+      <FcCard title="已选课程时间安排">
         <template #actions>
           <select
             v-model="timetableWeekday"

@@ -100,7 +100,7 @@ function describePluginSession(key: string, status: PluginSessionStatus | null):
       title,
       badgeLabel: gateway.label,
       badgeTone: gateway.tone,
-      message: status.reason || '共享 WebVPN 网关会话',
+      message: status.reason || '共享 WebVPN',
       meta: status.checked_at ? `检测于 ${status.checked_at}` : '',
     }
   }
@@ -231,8 +231,8 @@ onMounted(() => {
       <section class="card" aria-labelledby="guet-credentials-heading">
         <div class="card-head">
           <div>
-            <h2 id="guet-credentials-heading">统一桂电账号凭据</h2>
-            <p>供 WebVPN、教务选课、实验选课等可信插件共用的本地加密凭据。</p>
+            <h2 id="guet-credentials-heading">桂电账号</h2>
+
           </div>
           <span
             class="status-pill"
@@ -242,35 +242,26 @@ onMounted(() => {
           </span>
         </div>
 
-        <div class="credential-status-strip">
-          <div class="credential-status-row">
-            <span class="credential-meta-label">当前状态</span>
-            <span class="credential-meta-value">
-              {{ snapshot?.credential_status || (accounts.loading ? '正在读取凭据状态…' : '尚未保存统一桂电账号') }}
-            </span>
-          </div>
-          <div v-if="snapshot?.username" class="credential-status-row">
-            <span class="credential-meta-label">已绑定账号</span>
-            <code class="credential-user-code">{{ snapshot.username }}</code>
-          </div>
+        <div v-if="snapshot?.username" class="credential-status-row">
+          <span>当前账号</span><strong>{{ snapshot.username }}</strong>
         </div>
 
         <form class="credentials-form" @submit.prevent="handleSaveCredentials">
           <div class="field-group">
-            <label for="guet-username" class="field-label">学号 / 统一身份认证账号</label>
+            <label for="guet-username" class="field-label">学号或账号</label>
             <input
               id="guet-username"
               v-model="usernameInput"
               type="text"
               autocomplete="username"
               class="text-input"
-              placeholder="例如 2200310101"
+              placeholder="请输入学号"
               :disabled="accounts.savingCredentials || accounts.clearingCredentials"
             >
           </div>
 
           <div class="field-group">
-            <label for="guet-password" class="field-label">统一身份认证密码</label>
+            <label for="guet-password" class="field-label">密码</label>
             <div class="input-with-action">
               <input
                 id="guet-password"
@@ -278,7 +269,7 @@ onMounted(() => {
                 :type="showPassword ? 'text' : 'password'"
                 autocomplete="current-password"
                 class="text-input"
-                :placeholder="snapshot?.has_credentials ? '输入新密码以更新保存的凭据' : '请输入密码'"
+                :placeholder="snapshot?.has_credentials ? '输入新密码' : '请输入密码'"
                 :disabled="accounts.savingCredentials || accounts.clearingCredentials"
               >
               <button
@@ -290,7 +281,7 @@ onMounted(() => {
               </button>
             </div>
             <p class="field-hint">
-              出于安全考虑，界面永不回显已保存的密码；保存或清除凭据将自动重置现有 WebVPN 网关会话。
+              更改账号后需要重新登录 WebVPN。
             </p>
           </div>
 
@@ -302,7 +293,7 @@ onMounted(() => {
               class="primary"
               :disabled="!canSubmitCredentials"
             >
-              {{ accounts.savingCredentials ? '保存中…' : (snapshot?.has_credentials ? '更新凭据' : '保存凭据') }}
+              {{ accounts.savingCredentials ? '保存中…' : (snapshot?.has_credentials ? '更新账号' : '保存账号') }}
             </button>
             <button
               v-if="snapshot?.can_clear_credentials"
@@ -311,7 +302,7 @@ onMounted(() => {
               :disabled="accounts.savingCredentials || accounts.clearingCredentials"
               @click="confirmClearOpen = true"
             >
-              清除已保存凭据
+              清除已保存账号
             </button>
           </div>
         </form>
@@ -322,8 +313,8 @@ onMounted(() => {
         <section class="card" aria-labelledby="webvpn-heading">
           <div class="card-head">
             <div>
-              <h2 id="webvpn-heading">WebVPN 网关会话</h2>
-              <p>校外访问校园内网系统时由桌面后端自动维护的共享会话。</p>
+              <h2 id="webvpn-heading">WebVPN</h2>
+
             </div>
             <div class="action-btns">
               <span class="status-pill" :class="webvpnStatusMeta.tone">
@@ -360,8 +351,8 @@ onMounted(() => {
         <section class="card" aria-labelledby="plugin-sessions-heading">
           <div class="card-head">
             <div>
-              <h2 id="plugin-sessions-heading">业务插件会话状态</h2>
-              <p>各功能模块当前的登录态摘要（不暴露 Cookie 或认证票据）。</p>
+              <h2 id="plugin-sessions-heading">登录状态</h2>
+
             </div>
           </div>
 
@@ -371,7 +362,7 @@ onMounted(() => {
           </div>
 
           <div v-else-if="!pluginSessionRows.length" class="settings-empty-note">
-            当前没有已注册会话面板的功能插件。
+            暂无登录记录
           </div>
 
           <ul v-else class="session-list">
@@ -392,11 +383,11 @@ onMounted(() => {
 
     <ConfirmDialog
       :open="confirmClearOpen"
-      title="确认清除统一桂电凭据"
-      message="清除后将从本地删除已保存的账号密码，并同步清理当前 WebVPN 会话状态。"
-      detail="如需再次自动登录教务、实验或 WebVPN 服务，届时需要重新填写账号与密码。"
+      title="移除账号"
+      message="移除已保存的账号和密码，并退出 WebVPN？"
+
       confirm-text="确认清除"
-      cancel-text="保留凭据"
+      cancel-text="取消"
       tone="danger"
       :busy="accounts.clearingCredentials"
       @confirm="handleConfirmClear"

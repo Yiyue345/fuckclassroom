@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
+  usePendingSubmit,
   FcBadge,
   FcBanner,
   FcButton,
@@ -417,12 +418,16 @@ function openWaitlistModal(action: PendingWaitlistAction): void {
   waitlistIntervalInput.value = 30
 }
 
+const { remaining, undo, waitForSubmit } = usePendingSubmit()
+
 async function confirmSelect(): Promise<void> {
   const client = clientRef.value
   const pending = pendingSelect.value
   if (!client || !pending) return
+  if (selecting.value) return
   selecting.value = true
   try {
+    if (!await waitForSubmit()) return
     const res = await submitLabSelect(client, {
       task_id: pending.taskId,
       group_id: pending.groupId ?? '',
@@ -449,8 +454,10 @@ async function confirmDrop(): Promise<void> {
   const client = clientRef.value
   const pending = pendingDrop.value
   if (!client || !pending) return
+  if (dropping.value) return
   dropping.value = true
   try {
+    if (!await waitForSubmit()) return
     const res = await submitLabDrop(client, {
       task_id: pending.taskId,
       group_id: pending.groupId ?? '',
@@ -567,10 +574,7 @@ onBeforeUnmount(() => {
     <!-- Page Header -->
     <header class="top-strip">
       <div class="page-title-group">
-        <h1 class="page-title">实验课选课与候补</h1>
-        <p class="page-subtitle">
-          三步引导完成实验课程、实验项目/分组与可选时间段查询，支持即时选退课与满员自动候补监控
-        </p>
+        <h1 class="page-title">实验选课</h1>
       </div>
       <div class="bar-group">
         <FcButton v-if="standalone" variant="ghost" size="sm" @click="togglePreviewTheme">
@@ -588,8 +592,8 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <FcBanner v-if="standalone" tone="warning" title="独立预览模式">
-      {{ standaloneReason }}
+    <FcBanner v-if="standalone" tone="warning" title="预览模式">
+      请在桌面应用中打开此功能。
     </FcBanner>
 
     <FcBanner
@@ -665,7 +669,7 @@ onBeforeUnmount(() => {
             <span class="step-badge">1</span>实验课程列表
           </h3>
           <p class="fc-card__subtitle">
-            共 {{ coursesTotal }} 门课程 · 选择一门查看其实验项目或分组
+            共 {{ coursesTotal }} 门课程
           </p>
         </template>
 
@@ -732,7 +736,7 @@ onBeforeUnmount(() => {
             <span class="step-badge">2</span>实验项目 / 分组
           </h3>
           <p class="fc-card__subtitle">
-            {{ selectedCourse ? courseTitle(selectedCourse) : '请先在左侧选择一门实验课程' }}
+            {{ selectedCourse ? courseTitle(selectedCourse) : '请选择课程' }}
           </p>
         </template>
         <template #actions>
@@ -939,7 +943,7 @@ onBeforeUnmount(() => {
             <span class="step-badge">3</span>可选实验时间段
           </h3>
           <p class="fc-card__subtitle">
-            {{ selectedSubject ? subjectName(selectedSubject) : '在步骤 2 点击「查看可选时间」加载时段' }}
+            {{ selectedSubject ? subjectName(selectedSubject) : '请选择实验项目' }}
           </p>
         </template>
         <template #actions>
@@ -1040,7 +1044,6 @@ onBeforeUnmount(() => {
 
       <FcCard
         title="候补任务监控"
-        subtitle="候补任务由本机后台周期检查名额；若状态为「已暂停」或「等待登录」，请先核对教务状态"
       >
         <template #actions>
           <FcButton
@@ -1114,15 +1117,16 @@ onBeforeUnmount(() => {
     <FcModal
       :open="pendingSelect !== null"
       title="确认实验课选课"
-      subtitle="提交前后台将再次核对名额与时间，请勿重复提交。"
+      subtitle="提交前会再次核对名额和时间。"
       :width="460"
-      @update:open="(open) => { if (!open) pendingSelect = null }"
+      @update:open="(open) => { if (!open && !selecting) pendingSelect = null }"
     >
       <p v-if="pendingSelect" style="margin: 0; font-size: 14px; color: var(--text-soft)">
-        确定要立即选课：<strong>{{ pendingSelect.description }}</strong> 吗？
+        确定要选课：<strong>{{ pendingSelect.description }}</strong> 吗？
       </p>
       <template #footer>
-        <FcButton variant="ghost" :disabled="selecting" @click="pendingSelect = null">取消</FcButton>
+        <FcButton v-if="remaining" @click="undo">撤销（{{ remaining }} 秒）</FcButton>
+        <FcButton v-else variant="ghost" :disabled="selecting" @click="pendingSelect = null">取消</FcButton>
         <FcButton variant="primary" :loading="selecting" @click="confirmSelect">确认选课</FcButton>
       </template>
     </FcModal>
@@ -1133,13 +1137,14 @@ onBeforeUnmount(() => {
       title="确认实验退课"
       subtitle="退课成功后原名额可能被其他同学抢占，请谨慎确认。"
       :width="460"
-      @update:open="(open) => { if (!open) pendingDrop = null }"
+      @update:open="(open) => { if (!open && !dropping) pendingDrop = null }"
     >
       <p v-if="pendingDrop" style="margin: 0; font-size: 14px; color: var(--text-soft)">
         确定要退选：<strong>{{ pendingDrop.description }}</strong> 吗？
       </p>
       <template #footer>
-        <FcButton variant="ghost" :disabled="dropping" @click="pendingDrop = null">取消</FcButton>
+        <FcButton v-if="remaining" @click="undo">撤销（{{ remaining }} 秒）</FcButton>
+        <FcButton v-else variant="ghost" :disabled="dropping" @click="pendingDrop = null">取消</FcButton>
         <FcButton variant="danger" :loading="dropping" @click="confirmDrop">确认退课</FcButton>
       </template>
     </FcModal>

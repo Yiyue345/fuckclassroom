@@ -1,4 +1,4 @@
-@import "../../../static/tokens.css";
+@import "../../../packages/ui-kit/src/styles/tokens.css";
 
 *, *::before, *::after {
   box-sizing: border-box;
@@ -12,7 +12,7 @@ html, body, #app {
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font-family: var(--font-sans);
   font-size: var(--font-md);
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
@@ -26,7 +26,7 @@ button, input {
 }
 
 code {
-  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-family: var(--font-mono);
 }
 
 /* Buttons */

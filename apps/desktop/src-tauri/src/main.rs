@@ -48,6 +48,18 @@ pub fn quit(app: &AppHandle) {
     app.exit(0);
 }
 
+#[tauri::command]
+fn sync_mica(window: tauri::Window, dark: bool) -> bool {
+    #[cfg(windows)]
+    return window_vibrancy::apply_mica(&window, Some(dark)).is_ok();
+
+    #[cfg(not(windows))]
+    {
+        let _ = (window, dark);
+        false
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -96,6 +108,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            sync_mica,
             commands::get_sidecar_config,
             commands::privileged_host_probe,
             commands::subscribe_event_channel,

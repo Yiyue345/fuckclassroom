@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, watch, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { isTauri, invoke } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { diagnostics, favorites } from './preferences'
+import NavIcon from './components/NavIcon.vue'
+import CommandPalette from './components/CommandPalette.vue'
 import type { VNode } from 'vue'
 import { taskResult } from './taskResult'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
@@ -20,7 +25,7 @@ const runtime = useRuntimeStore()
 const tasks = useTasksStore()
 const plugins = usePluginsStore()
 const pluginHost = usePluginHostStore()
-const settings = useSettingsStore()
+useSettingsStore()
 const accounts = useAccountsStore()
 const updater = useUpdaterStore()
 const route = useRoute()
@@ -43,94 +48,79 @@ const unsubscribeNavigation = runtime.subscribeEvents((event, transport) => {
 })
 onUnmounted(unsubscribeNavigation)
 
-type NavItem = {
-  url: string
-  label: string
-  subtitle: string
-  icon: 'overview' | 'plugins' | 'tasks' | 'settings' | 'accounts' | 'activity' | 'shield' | 'play'
-}
 
-const primaryNav: NavItem[] = [
-  {
-    url: '/overview',
-    label: '概览',
-    subtitle: '课程与近期任务',
-    icon: 'overview',
-  },
-  {
-    url: '/plugins',
-    label: '插件与市场',
-    subtitle: '管理已安装插件、一键补齐依赖并浏览官方插件市场',
-    icon: 'plugins',
-  },
-  {
-    url: '/tasks',
-    label: '任务中心',
-    subtitle: '经由 Rust Event Hub 实时同步的任务进度、日志与取消控制',
-    icon: 'tasks',
-  },
-  {
-    url: '/settings',
-    label: '通用设置',
-    subtitle: '按插件分组的声明式配置表单与本地缓存占用概览',
-    icon: 'settings',
-  },
-  {
-    url: '/accounts',
-    label: '账户中心',
-    subtitle: '统一桂电凭据管理、WebVPN 网关状态与登录二次验证',
-    icon: 'accounts',
-  },
+const primary = [
+  { url: '/overview', label: '主页', icon: 'home' },
+  { url: '/tasks', label: '任务', icon: 'tasks' },
+  { url: '/plugins', label: '插件', icon: 'plugins' },
+  { url: '/accounts', label: '账户', icon: 'accounts' },
 ]
-
-const diagnosticNav: NavItem[] = [
-  {
-    url: '/events',
-    label: '事件流监视器',
-    subtitle: '观测 Event 与 Channel 推送的原始事件信封与快照恢复',
-    icon: 'activity',
-  },
-  {
-    url: '/isolation',
-    label: '插件隔离实验室',
-    subtitle: 'Phase 0 子 WebView 权限边界与浮层遮挡回归验证',
-    icon: 'shield',
-  },
-  {
-    url: '/media',
-    label: '媒体验证台',
-    subtitle: 'Phase 0 Range HMAC 音频流与 hls.js 鉴权播放回归验证',
-    icon: 'play',
-  },
+const settingsLink = { url: '/settings', label: '设置', icon: 'settings' }
+const developerLinks = [
+  { url: '/events', label: '事件诊断', icon: 'dev' },
+  { url: '/isolation', label: '插件隔离', icon: 'dev' },
+  { url: '/media', label: '媒体验证', icon: 'dev' },
 ]
-
-const diagnosticsOpen = ref(false)
-const allNav = [...primaryNav, ...diagnosticNav]
-
 const isPluginHostRoute = computed(() => route.path.startsWith('/plugin/'))
+const links = computed(() => [
+  ...primary,
+  ...pluginHost.navItems.map(item => ({
+    url: pluginNavTarget(item), label: item.label, icon: item.plugin_id,
+  })).sort((a,b) => Number(favorites.value.includes(b.icon)) - Number(favorites.value.includes(a.icon))),
+  ...(diagnostics.value ? developerLinks.filter(item => !runtime.isDesktopBackend || item.url === '/events') : []),
+])
+const commands = computed(() => [...links.value, settingsLink, { url: '/about', label: '关于', icon: 'settings' }])
+const title = computed(() => commands.value.find(item => item.url === route.path)?.label)
+const compact = ref(false)
+const nav = ref<HTMLElement>()
+const indicator = ref<HTMLElement>()
+const palette = ref(false)
+const menu = ref<PopupMenuItem[]>([])
+const welcome = ref(!localStorage.getItem('fc.onboarded'))
+const onboarding = computed(() => welcome.value || runtime.showBootstrapOverlay)
+const desktop = isTauri() ? getCurrentWindow() : null
+const back = ref(false)
+const direction = ref('forward')
+let position = history.state?.position ?? 0
 
-const activePluginId = computed(() =>
-  isPluginHostRoute.value ? String(route.params.pluginId ?? '').trim() : '',
-)
-
-const currentNav = computed(() => {
-  if (isPluginHostRoute.value && activePluginId.value) {
-    const id = activePluginId.value
-    const navMatch = pluginHost.navItems.find((item) => item.plugin_id === id && (route.query.tab !== 'downloads' || item.id === 'downloads'))
-    const pluginMatch = plugins.plugins.find((item) => item.id === id)
-    return {
-      url: route.path,
-      label: navMatch?.label || pluginMatch?.name || id,
-      subtitle: pluginMatch?.description || `独立沙箱隔离插件视图 · ${id}`,
-    }
-  }
-  if (route.path === '/about') return { ...primaryNav[0], label:'关于', subtitle:'' }
-  const matched = allNav.find((item) => route.path.startsWith(item.url))
-  if (matched && diagnosticNav.some((item) => item.url === matched.url)) {
-    diagnosticsOpen.value = true
-  }
-  return matched ?? primaryNav[0]
+function alignNav() {
+  const active = nav.value?.querySelector<HTMLElement>('.active')
+  if (!nav.value || !indicator.value) return
+  const y = (active?.getBoundingClientRect().top ?? 0) - nav.value.getBoundingClientRect().top
+  indicator.value.style.opacity = active && y >= 0 && y < nav.value.clientHeight ? '1' : '0'
+  indicator.value.style.transform = 'translateY(' + (y + 10) + 'px)'
+}
+watch([() => route.fullPath, links, compact], async () => {
+  menu.value = []
+  const next = history.state?.position ?? 0
+  back.value = Boolean(history.state?.back)
+  direction.value = next < position ? 'back' : 'forward'
+  position = next
+  await nextTick()
+  alignNav()
+}, { immediate: true })
+watch(() => route.path, () => {
+  if (!diagnostics.value && developerLinks.some(link => link.url === route.path)) void router.replace('/settings')
+  document.querySelector('.stage-content')?.scrollTo(0, 0)
 })
+watch(() => runtime.theme, async theme => {
+  if (!desktop) return
+  const enabled = await invoke<boolean>('sync_mica', { dark: theme === 'dark' }).catch(() => false)
+  document.documentElement.classList.toggle('mica', enabled)
+}, { immediate: true })
+watch(onboarding, open => { void runtime.setOverlayOpen(open) }, { immediate: true })
+watch(() => accounts.shouldShowChallengeModal || onboarding.value, blocked => {
+  if (blocked) palette.value = false
+})
+
+function keydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') menu.value = []
+  if (event.ctrlKey && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    menu.value = []
+    if (!runtime.overlayDepth && !onboarding.value) palette.value = true
+  }
+}
 
 function pluginNavTarget(item: PluginNavItem): string {
   if (pluginHost.hasPage(item.plugin_id)) {
@@ -143,14 +133,6 @@ function pluginNavTarget(item: PluginNavItem): string {
   return '/plugins'
 }
 
-function isPluginNavCached(pluginId: string): boolean {
-  return Boolean(pluginHost.getViewSnapshot(pluginId))
-}
-
-function isPluginNavKeepAlive(pluginId: string): boolean {
-  return Boolean(pluginHost.getViewSnapshot(pluginId)?.keepAlive)
-}
-
 async function openQuickActionsMenu(event: MouseEvent) {
   const target = event.currentTarget as HTMLElement | null
   const rect = target?.getBoundingClientRect()
@@ -161,11 +143,12 @@ async function openQuickActionsMenu(event: MouseEvent) {
   const items: PopupMenuItem[] = [
     {
       id: 'check_update',
+      enabled: updater.isConfigured || updater.isReadyToInstall,
       label: updater.isReadyToInstall
         ? `重启并安装更新 (v${updater.status.availableVersion})`
         : updater.isConfigured
           ? '检查应用更新'
-          : '检查应用更新（开发构建未配置）',
+          : '检查更新',
     },
     {
       id: 'restart_sidecar',
@@ -187,7 +170,17 @@ async function openQuickActionsMenu(event: MouseEvent) {
     },
   ]
 
-  const selected = await runtime.showNativePopupMenu(items, position)
+  items.push({ id: 'welcome', label: '重新运行首次引导' })
+  if (!isPluginHostRoute.value) {
+    menu.value = menu.value.length ? [] : items
+    return
+  }
+  runAction(await runtime.showNativePopupMenu(items, position))
+}
+
+function runAction(selected: string | null) {
+  menu.value = []
+  if (selected === 'welcome') welcome.value = true
   if (!selected) return
 
   if (selected === 'check_update') {
@@ -207,288 +200,129 @@ async function openQuickActionsMenu(event: MouseEvent) {
   }
 }
 
-const runtimeStatusText = computed(() => {
-  if (runtime.ready) return 'Sidecar 在线'
-  if (runtime.bootstrap.phase === 'failed' || runtime.connectionError) return '后端异常'
-  return '启动中…'
-})
 
 onMounted(() => {
+  window.addEventListener('resize', alignNav)
+  window.addEventListener('keydown', keydown)
   void runtime.init()
   void updater.init()
 })
-
 onUnmounted(() => {
+  window.removeEventListener('resize', alignNav)
+  window.removeEventListener('keydown', keydown)
   updater.dispose()
   runtime.dispose()
 })
 </script>
 
 <template>
-  <div class="desktop-shell">
-    <aside class="nav-rail" aria-label="主导航">
-      <div class="rail-brand">
-        <div class="brand-emblem" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="4" width="18" height="14" rx="2.5" />
-            <path d="M8 21h8" />
-            <path d="M12 18v3" />
-            <path d="m9.5 11 2 2 3.5-4" />
-          </svg>
-        </div>
-        <div class="brand-meta">
-          <strong>FuckClassroom</strong>
-          <span>桌面工作台 · v{{ runtime.runtimeInfo?.app_version ?? updater.status.currentVersion ?? '0.3' }}</span>
-        </div>
-      </div>
-
-      <nav class="rail-nav" aria-label="桌面功能">
-        <div class="rail-section-label">工作台</div>
-        <RouterLink v-for="item in primaryNav" :key="item.url" :to="item.url" class="rail-link">
-          <span class="rail-icon" aria-hidden="true">
-            <svg v-if="item.icon === 'overview'" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
-              <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
-              <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" />
-              <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
-            </svg>
-            <svg v-else-if="item.icon === 'plugins'" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 2 4 6.5v11L12 22l8-4.5v-11L12 2z" />
-              <path d="M12 22v-9.5" />
-              <path d="M20 6.5 12 12.5 4 6.5" />
-            </svg>
-            <svg v-else-if="item.icon === 'tasks'" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M9 11l3 3L22 4" />
-              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-            </svg>
-            <svg v-else-if="item.icon === 'settings'" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-            <svg v-else viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="8" r="4" />
-              <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
-            </svg>
-          </span>
-          <span class="rail-label">{{ item.label }}</span>
-          <span v-if="item.url === '/tasks' && tasks.runningCount" class="rail-badge active">
-            {{ tasks.runningCount }}
-          </span>
-          <span v-else-if="item.url === '/plugins' && plugins.issueCount" class="rail-badge warn">
-            {{ plugins.issueCount }}
-          </span>
-          <span v-else-if="item.url === '/settings' && settings.dirtyCount" class="rail-badge active">
-            {{ settings.dirtyCount }}
-          </span>
-          <span v-else-if="item.url === '/accounts' && accounts.hasActiveChallenge" class="rail-badge warn">
-            1
-          </span>
-        </RouterLink>
-
-        <template v-if="pluginHost.navItems.length">
-          <div class="rail-divider" />
-          <div class="rail-section-label">业务插件</div>
-          <RouterLink
-            v-for="item in pluginHost.navItems"
-            :key="`${item.plugin_id}:${item.id}`"
-            :to="pluginNavTarget(item)"
-            active-class="rail-route-match"
-            exact-active-class="rail-route-exact"
-            :class="{ 'router-link-active': activePluginId === item.plugin_id &&
-              (item.plugin_id !== 'classroom' || (item.id === 'downloads') === (route.query.tab === 'downloads')) }"
-            class="rail-link"
-          >
-            <span class="rail-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="3" />
-                <path d="M3 9h18" />
-                <path d="M9 21V9" />
-              </svg>
-            </span>
-            <span class="rail-label">{{ item.label }}</span>
-            <span
-              v-if="isPluginNavKeepAlive(item.plugin_id)"
-              class="rail-live-dot keep-alive"
-              title="后台保活运行中"
-            />
-            <span
-              v-else-if="isPluginNavCached(item.plugin_id)"
-              class="rail-live-dot"
-              title="已缓存在视图池中"
-            />
-          </RouterLink>
-        </template>
-
-        <div class="rail-divider" />
-
-        <button
-          type="button"
-          class="rail-collapse-trigger"
-          :aria-expanded="diagnosticsOpen"
-          @click="diagnosticsOpen = !diagnosticsOpen"
-        >
-          <span>开发诊断</span>
-          <svg
-            class="chevron"
-            :class="{ open: diagnosticsOpen }"
-            viewBox="0 0 16 16"
-            width="13"
-            height="13"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="m6 4 4 4-4 4" />
-          </svg>
+  <div class="desktop-shell" @pointerdown="!($event.target as Element).closest('#btn-more,.flyout') && (menu = [])">
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="tb-left" data-tauri-drag-region>
+        <button class="icon-btn" id="btn-back" title="返回" :disabled="!back || onboarding" @click="router.back()">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>
         </button>
+        <button class="icon-btn" id="btn-nav-toggle" :title="compact ? '展开导航栏' : '折叠导航栏'" :disabled="onboarding" @click="compact = !compact" >
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
+        </button>
+        <div class="tb-brand" data-tauri-drag-region>
+          <div class="app-mark">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-9zm3 2v5h1.6V8.6h2.7V7.2H6.6V6.8h3.3V5.5H5z"/></svg>
+          </div>
+          <span class="tb-title">FuckClassroom</span>
+        </div>
+      </div>
 
-        <div v-show="diagnosticsOpen" class="rail-sublist">
-          <RouterLink v-for="item in diagnosticNav.filter(link => !runtime.isDesktopBackend || link.url === '/events')" :key="item.url" :to="item.url" class="rail-link rail-link-sub">
-            <span class="rail-icon" aria-hidden="true">
-              <svg v-if="item.icon === 'activity'" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="22 12 18 12 15 20 9 4 6 12 2 12" />
-              </svg>
-              <svg v-else-if="item.icon === 'shield'" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                <path d="m9 12 2 2 4-4" />
-              </svg>
-              <svg v-else viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="9.5" />
-                <polygon points="10 8.5 16 12 10 15.5 10 8.5" fill="currentColor" stroke="none" />
-              </svg>
-            </span>
-            <span class="rail-label">{{ item.label }}</span>
-            <span v-if="item.url === '/events' && runtime.events.length" class="rail-badge">
-              {{ runtime.events.length }}
-            </span>
+      <button class="tb-search" id="btn-cmd" :disabled="onboarding" @click="palette = true" type="button">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.8"/><path d="M10.8 10.8L14 14" stroke-linecap="round"/></svg>
+        <span>搜索课程、笔记或功能</span>
+        <span class="kbd">Ctrl K</span>
+      </button>
+
+      <div class="tb-right" data-tauri-drag-region>
+        <button v-if="accounts.hasActiveChallenge && !accounts.shouldShowChallengeModal" @click="accounts.reopenChallengeModal()">待验证</button>
+        <button v-if="runtime.toasts.length" class="toast-chip" role="status" @click="runtime.dismissToast(runtime.toasts[0].id)">{{ runtime.toasts[0].text }}</button>
+        <div id="plugin-actions" />
+        <button class="tb-activity" id="btn-activity" v-if="tasks.runningCount && !onboarding" @click="router.push('/tasks')">
+          <span class="spin-ring"></span>
+          <span id="activity-label">{{ tasks.runningCount }} 个任务</span>
+        </button>
+        <button class="icon-btn" id="btn-theme" @click="runtime.setTheme(runtime.theme === 'dark' ? 'light' : 'dark')"  title="切换外观">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 9.8A5.5 5.5 0 1 1 6.2 2.5a4.5 4.5 0 0 0 7.3 7.3z"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-more" :disabled="onboarding" @click="openQuickActionsMenu" title="更多">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.15"/><circle cx="8" cy="8" r="1.15"/><circle cx="12.5" cy="8" r="1.15"/></svg>
+        </button>
+        <div v-if="desktop" class="captions">
+          <button class="cap-btn" title="最小化" @click="desktop.minimize()">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.1"/></svg>
+          </button>
+          <button class="cap-btn" title="最大化" @click="desktop.toggleMaximize()">
+            <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+          </button>
+          <button class="cap-btn close" title="关闭" @click="desktop.close()">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.8 1.8l6.4 6.4M8.2 1.8l-6.4 6.4" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+    <Transition name="pop">
+      <div v-if="menu.length" class="flyout open">
+        <template v-for="(item,i) of menu" :key="i">
+          <div v-if="item.separator" class="flyout-sep" />
+          <button v-else class="flyout-item" :disabled="item.enabled === false" @click="runAction(item.id)">{{ item.label }}</button>
+        </template>
+        <MicroSlotBar slot-name="topbar.actions" compact />
+      </div>
+    </Transition>
+    <div class="body-split" :inert="onboarding">
+      <aside ref="nav" class="nav" :class="{ compact }">
+        <div ref="indicator" class="nav-indicator" />
+        <nav class="nav-scroll" @scroll="alignNav">
+          <template v-for="(item,i) in links" :key="item.url">
+            <div v-if="i === primary.length" class="nav-sep" />
+            <RouterLink :to="item.url" class="nav-item" :title="item.label"
+              :class="{active: item.url === (route.query.tab === 'downloads' ? route.path + '?tab=downloads' : route.path)}">
+              <NavIcon :name="item.icon" />
+              <span class="nav-lbl">{{ item.label }}</span>
+              <span v-if="item.icon === 'tasks' && tasks.runningCount" class="nav-count">{{ tasks.runningCount }}</span>
+            </RouterLink>
+          </template>
+        </nav>
+        <div class="nav-footer">
+          <RouterLink to="/settings" class="nav-item" active-class="active" title="设置">
+            <NavIcon name="settings" /><span class="nav-lbl">设置</span>
           </RouterLink>
         </div>
-      </nav>
-
-      <div class="rail-footer">
-        <div class="host-capsule">
-          <div class="host-capsule-row">
-            <span class="status-dot" :class="{ online: runtime.ready, error: runtime.bootstrap.phase === 'failed' || !!runtime.connectionError }" />
-            <strong>{{ runtimeStatusText }}</strong>
-            <span class="host-gen">Gen {{ runtime.generation ?? '—' }}</span>
-          </div>
-          <div class="host-capsule-meta">
-            <span>{{ runtime.bootstrap.runtimeMode === 'bundled' ? '托管环境' : '开发模式' }}</span>
-            <span>·</span>
-            <span>{{ runtime.runtimeInfo?.installer_mode ?? '—' }}</span>
-          </div>
+      </aside>
+      <main class="canvas">
+        <div v-if="plugins.sidecarRestartRequired" class="shell-alert-banner tone-amber">
+          更新后需要重启后台服务
+          <button class="primary" @click="runtime.restartSidecar()">立即重启</button>
         </div>
-      </div>
-    </aside>
-
-    <div class="main-stage">
-      <header class="stage-topbar">
-        <div class="stage-heading">
-          <h1>{{ currentNav.label }}</h1>
-          <p>{{ currentNav.subtitle }}</p>
-        </div>
-
-        <div class="stage-utilities">
-          <MicroSlotBar slot-name="topbar.actions" compact />
-
-          <div v-if="runtime.toasts.length" class="topbar-toasts" aria-live="polite">
-            <button
-              v-for="toast in runtime.toasts"
-              :key="toast.id"
-              type="button"
-              class="toast-chip"
-              :class="`tone-${toast.tone}`"
-              @click="runtime.dismissToast(toast.id)"
-            >
-              <span>{{ toast.text }}</span>
-            </button>
-          </div>
-
-          <button
-            v-if="accounts.hasActiveChallenge && !accounts.shouldShowChallengeModal"
-            type="button"
-            class="toast-chip tone-warning"
-            @click="accounts.reopenChallengeModal()"
-          >
-            <span class="pulse-dot" />
-            <span>待完成二次验证</span>
-          </button>
-
-          <button
-            type="button"
-            class="btn-subtle"
-            title="打开原生桌面快捷操作菜单（在插件子 WebView 上方亦可无遮挡显示）"
-            @click="openQuickActionsMenu"
-          >
-            快捷操作 ▾
-          </button>
-
-          <div class="theme-toggle" role="group" aria-label="界面主题">
-            <button
-              type="button"
-              class="theme-option"
-              :class="{ active: runtime.theme === 'light' }"
-              :aria-pressed="runtime.theme === 'light'"
-              @click="runtime.setTheme('light')"
-            >
-              浅色
-            </button>
-            <button
-              type="button"
-              class="theme-option"
-              :class="{ active: runtime.theme === 'dark' }"
-              :aria-pressed="runtime.theme === 'dark'"
-              @click="runtime.setTheme('dark')"
-            >
-              深色
-            </button>
+        <UpdaterBanner mode="banner" />
+        <div class="stage-content scroll" :class="{ 'is-plugin-host': isPluginHostRoute }">
+          <div :class="isPluginHostRoute ? 'plugin-frame' : 'page'">
+            <div v-if="!isPluginHostRoute && title" class="page-head">
+              <h1 class="page-title">{{ title }}</h1>
+              <div v-if="route.path === '/overview' && pluginHost.hasPage('classroom')" class="actions">
+                <button @click="router.push('/plugin/classroom?tab=downloads')">本地文件</button>
+                <button class="primary" @click="router.push('/plugin/classroom')">全部课程</button>
+              </div>
+            </div>
+            <RouterView v-slot="{ Component }: { Component: VNode }">
+              <Transition :name="direction" :css="!isPluginHostRoute">
+                <KeepAlive include="IsolationLab"><component :is="Component" /></KeepAlive>
+              </Transition>
+            </RouterView>
           </div>
         </div>
-      </header>
-
-      <!-- Global non-overlapping banners positioned above stage-content -->
-      <div
-        v-if="plugins.sidecarRestartRequired"
-        class="shell-alert-banner tone-amber"
-        role="status"
-      >
-        <div class="shell-banner-main">
-          <div class="shell-banner-text">
-            <strong>检测到已加载的原生扩展被更新，重启后台服务后生效</strong>
-            <span>为避免旧版原生二进制模块残留，请重启本地 Sidecar 完成切换。</span>
-          </div>
-        </div>
-        <div class="shell-banner-actions">
-          <button
-            type="button"
-            class="primary btn-compact"
-            @click="runtime.restartSidecar()"
-          >
-            立即重启后端
-          </button>
-        </div>
-      </div>
-
-      <UpdaterBanner mode="banner" />
-
-      <main class="stage-content" :class="{ 'is-plugin-host': isPluginHostRoute }">
-        <RouterView v-slot="{ Component }: { Component: VNode }">
-          <section v-if="runtime.isDesktopBackend && ['/media', '/isolation'].includes(route.path)" class="card">
-            <h2>{{ currentNav.label }}</h2>
-            <p>此诊断需要 Phase 0 Sidecar。请使用 FC_SIDECAR_MODULE=fuckclassroom.desktop_sidecar 启动开发版。</p>
-            <RouterLink to="/events">查看运行事件</RouterLink>
-          </section>
-          <KeepAlive v-else include="IsolationLab">
-            <component :is="Component" />
-          </KeepAlive>
-        </RouterView>
       </main>
     </div>
-
-    <BootstrapScreen v-if="runtime.showBootstrapOverlay" />
+    <Transition name="welcome">
+      <BootstrapScreen v-if="onboarding" :welcome="welcome" @finish="welcome = false" />
+    </Transition>
+    <CommandPalette v-if="palette && !accounts.shouldShowChallengeModal && !onboarding" :items="commands" @close="palette = false" />
     <AuthChallengeModal />
   </div>
 </template>

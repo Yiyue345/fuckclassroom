@@ -42,7 +42,7 @@ const session = ref<KetangpaiSessionStatus>({
   is_valid: null,
   login_method: '',
   checked_at: null,
-  message: '等待连接课堂派会话状态',
+  message: '等待连接课堂派账号',
 })
 
 const qrStatus = ref<QrScannerStatus>({
@@ -171,7 +171,7 @@ async function refreshAllStatus(): Promise<void> {
     session.value = data.ketangpai
     qrStatus.value = data.qr
   } catch (error) {
-    setNotice('danger', '读取状态失败', extractErrorMessage(error, '无法获取签到与课堂派状态'))
+    setNotice('danger', '读取状态失败', extractErrorMessage(error, '无法获取签到状态'))
   } finally {
     refreshingStatus.value = false
   }
@@ -398,10 +398,7 @@ onBeforeUnmount(() => {
   <main class="page-shell">
     <header class="page-header">
       <div class="page-title-group">
-        <h1 class="page-title">签到与课堂派</h1>
-        <p class="page-subtitle">
-          管理课堂派本地登录会话，并检查直播课件二维码识别与自动签到引擎状态
-        </p>
+        <h1 class="page-title">签到</h1>
       </div>
       <div class="header-actions">
         <FcButton v-if="standalone" variant="ghost" size="sm" @click="togglePreviewTheme">
@@ -414,13 +411,13 @@ onBeforeUnmount(() => {
           :disabled="standalone || initializing"
           @click="refreshAllStatus"
         >
-          刷新全部状态
+          刷新
         </FcButton>
       </div>
     </header>
 
-    <FcBanner v-if="standalone" tone="warning" title="独立预览模式">
-      {{ standaloneReason }}
+    <FcBanner v-if="standalone" tone="warning" title="预览模式">
+      请在桌面应用中打开此功能。
     </FcBanner>
 
     <FcBanner
@@ -434,7 +431,7 @@ onBeforeUnmount(() => {
     </FcBanner>
 
     <!-- Top Session & Scanner Summary -->
-    <FcCard title="课堂派会话状态" subtitle="仅展示脱敏账号与会话状态，凭据由本机安全保存">
+    <FcCard title="课堂派账号">
       <template #actions>
         <FcButton
           variant="secondary"
@@ -443,7 +440,7 @@ onBeforeUnmount(() => {
           :disabled="standalone || !session.is_saved"
           @click="handleVerifySession"
         >
-          验证会话
+          检查登录状态
         </FcButton>
         <FcButton
           variant="danger"
@@ -466,7 +463,7 @@ onBeforeUnmount(() => {
               {{ loginMethodLabel }}
             </FcBadge>
           </div>
-          <div class="session-details">
+          <div v-if="session.checked_at" class="session-details">
             <span>状态说明：{{ session.message || '暂无记录' }}</span>
             <span>最近检查：{{ formatTime(session.checked_at) }}</span>
           </div>
@@ -474,33 +471,13 @@ onBeforeUnmount(() => {
       </div>
     </FcCard>
 
-    <section class="stats-grid" aria-label="关键状态概览">
-      <FcStatCard
-        label="课堂派会话"
-        :value="sessionBadgeLabel"
-        :hint="session.account ? `账号 ${session.account}` : '尚未保存本地会话'"
-        :tone="sessionTone"
-      />
-      <FcStatCard
-        label="登录方式"
-        :value="loginMethodLabel"
-        :hint="session.checked_at ? `校验于 ${formatTime(session.checked_at)}` : '登录后可点击验证会话'"
-        tone="primary"
-      />
-      <FcStatCard
-        label="二维码识别引擎"
-        :value="qrStatus.engine ? qrStatus.engine.toUpperCase() : '未安装'"
-        :hint="qrStatus.message"
-        :tone="qrTone"
-      />
-    </section>
+
 
     <!-- Main 2-Column Workspace -->
     <div class="workspace-grid">
       <!-- Dual Login Panel -->
       <FcCard
         title="课堂派账号登录"
-        subtitle="支持账号密码直接登录，或通过手机号 + 图形验证码 + 短信验证码分步登录"
       >
         <FcTabs v-model="loginTab" :items="loginTabs" variant="segmented" aria-label="课堂派登录方式" />
 
@@ -615,7 +592,7 @@ onBeforeUnmount(() => {
           <!-- Step 2 -->
           <form v-else-if="smsStep === 2" class="form-stack" @submit.prevent="handleSmsSend">
             <div class="field">
-              <span class="field-label">图形验证码（通过 Bearer 令牌安全拉取）</span>
+              <span class="field-label">图形验证码</span>
               <div class="captcha-box">
                 <img
                   v-if="smsCaptchaBlobUrl"
@@ -698,7 +675,7 @@ onBeforeUnmount(() => {
       </FcCard>
 
       <!-- Live QR Scanner Diagnostics -->
-      <FcCard title="直播课件二维码诊断" subtitle="检查本地二维码识别后端状态，并支持手动触发单页课件扫描">
+      <FcCard title="直播签到">
         <template #actions>
           <FcButton
             variant="ghost"

@@ -128,7 +128,7 @@ const headerPill = computed<{ label: string; tone: string; pulse?: boolean }>(()
     return { label: '迁移进行中', tone: 'tone-primary', pulse: true }
   }
   if (!isManagedLayout.value) {
-    return { label: '开发非受管布局', tone: 'tone-amber' }
+    return { label: '暂不可用', tone: 'tone-amber' }
   }
   const receiptState = status.value?.receipt?.state
   if (receiptState === 'complete') {
@@ -405,7 +405,7 @@ watch(
       if (taskStatus === 'succeeded') {
         plan.value = null
         plannedSignature.value = ''
-        runtime.pushToast('桌面数据无损迁移已完成，已生成可回滚回执', 'success')
+        runtime.pushToast('导入完成，可撤销', 'success')
       } else if (taskStatus === 'failed') {
         runtime.pushToast(`桌面数据迁移失败：${migrationTask.value?.error || '请查看任务日志'}`, 'error')
       } else if (taskStatus === 'cancelled') {
@@ -427,14 +427,14 @@ onMounted(() => {
     <div class="card-head">
       <div>
         <div class="plugin-title-line">
-          <h2 id="migration-card-title">旧版数据迁移（0.2.0 → 0.3.0）</h2>
+          <h2 id="migration-card-title">导入旧版数据</h2>
           <span class="status-pill" :class="headerPill.tone">
             <span v-if="headerPill.pulse" class="pulse-dot" />
             {{ headerPill.label }}
           </span>
         </div>
         <p>
-          从旧版 0.2.0 <code>data/</code> 目录无损复制账号凭据、缓存、本地模型与桌面兼容插件至当前受管目录，全程 SHA-256 校验并支持一键回滚。
+          导入旧版账号、缓存、模型和插件。可撤销。
         </p>
       </div>
       <button
@@ -452,23 +452,12 @@ onMounted(() => {
       <button type="button" class="btn-ghost" @click="fetchStatus">重试</button>
     </div>
 
-    <!-- Non-managed Dev Layout Hint -->
-    <div v-if="!isManagedLayout" class="status-banner tone-amber migration-banner" role="status">
-      <div class="status-banner-copy">
-        <span class="status-pill tone-amber">非受管目录布局</span>
-        <div>
-          <strong>当前运行在开发环境或自定义目录布局下，暂不支持直接执行桌面数据迁移。</strong>
-          <p class="banner-sub">
-            迁移引擎要求 <code>data</code>、<code>plugins</code>、<code>models</code> 与 <code>logs</code> 位于同一桌面受管根目录下，以避免覆盖工作区源码目录。
-          </p>
-        </div>
-      </div>
-    </div>
+    <p v-if="!isManagedLayout" role="status">当前数据目录不支持导入。</p>
 
     <!-- Target Managed Paths -->
-    <div class="migration-subsection">
+    <div v-if="isManagedLayout" class="migration-subsection">
       <div class="migration-subhead">
-        <span>当前目标受管目录</span>
+        <span>导入位置</span>
         <code v-if="status?.target_root" class="migration-root-chip" :title="status.target_root">
           根目录：{{ status.target_root }}
         </code>

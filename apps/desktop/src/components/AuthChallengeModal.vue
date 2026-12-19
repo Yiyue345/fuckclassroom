@@ -118,7 +118,7 @@ onUnmounted(() => {
               </span>
             </div>
             <p id="auth-challenge-desc">
-              {{ challenge.system || '统一身份认证' }} 请求短信 / 动态码验证以继续后台登录流程。
+              {{ challenge.system || '统一身份认证' }} 需要验证码。
             </p>
           </div>
         </header>
@@ -166,7 +166,7 @@ onUnmounted(() => {
                 </button>
               </div>
               <p class="field-hint">
-                点击“发送短信动态码”后将通过学校统一认证接口发送至绑定手机，随后输入 6 位数字并提交。
+                请输入手机收到的 6 位验证码。
               </p>
             </div>
 
@@ -187,7 +187,7 @@ onUnmounted(() => {
                   title="暂时收起弹窗，稍后可在顶部栏或账户中心重新打开"
                   @click="accounts.dismissChallengeModal()"
                 >
-                  暂隐藏
+                  稍后验证
                 </button>
               </div>
 
@@ -196,7 +196,7 @@ onUnmounted(() => {
                 class="primary"
                 :disabled="!canVerify"
               >
-                {{ isVerifying ? '正在校验…' : '提交验证' }}
+                {{ isVerifying ? '正在校验…' : '确认' }}
               </button>
             </footer>
           </form>

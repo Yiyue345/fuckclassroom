@@ -77,7 +77,7 @@ const columns: FcTableColumn[] = [
 
 | 导出入口 | 说明 |
 | --- | --- |
-| `@fuckclassroom/ui-kit` | 12 个 Vue 3 组件、`computeVirtualWindow`、`THEME_TOKEN_NAMES`、TypeScript 类型与 `FcUiKit` Vue 插件 |
+| `@fuckclassroom/ui-kit` | 13 个 Vue 3 组件、`usePendingSubmit`、`computeVirtualWindow`、`THEME_TOKEN_NAMES`、TypeScript 类型与 `FcUiKit` Vue 插件 |
 | `@fuckclassroom/ui-kit/tokens.css` | 19 项 `THEME_TOKENS`（含 `@property` 平滑过渡）、间距、圆角、阴影及 `prefers-reduced-motion` |
 | `@fuckclassroom/ui-kit/styles.css` | 全部 `.fc-*` 组件样式（完全基于 CSS 变量，自动适配浅色/深色主题） |
 
@@ -90,6 +90,8 @@ const columns: FcTableColumn[] = [
 - `FcStatCard`：指标统计卡（等宽数字 `tabular-nums`、`label`、`value`、`hint`、`tone`）
 - `FcProgressBar`：进度条（0–100 确定进度、`indeterminate` 不定进度、`tone`、`label`、`showPercent`）
 - `FcEmptyState`：空状态占位（`title`、`description`、`icon` / `action` 插槽）
+- `FcExpander` 使用原生折叠控件，传入 `title` 并在默认插槽放置二级选项。传入 `open` 可默认展开。
+- `usePendingSubmit()` 返回 `remaining`、`waitForSubmit()` 和 `undo()`。调用方只在等待结果为 `true` 时提交。三秒内撤销、组件卸载或重复调用均返回 `false`。
 - `FcTabs`：无障碍标签页（支持键盘方向键与 `Home`/`End` 导航、`badge`、`disabled`）
 - `FcSwitch`：无障碍开关（`role="switch"`、`label`、`description`、`disabled`）
 - `FcSearchInput`：搜索框（即时或防抖 `debounce`、清空按钮、`loading`）

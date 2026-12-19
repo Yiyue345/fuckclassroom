@@ -53,9 +53,9 @@ const stateBadge = computed(() => {
 const forceDialogMessage = computed(() => {
   const count = Math.max(tasks.runningCount, updater.activeTaskCount)
   if (count > 0) {
-    return `当前有 ${count} 个后台任务正在运行，建议等待完成后再安装更新；确认强制立即重启安装吗？`
+    return `还有 ${count} 个任务正在运行。仍要重启安装吗？`
   }
-  return updater.forceConfirmReason || '检测到后台仍有未完成的任务，建议等待完成后再安装更新；确认强制立即重启安装吗？'
+  return updater.forceConfirmReason || '还有任务正在运行。仍要重启安装吗？'
 })
 
 const forceDialogDetail = computed(() => {
@@ -88,7 +88,7 @@ const forceDialogDetail = computed(() => {
         <div class="shell-banner-text">
           <template v-if="updater.status.state === 'available'">
             <strong>发现新版本 v{{ updater.status.availableVersion }}</strong>
-            <span>当前版本 v{{ updater.status.currentVersion }}，支持 Ed25519 签名校验与应用内升级。</span>
+            <span>当前版本 v{{ updater.status.currentVersion }}</span>
           </template>
           <template v-else-if="updater.status.state === 'downloading'">
             <strong>正在下载更新 v{{ updater.status.availableVersion }}</strong>
@@ -170,7 +170,7 @@ const forceDialogDetail = computed(() => {
     <div class="card-head">
       <div>
         <div class="updater-card-title-row">
-          <h2 id="updater-card-heading">应用更新与签名校验</h2>
+          <h2 id="updater-card-heading">应用更新</h2>
           <span class="status-pill" :class="stateBadge.tone">{{ stateBadge.label }}</span>
         </div>
         <p>
@@ -217,12 +217,12 @@ const forceDialogDetail = computed(() => {
     </div>
 
     <div v-if="!updater.isConfigured" class="updater-dev-note">
-      当前为本地开发构建或未配置 Ed25519 更新公钥与 HTTPS 更新源；正式发行包将自动启用安全签名检查与一键更新。
+      此版本不支持自动更新。
     </div>
 
     <div v-else-if="updater.isDownloading" class="updater-progress-panel">
       <div class="inline-task-head">
-        <span class="inline-task-msg">正在下载并验证 Ed25519 签名包…</span>
+        <span class="inline-task-msg">正在下载更新…</span>
         <span class="inline-task-pct">{{ downloadProgressLabel }}</span>
       </div>
       <div class="task-progress-track">
@@ -244,7 +244,7 @@ const forceDialogDetail = computed(() => {
     </div>
 
     <div v-else-if="updater.status.state === 'up_to_date'" class="updater-dev-note">
-      当前桌面端已是最新版本，数据目录与已安装插件将在未来升级时自动保留。
+      已是最新版本。
     </div>
   </section>
 </template>

@@ -1,5 +1,6 @@
 fn main() {
     const COMMANDS: &[&str] = &[
+        "sync_mica",
         "get_sidecar_config",
         "get_bootstrap_status",
         "restart_sidecar",

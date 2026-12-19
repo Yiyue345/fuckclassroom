@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import type { PluginViewBounds, PopupMenuItem } from '../bridge'
+import { diagnostics } from '../preferences'
+import NavIcon from '../components/NavIcon.vue'
 import MicroSlotBar from '../components/MicroSlotBar.vue'
 import { usePluginHostStore } from '../stores/pluginHost'
 import { usePluginsStore } from '../stores/plugins'
@@ -58,22 +60,6 @@ const currentKeepAlive = computed(() => {
   return Boolean(pageInfo.value?.keep_alive)
 })
 
-const statusPill = computed(() => {
-  if (isMounting.value) return { label: '加载中…', tone: 'tone-primary' }
-  if (pluginHost.mountError) return { label: '挂载失败', tone: 'tone-red' }
-  if (userClosed.value) return { label: '已关闭', tone: 'tone-neutral' }
-  if (!pageInfo.value && pluginHost.loaded) return { label: '无桌面页面', tone: 'tone-amber' }
-  if (isCurrentMounted.value && runtime.overlayDepth > 0) {
-    return { label: '浮层避让中', tone: 'tone-amber' }
-  }
-  if (isCurrentMounted.value) {
-    return currentKeepAlive.value
-      ? { label: '已挂载 · 保活', tone: 'tone-green' }
-      : { label: '已挂载', tone: 'tone-green' }
-  }
-  return { label: '等待挂载', tone: 'tone-neutral' }
-})
-
 function measureBounds(): PluginViewBounds | null {
   const el = viewportRef.value
   if (!el) return null
@@ -86,8 +72,8 @@ function measureBounds(): PluginViewBounds | null {
   return {
     x: Math.round(x),
     y: Math.round(y),
-    width: Math.round(width),
-    height: Math.round(height),
+    width: Math.round(x + width) - Math.round(x),
+    height: Math.round(y + height) - Math.round(y),
   }
 }
 
@@ -118,9 +104,14 @@ async function ensureMounted(options?: { forceReload?: boolean }) {
   if (!pluginHost.hasPage(id)) return
 
   const search = new URLSearchParams()
+  if (diagnostics.value && id === 'course_selection') search.set('diagnostics', '1')
   for (const key of ['tab', 'course_id', 'lesson_id']) {
     const value = route.query[key]
     if (typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(value)) search.set(key, value)
+  }
+  const q = route.query.q
+  if (id === 'classroom' && search.get('tab') === 'downloads' && typeof q === 'string' && q.length <= 120) {
+    search.set('q', q)
   }
   const signature = `${search}:${id}:${runtime.generation ?? 0}:${reloadNonce.value}`
   if (!options?.forceReload && signature === lastMountedSignature && isCurrentMounted.value) {
@@ -154,14 +145,6 @@ async function reloadView() {
   await ensureMounted({ forceReload: true })
 }
 
-async function handleKeepAliveToggle(event: Event) {
-  const next = (event.target as HTMLInputElement).checked
-  if (!pluginId.value) return
-  if (viewSnapshot.value) {
-    await pluginHost.toggleKeepAlive(pluginId.value, next)
-  }
-}
-
 async function closeCurrentView() {
   if (!pluginId.value) return
   userClosed.value = true
@@ -179,12 +162,12 @@ async function openMoreMenu(event: MouseEvent) {
   const items: PopupMenuItem[] = [
     {
       id: 'reload',
-      label: '强制刷新插件界面',
+      label: '刷新',
       enabled: Boolean(pageInfo.value) && runtime.ready,
     },
     {
       id: 'keep_alive',
-      label: '后台保持运行（保活）',
+      label: '在后台保留页面',
       enabled: Boolean(viewSnapshot.value),
       checked: currentKeepAlive.value,
     },
@@ -289,81 +272,20 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="plugin-host-page">
-    <div class="plugin-host-toolbar" role="toolbar" aria-label="插件视图控制栏">
-      <div class="plugin-host-toolbar-left">
-        <strong class="plugin-host-title">{{ displayName }}</strong>
-        <code class="plugin-id">{{ pluginId }}</code>
-        <span class="status-pill" :class="statusPill.tone">
-          <span v-if="isMounting" class="pulse-dot" aria-hidden="true" />
-          {{ statusPill.label }}
-        </span>
-        <span
-          v-if="pluginHost.cachedCount > 0"
-          class="plugin-host-cache-meta"
-          :title="`当前已缓存 ${pluginHost.cachedCount} / ${pluginHost.poolSnapshot.maxCached} 个插件视图`"
-        >
-          缓存 {{ pluginHost.cachedCount }}/{{ pluginHost.poolSnapshot.maxCached }}
-        </span>
-
+    <Teleport to="#plugin-actions">
         <MicroSlotBar
           v-if="pluginId"
           :slot-name="`plugin.${pluginId}.toolbar`"
           :context-params="{ plugin_id: pluginId }"
           compact
         />
-      </div>
-
-      <div class="plugin-host-toolbar-right">
-        <label
-          class="plugin-keepalive-toggle"
-          title="开启保活后，切换至其他页面时该插件视图继续保留在缓存池中（适合视频播放、定时选课或未保存表单）"
-        >
-          <span class="plugin-keepalive-label">后台保活</span>
-          <span class="switch">
-            <input
-              type="checkbox"
-              :checked="currentKeepAlive"
-              :disabled="!viewSnapshot || isMounting"
-              @change="handleKeepAliveToggle"
-            >
-            <span class="switch-track" aria-hidden="true" />
-          </span>
-        </label>
-
-        <button
-          type="button"
-          class="btn-subtle btn-compact"
-          :disabled="!runtime.ready || !pageInfo || isMounting"
-          @click="reloadView"
-        >
-          {{ isMounting ? '加载中…' : '刷新视图' }}
-        </button>
-
-        <button
-          type="button"
-          class="btn-subtle btn-compact"
-          @click="openMoreMenu"
-        >
-          更多操作 ▾
-        </button>
-
-        <button
-          v-if="viewSnapshot"
-          type="button"
-          class="btn-ghost btn-compact"
-          title="关闭并释放该插件子 WebView 内存"
-          @click="closeCurrentView"
-        >
-          关闭视图
-        </button>
-      </div>
-    </div>
-
+      <button class="icon-btn" title="插件操作" @click="openMoreMenu"><NavIcon name="plugins" /></button>
+    </Teleport>
     <div ref="viewportRef" class="plugin-host-viewport">
       <div class="plugin-host-placeholder">
         <template v-if="pluginHost.mountError">
           <div class="plugin-host-state-card is-error">
-            <h3>无法挂载插件界面</h3>
+            <h3>插件打开失败</h3>
             <p>{{ pluginHost.mountError }}</p>
             <div class="action-btns">
               <button type="button" class="primary btn-compact" @click="reloadView">
@@ -380,14 +302,14 @@ onBeforeUnmount(() => {
           <div class="plugin-host-state-card">
             <h3>未找到插件桌面界面</h3>
             <p>
-              插件 <code>{{ pluginId }}</code> 当前未启用，或未在 <code>plugin.json</code> 中声明 Level 2 桌面页面。
+              请在插件中检查是否已启用。
             </p>
             <div class="action-btns">
               <button type="button" class="primary btn-compact" @click="router.push('/plugins')">
                 前往插件管理
               </button>
               <button type="button" class="btn-subtle btn-compact" @click="router.push('/overview')">
-                返回运行概览
+                返回主页
               </button>
             </div>
           </div>
@@ -395,38 +317,21 @@ onBeforeUnmount(() => {
 
         <template v-else-if="userClosed">
           <div class="plugin-host-state-card">
-            <h3>已关闭「{{ displayName }}」隔离视图</h3>
-            <p>插件子 WebView 进程与会话凭证已释放，可随时重新打开。</p>
+            <h3>已关闭「{{ displayName }}」</h3>
+
             <div class="action-btns">
               <button type="button" class="primary btn-compact" @click="reloadView">
                 重新打开视图
               </button>
               <button type="button" class="btn-subtle btn-compact" @click="router.push('/overview')">
-                返回运行概览
+                返回主页
               </button>
             </div>
           </div>
         </template>
 
-        <template v-else-if="isCurrentMounted && runtime.overlayDepth > 0">
-          <div class="plugin-host-state-card">
-            <h3>插件视图正在避让弹窗</h3>
-            <p>已自动临时隐藏子 WebView 以保证全局弹窗正常交互，页面状态与运行内容保持存活，关闭弹窗后立即恢复。</p>
-          </div>
-        </template>
-
         <template v-else-if="isMounting || !isCurrentMounted">
-          <div class="plugin-host-state-card">
-            <span class="pulse-dot" aria-hidden="true" />
-            <h3>正在初始化「{{ displayName }}」隔离视图…</h3>
-            <p>正在签发插件作用域凭证并挂载独立原生子 WebView。</p>
-          </div>
-        </template>
-
-        <template v-else>
-          <div class="plugin-host-state-card is-subtle">
-            <p>原生隔离视图 <code>{{ viewSnapshot?.label }}</code> 已挂载在此区域上方。</p>
-          </div>
+          <span>正在打开{{ displayName }}…</span>
         </template>
       </div>
     </div>

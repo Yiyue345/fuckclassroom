@@ -1,4 +1,4 @@
-import { defineComponent, h, ref, type PropType } from 'vue'
+import { defineComponent, h, ref, onMounted, onUpdated, onUnmounted, type PropType } from 'vue'
 import type { FcTabItem, FcTabsVariant } from '../types.js'
 
 export const FcTabs = defineComponent({
@@ -27,6 +27,26 @@ export const FcTabs = defineComponent({
   },
   setup(props, { emit, attrs }) {
     const buttonRefs = ref<Array<HTMLButtonElement | null>>([])
+
+    const line = ref<HTMLElement>()
+    let observer: ResizeObserver | undefined
+    function align() {
+      const tab = buttonRefs.value[props.items.findIndex(item => item.id === props.modelValue)]
+      if (!line.value) return
+      line.value.style.width = (tab?.offsetWidth ?? 0) + 'px'
+      line.value.style.transform = 'translateX(' + (tab?.offsetLeft ?? 0) + 'px)'
+    }
+    function observeTabs() {
+      observer?.disconnect()
+      for (const tab of buttonRefs.value) if (tab) observer?.observe(tab)
+      align()
+    }
+    onMounted(() => {
+      if (typeof ResizeObserver !== 'undefined') observer = new ResizeObserver(align)
+      observeTabs()
+    })
+    onUpdated(observeTabs)
+    onUnmounted(() => observer?.disconnect())
 
     const selectTab = (item: FcTabItem) => {
       if (item.disabled || item.id === props.modelValue) return
@@ -84,7 +104,7 @@ export const FcTabs = defineComponent({
           'aria-label': props.ariaLabel,
           class: ['fc-tabs', `fc-tabs--${props.variant}`],
         },
-        props.items.map((item, index) => {
+        [...props.items.map((item, index) => {
           const active = item.id === props.modelValue
           return h(
             'button',
@@ -111,7 +131,7 @@ export const FcTabs = defineComponent({
                 : null,
             ],
           )
-        }),
+        }), props.variant === 'underline' ? h('span', { ref: line, class: 'fc-tab-line', 'aria-hidden': true }) : null],
       )
   },
 })
