@@ -236,9 +236,9 @@ class ClassroomDesktopService:
                 actions.append({"id": "extract", "label": "提取文字", "rpc_method": "classroom.extract_lesson"})
             extraction = self.services.maybe("extraction_service")
             transcribed = False
-            if extraction is not None and hasattr(extraction, "_lesson_dir"):
+            if extraction is not None and hasattr(extraction, "has_real_transcript"):
                 directory = extraction._lesson_dir(self.config.outputs_dir, detail, lesson)
-                transcribed = (directory / "transcript.md").is_file()
+                transcribed = extraction.has_real_transcript(directory / "transcript.md")
             lessons.append({**_public_fields(lesson, "raw", "resources"), "resources": resources,
                             "actions": actions, "transcribed": transcribed})
         return {"course": _public_fields(detail.course, "raw"), "lessons": lessons}

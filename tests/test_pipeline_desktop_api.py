@@ -14,7 +14,9 @@ from urllib.error import HTTPError
 
 from fastapi.testclient import TestClient
 
-from fuckclassroom.classroom import ClassroomClientError, Course, CourseDetail, Lesson
+from fuckclassroom.classroom import ClassroomClientError, Course, CourseDetail, Lesson, LessonResource, Term
+from fuckclassroom.core.tasks import TaskCancelledError
+from fuckclassroom.plugins.processing.extraction import ExtractionError
 from fuckclassroom.core.config import AppConfig
 from fuckclassroom.core.plugins import PluginRegistry
 from fuckclassroom.plugins.ai_summary.client import AIClient
@@ -75,7 +77,9 @@ class PipelineDesktopApiTests(unittest.TestCase):
         self.transcription = self.services.get("transcription_service")
         self.detail = CourseDetail(
             Course("course-1", "Course", "Teacher", "", "", "", ""),
-            [Lesson("lesson-1", "Lesson", "", "", "", 120, "Teacher", [])],
+            [Lesson("lesson-1", "Lesson", "", "", "", 120, "Teacher", [
+                LessonResource("video", "录像", "https://example.invalid/lesson.mp4"),
+            ])],
         )
         self.classroom = self.enterContext(patch.object(
             self.services.get("classroom_client"), "get_course_detail", return_value=self.detail,
@@ -108,19 +112,63 @@ class PipelineDesktopApiTests(unittest.TestCase):
         output.write_text(text, encoding="utf-8")
         return output
 
+    def test_recording_release_unblocks_lesson_with_placeholder(self):
+        resources = self.detail.lessons[0].resources
+        video = resources.pop()
+        resources.append(LessonResource("video", "录像"))
+        self.api("POST", "processing", LESSON + "/extract", 409)
+        self.api("POST", "processing", "/batch/extract", 409, json={"items": [self.lesson_params()]})
+        self.assertEqual(self.client.post(LESSON + "/extract").status_code, 409)
+        self.assertFalse(self.workers)
+        with self.assertRaises(ExtractionError):
+            self.extraction.extract_lesson("course-1", "lesson-1")
+        self.assertFalse(self.outputs.exists())
+        self.assertFalse(self.api("GET", "processing", OUTPUT_URL)["has_video"])
+        self.output("combined.md", "旧输出")
+        auth = self.services.get("auth_service")
+        with patch.object(auth, "get_session_status", return_value=Mock(is_logged_in=True)):
+            def lesson():
+                return self.api("GET", "processing", "/courses/course-1/lessons")["lessons"][0]
+
+            for marker in ("", "（无内容）", "（本课次暂无可用的可信转写）"):
+                self.output("transcript.md", f"# 语音转写\n\n{marker}")
+                self.assertFalse(lesson()["has_transcript"])
+            with patch("fuckclassroom.plugins.classroom.desktop.ClassroomDesktopService._course_detail",
+                       return_value=self.detail):
+                self.assertFalse(self.api("GET", "classroom", "/courses/course-1")["lessons"][0]["transcribed"])
+            resources.append(video)
+            self.assertTrue(lesson()["has_video"])
+            self.assertFalse(lesson()["has_transcript"])
+            self.api("POST", "processing", LESSON + "/extract")
+            with patch.object(self.transcription, "transcribe_url", return_value=Mock(text="课堂正文")):
+                self.workers[-1](Mock())
+            self.assertTrue(lesson()["has_transcript"])
+            with patch("fuckclassroom.plugins.classroom.desktop.ClassroomDesktopService._course_detail",
+                       return_value=self.detail):
+                self.assertTrue(self.api("GET", "classroom", "/courses/course-1")["lessons"][0]["transcribed"])
+
+    def test_empty_speech_result_does_not_replace_existing_transcript(self):
+        path = self.output("transcript.md", "已有正文")
+        with patch.object(self.transcription, "transcribe_url", return_value=Mock(text="  ")):
+            with self.assertRaisesRegex(ExtractionError, "未识别到语音"):
+                self.extraction.extract_lesson("course-1", "lesson-1")
+        self.assertEqual(path.read_text(encoding="utf-8"), "已有正文")
+
     def test_processing_extract_and_outputs_use_the_existing_pipeline(self):
         self.assertEqual(self.api("GET", "processing", OUTPUT_URL)["outputs"], {})
         payload = self.api("POST", "processing", LESSON + "/extract", json={"run_ocr": False})
         self.assertTrue(payload["ok"])
         self.assertIn("id", payload["task"])
-        self.assertEqual(self.workers[-1](Mock()), OUTPUT_URL)
+        self.assertEqual(payload["task"]["title"], "提取文字 · Course · Lesson")
+        with patch.object(self.transcription, "transcribe_url", return_value=Mock(text="课堂正文")):
+            self.assertEqual(self.workers[-1](Mock()), OUTPUT_URL)
         self.output("local_transcript.txt", "Plain transcript")
         self.output("summary.md", "# Summary")
         result = self.api("GET", "processing", OUTPUT_URL)
         self.assertEqual(result["course_title"], "Course")
         self.assertEqual(result["lesson_id"], "lesson-1")
         outputs = result["outputs"]
-        self.assertIn("暂无可用", outputs["transcript.md"]["markdown"])
+        self.assertIn("课堂正文", outputs["transcript.md"]["markdown"])
         self.assertIn("OCR", outputs["ppt_ocr.md"]["markdown"])
         self.assertIn("Course", outputs["combined.md"]["markdown"])
         self.assertEqual(outputs["summary.md"]["markdown"], "# Summary")
@@ -154,6 +202,109 @@ class PipelineDesktopApiTests(unittest.TestCase):
         self.api("GET", "processing", OUTPUT_URL, 502)
         self.classroom.side_effect = ClassroomClientError("尚未保存登录会话，请先登录")
         self.api("GET", "processing", OUTPUT_URL, 409)
+
+    def test_processing_courses_lessons_and_batch_extract(self):
+        auth = self.services.get("auth_service")
+        with patch.object(auth, "get_session_status", return_value=Mock(is_logged_in=False)):
+            signed_out = self.api("GET", "processing", "/courses")
+            self.assertFalse(signed_out["logged_in"])
+            self.assertEqual(signed_out["courses"], [])
+            self.api("GET", "processing", "/courses/course-1/lessons", 409)
+
+        term = Term("term-1", "2026 秋季", "2026", "秋", "2026-09-01", "2027-01-20", True)
+        snapshot = Mock(terms=[term], current_term_id="term-1")
+        lesson_two = Lesson(
+            "lesson-2", "Lesson 2", "录播已生成", "2026-09-02 10:00", "", 2400, "Teacher",
+            [LessonResource("video", "录像", "https://example.invalid/v.mp4", True)],
+        )
+        detail = CourseDetail(
+            Course("course-1", "Course", "Teacher", "", "", "", "", lesson_count=2),
+            [self.detail.lessons[0], lesson_two],
+        )
+        self.output("transcript.md", "# T")
+        self.output("summary.md", "# S")
+
+        with (
+            patch.object(auth, "get_session_status", return_value=Mock(is_logged_in=True)),
+            patch.object(self.services.get("semester_sync"), "sync", return_value=snapshot),
+            patch.object(self.services.get("classroom_client"), "list_courses", return_value=[detail.course]),
+            patch.object(self.services.get("classroom_client"), "get_course_detail", return_value=detail),
+        ):
+            courses_resp = self.api("GET", "processing", "/courses")
+            self.assertTrue(courses_resp["logged_in"])
+            self.assertEqual(courses_resp["selected_term_id"], "term-1")
+            self.assertEqual(courses_resp["courses"][0]["id"], "course-1")
+
+            all_resp = self.api("GET", "processing", "/courses?term_id=__all__")
+            self.assertEqual(all_resp["selected_term_id"], "__all__")
+
+            lessons_resp = self.api("GET", "processing", "/courses/course-1/lessons")
+            self.assertEqual(lessons_resp["course_title"], "Course")
+            self.assertEqual(len(lessons_resp["lessons"]), 2)
+            self.assertTrue(lessons_resp["lessons"][0]["has_outputs"])
+            self.assertTrue(lessons_resp["lessons"][0]["has_summary"])
+            self.assertFalse(lessons_resp["lessons"][1]["has_outputs"])
+            self.assertTrue(lessons_resp["lessons"][1]["has_video"])
+
+            # Empty / invalid batch payloads
+            self.api("POST", "processing", "/batch/extract", 400, json={"items": []})
+            self.api("POST", "processing", "/batch/extract", 404, json={
+                "items": [{"course_id": "course-1", "lesson_id": "missing"}],
+            })
+
+            # Deduplicated batch extract + partial failure resilience
+            batch = self.api("POST", "processing", "/batch/extract", json={
+                "items": [
+                    {"course_id": "course-1", "lesson_id": "lesson-1"},
+                    {"course_id": "course-1", "lesson_id": "lesson-1"},
+                    {"course_id": "course-1", "lesson_id": "lesson-2"},
+                ],
+                "run_ocr": False,
+            })
+            self.assertTrue(batch["ok"])
+            self.assertEqual(batch["count"], 2)
+            self.assertEqual(len(batch["items"]), 2)
+            task_id = batch["task"]["id"]
+
+            # Task lookup scoped strictly to processing-owned tasks + includes per-lesson batch state
+            fetched = self.api("GET", "processing", f"/tasks/{task_id}")
+            self.assertEqual(fetched["task"]["id"], task_id)
+            self.assertEqual(fetched["task"]["title"], "批量提取文字 · Course · Lesson、Course · Lesson 2")
+            self.assertEqual(fetched["batch"]["total"], 2)
+            self.assertEqual([item["status"] for item in fetched["batch"]["items"]], ["queued", "queued"])
+            active = self.api("GET", "processing", "/batch/active")
+            self.assertEqual(active["task"]["id"], task_id)
+            self.assertEqual(active["batch"]["total"], 2)
+            other_task = self.tasks.create_external("unrelated")
+            self.api("GET", "processing", f"/tasks/{other_task.id}", 404)
+
+            progress = Mock()
+            with patch.object(self.extraction, "extract_lesson", side_effect=[None, ExtractionError("no media")]) as mock_ex:
+                result_url = self.workers[-1](progress)
+                self.assertEqual(mock_ex.call_count, 2)
+                self.assertEqual(result_url, OUTPUT_URL)
+                self.assertIn("成功 1，失败 1", progress.call_args_list[-1].args[1])
+
+            after = self.api("GET", "processing", f"/tasks/{task_id}")["batch"]
+            self.assertEqual((after["succeeded"], after["failed"], after["completed"]), (1, 1, 2))
+            self.assertEqual([item["status"] for item in after["items"]], ["succeeded", "failed"])
+            self.assertEqual(after["items"][1]["error"], "no media")
+
+            # Cancellation stops batch immediately
+            rpc_batch = self.call("processing.batch_extract", {
+                "items": [
+                    {"course_id": "course-1", "lesson_id": "lesson-1"},
+                    {"course_id": "course-1", "lesson_id": "lesson-2"},
+                ],
+                "run_ocr": False,
+            })
+            self.assertEqual(rpc_batch["count"], 2)
+            cancel_progress = Mock()
+            cancel_progress.raise_if_cancelled.side_effect = [None, TaskCancelledError("cancelled")]
+            with patch.object(self.extraction, "extract_lesson") as mock_ex:
+                with self.assertRaises(TaskCancelledError):
+                    self.workers[-1](cancel_progress)
+                self.assertEqual(mock_ex.call_count, 0)
 
     def test_asr_status_download_delete_and_rpc(self):
         runtime = AsrRuntimeCapabilities(
@@ -304,7 +455,8 @@ class PipelineDesktopApiTests(unittest.TestCase):
             try:
                 self.assertTrue(entered.wait(5))
                 self.api("POST", "processing", LESSON + "/extract", json={"run_ocr": False})
-                self.assertEqual(self.workers[-1](Mock()), OUTPUT_URL)
+                with patch.object(self.transcription, "transcribe_url", return_value=Mock(text="新课堂正文")):
+                    self.assertEqual(self.workers[-1](Mock()), OUTPUT_URL)
                 self.assertNotEqual(combined.read_text(encoding="utf-8"), "Older lecture text")
                 self.api("POST", "ai_summary", LESSON + "/summarize")
                 self.assertEqual(self.workers[-1](Mock()), OUTPUT_URL)

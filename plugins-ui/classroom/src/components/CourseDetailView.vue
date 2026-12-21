@@ -284,7 +284,7 @@ async function viewOutputs() {
 }
 
 async function handleExtractRpc(): Promise<void> {
-  if (!props.client || !props.detail || !currentLesson.value || !extractAction.value) return
+  if (!props.client || !props.detail || !currentLesson.value || !extractAction.value || !onlineRecording.value) return
   extracting.value = true
   try {
     const result = await props.client.rpc<{ task: TaskSummary }>(extractAction.value.rpc_method, {
@@ -694,6 +694,7 @@ watch(selectedLocalPath, () => {
                     v-if="extractAction"
                     variant="ghost"
                     size="sm"
+                    :disabled="!onlineRecording"
                     :loading="extracting"
                     @click="handleExtractRpc"
                   >
