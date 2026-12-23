@@ -241,7 +241,8 @@ class ClassroomDesktopService:
                 transcribed = extraction.has_real_transcript(directory / "transcript.md")
             lessons.append({**_public_fields(lesson, "raw", "resources"), "resources": resources,
                             "actions": actions, "transcribed": transcribed})
-        return {"course": _public_fields(detail.course, "raw"), "lessons": lessons}
+        return {"course": _public_fields(detail.course, "raw"), "lessons": lessons,
+                "needs_refresh": detail.needs_refresh and not refresh}
 
     def live(self, course_id, lesson_id, after_id):
         self.require_session()

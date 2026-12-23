@@ -6,6 +6,7 @@ import CourseDetailView from './components/CourseDetailView.vue'
 import CoursesView from './components/CoursesView.vue'
 import DownloadsView from './components/DownloadsView.vue'
 import { usePluginClient } from './composables/usePluginClient'
+import { createCourseDetailLoader } from './services/courseDetailLoader'
 import {
   extractErrorMessage,
   fetchCourseDetail,
@@ -40,6 +41,7 @@ const {
 
 const activeTab = ref<WorkspaceTabId>('courses')
 const notices = ref<NoticeBanner[]>([])
+const noticeTimers = new Map<number, number>()
 let noticeCounter = 0
 
 // Overview & Terms state
@@ -85,19 +87,52 @@ function pushNotice(payload: {
   title: string
   detail?: string
 }): void {
+  const existing = notices.value.find(
+    (item) =>
+      item.tone === payload.tone &&
+      item.title === payload.title &&
+      (item.detail ?? '') === (payload.detail ?? ''),
+  )
+  if (existing) {
+    const prevTimer = noticeTimers.get(existing.id)
+    if (prevTimer !== undefined) window.clearTimeout(prevTimer)
+    noticeTimers.set(
+      existing.id,
+      window.setTimeout(() => dismissNotice(existing.id), 6000),
+    )
+    return
+  }
+
   const id = ++noticeCounter
-  notices.value = [{ id, ...payload }, ...notices.value].slice(0, 3)
-  window.setTimeout(() => {
-    dismissNotice(id)
-  }, 8000)
+  const next = [{ id, ...payload }, ...notices.value]
+  while (next.length > 3) {
+    const dropped = next.pop()
+    if (dropped) {
+      const droppedTimer = noticeTimers.get(dropped.id)
+      if (droppedTimer !== undefined) {
+        window.clearTimeout(droppedTimer)
+        noticeTimers.delete(dropped.id)
+      }
+    }
+  }
+  notices.value = next
+  noticeTimers.set(
+    id,
+    window.setTimeout(() => dismissNotice(id), 6000),
+  )
 }
 
 function dismissNotice(id: number): void {
+  const timer = noticeTimers.get(id)
+  if (timer !== undefined) {
+    window.clearTimeout(timer)
+    noticeTimers.delete(id)
+  }
   notices.value = notices.value.filter((item) => item.id !== id)
 }
 
-async function loadOverview(options: { refresh?: boolean; termId?: string } = {}): Promise<void> {
-  if (!client.value) return
+async function loadOverview(options: { refresh?: boolean; termId?: string } = {}): Promise<boolean> {
+  if (!client.value) return false
   overviewLoading.value = true
   try {
     const requestedTermId = options.termId !== undefined ? options.termId : selectedTermId.value
@@ -131,12 +166,14 @@ async function loadOverview(options: { refresh?: boolean; termId?: string } = {}
         // Non-blocking fallback
       }
     }
+    return true
   } catch (error) {
     pushNotice({
       tone: 'danger',
       title: '同步课程概览失败',
       detail: extractErrorMessage(error),
     })
+    return false
   } finally {
     overviewLoading.value = false
   }
@@ -160,17 +197,18 @@ async function loadDownloads(): Promise<void> {
   }
 }
 
+const detailLoader = createCourseDetailLoader(
+  (id, refresh) => fetchCourseDetail(client.value!, id, refresh),
+  detail => { courseDetail.value = detail },
+  error => { detailError.value = extractErrorMessage(error, '无法读取课程课次详情') },
+  loading => { detailLoading.value = loading },
+)
+
 async function loadCourseDetail(courseId: string, refresh = false): Promise<void> {
   if (!client.value) return
-  detailLoading.value = true
+  if (courseDetail.value?.course.id !== courseId) courseDetail.value = null
   detailError.value = null
-  try {
-    courseDetail.value = await fetchCourseDetail(client.value, courseId, refresh)
-  } catch (error) {
-    detailError.value = extractErrorMessage(error, '无法读取课程课次详情')
-  } finally {
-    detailLoading.value = false
-  }
+  await detailLoader.load(courseId, refresh)
 }
 
 async function openCourse(courseId: string, lessonId: string | null = null): Promise<void> {
@@ -206,6 +244,9 @@ async function handleGlobalRefresh(): Promise<void> {
 
 async function handleTabChange(tab: WorkspaceTabId): Promise<void> {
   activeTab.value = tab
+  if (tab === 'detail' && selectedCourseId.value && !detailLoading.value) {
+    await loadCourseDetail(selectedCourseId.value)
+  }
   if (tab === 'downloads' && isConnected.value) {
     await loadDownloads()
   }
@@ -259,6 +300,8 @@ async function handleAuthLogout(): Promise<void> {
   authBusy.value = 'logout'
   try {
     const res = await triggerAuthLogout(client.value)
+    detailLoader.cancel()
+    detailError.value = null
     session.value = res.session
     courses.value = []
     liveLessons.value = []
@@ -302,14 +345,25 @@ async function bootstrap(): Promise<void> {
 let taskTimer: number | undefined
 watch(() => runningTaskCount.value > 0, (running) => {
   window.clearInterval(taskTimer)
+  taskTimer = undefined
   if (!running) return
   taskTimer = window.setInterval(async () => {
     if (overviewLoading.value || !isConnected.value) return
-    await loadOverview()
+    const ok = await loadOverview()
+    if (!ok) {
+      runningTaskCount.value = 0
+      return
+    }
     if (!runningTaskCount.value) await loadDownloads()
   }, 3000)
 })
-onUnmounted(() => window.clearInterval(taskTimer))
+onUnmounted(() => {
+  window.clearInterval(taskTimer)
+  for (const timer of noticeTimers.values()) {
+    window.clearTimeout(timer)
+  }
+  noticeTimers.clear()
+})
 
 onMounted(() => {
   void bootstrap()
@@ -317,7 +371,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="cr-app">
+  <div class="cr-app" data-fc-tag="dot">
     <ClassroomHeader
       :active-tab="activeTab"
       :session="session"

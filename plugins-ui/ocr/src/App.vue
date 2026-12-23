@@ -4,10 +4,8 @@ import {
   FcBadge,
   FcBanner,
   FcButton,
-  FcCard,
   FcEmptyState,
   FcModal,
-  FcStatCard,
 } from '@fuckclassroom/ui-kit'
 import type { PluginUiClient, Theme } from '@fuckclassroom/plugin-ui-sdk'
 import {
@@ -155,7 +153,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="plugin-page">
+  <main class="plugin-page ocr-page" data-fc-tag="dot">
     <header class="plugin-header">
       <div class="plugin-header__titles">
         <h1 class="plugin-header__title">课件文字识别</h1>
@@ -222,64 +220,14 @@ onBeforeUnmount(() => {
       {{ successNotice }}
     </FcBanner>
 
-    <details class="fc-expander"><summary>查看状态</summary>
-    <section class="stat-grid" aria-label="OCR 状态概览">
-      <FcStatCard
-        label="配置引擎策略"
-        :value="statusData ? statusData.engine : '—'"
-        :tone="statusData ? (effectiveEngine ? 'success' : 'danger') : 'neutral'"
-        :hint="statusData ? `实际生效：${effectiveEngineLabel}` : '等待连接'"
-      >
-        <template v-if="statusData" #badge>
-          <FcBadge :tone="effectiveEngine ? 'success' : 'danger'" size="sm" dot>
-            {{ effectiveEngine ? '已就绪' : '不可用' }}
-          </FcBadge>
-        </template>
-      </FcStatCard>
-
-      <FcStatCard
-        label="并发 Worker / ONNX 线程"
-        :value="statusData ? `${statusData.workers} × ${statusData.onnx_threads}` : '—'"
-        tone="primary"
-        :hint="
-          statusData
-            ? `${statusData.workers} 个并发 Worker，每个分配 ${statusData.onnx_threads} 线程`
-            : '等待读取运行参数'
-        "
-      />
-
-      <FcStatCard
-        label="图像缩放最大边"
-        :value="statusData ? `${statusData.max_side} px` : '—'"
-        tone="neutral"
-        :hint="
-          statusData
-            ? `单课件上限 ${statusData.max_images} 张 · 方向分类${statusData.use_angle_cls ? '开启' : '关闭'}`
-            : '等待读取图像参数'
-        "
-      />
-
-      <FcStatCard
-        label="持久缓存条目"
-        :value="statusData ? statusData.cache.entries : 0"
-        :tone="statusData?.cache.enabled ? 'primary' : 'neutral'"
-        :hint="
-          statusData
-            ? `总占用 ${formatBytes(statusData.cache.size_bytes)}`
-            : '等待读取缓存统计'
-        "
-      >
-        <template v-if="statusData" #badge>
-          <FcBadge :tone="statusData.cache.enabled ? 'success' : 'neutral'" size="sm">
-            {{ statusData.cache.enabled ? '缓存已启用' : '缓存已关闭' }}
-          </FcBadge>
-        </template>
-      </FcStatCard>
-    </section>
-    </details>
-
-    <details class="fc-expander"><summary>识别引擎</summary>
-      <div class="fc-expander__body">
+    <!-- 1. 识别引擎 (1col + flat + dot) -->
+    <section class="ocr-flat-section" aria-label="识别引擎">
+      <div class="ocr-flat-head">
+        <h2 class="ocr-flat-title">识别引擎</h2>
+        <FcBadge v-if="statusData" :tone="effectiveEngine ? 'success' : 'danger'" size="sm" dot>
+          {{ effectiveEngine ? `当前生效：${effectiveEngineLabel}` : '无可用引擎' }}
+        </FcBadge>
+      </div>
       <template v-if="statusData">
         <div class="engine-grid">
           <article
@@ -305,42 +253,48 @@ onBeforeUnmount(() => {
             <p class="engine-tile__desc">{{ item.description }}</p>
           </article>
         </div>
-
-        <div class="param-grid">
-          <div class="param-item">
-            <span class="param-item__label">配置引擎</span>
-            <span class="param-item__value">{{ statusData.engine }}</span>
-          </div>
-          <div class="param-item">
-            <span class="param-item__label">并发 Worker</span>
-            <span class="param-item__value">{{ statusData.workers }}</span>
-          </div>
-          <div class="param-item">
-            <span class="param-item__label">ONNX 线程数</span>
-            <span class="param-item__value">{{ statusData.onnx_threads }}</span>
-          </div>
-          <div class="param-item">
-            <span class="param-item__label">图片最大边</span>
-            <span class="param-item__value">{{ statusData.max_side }} px</span>
-          </div>
-          <div class="param-item">
-            <span class="param-item__label">180° 方向分类</span>
-            <span class="param-item__value">{{ statusData.use_angle_cls ? '已启用' : '已关闭' }}</span>
-          </div>
-        </div>
       </template>
-
       <FcEmptyState
         v-else
-        :title="loadingStatus ? '正在诊断 OCR 引擎...' : '暂无诊断信息'"
-        description="连接至 FuckClassroom 桌面端后即可查看本地 OCR 引擎状态。"
+        :title="loadingStatus ? '正在诊断 OCR 引擎…' : '暂无诊断信息'"
+        compact
       />
-    </div>
-    </details>
+    </section>
 
-    <FcCard
-      title="识别缓存"
-    >
+    <!-- 2. 运行参数 -->
+    <section v-if="statusData" class="ocr-flat-section" aria-label="运行参数">
+      <div class="ocr-flat-head">
+        <h2 class="ocr-flat-title">运行参数</h2>
+      </div>
+      <div class="param-grid">
+        <div class="param-item">
+          <span class="param-item__label">引擎策略</span>
+          <span class="param-item__value">{{ statusData.engine }}</span>
+        </div>
+        <div class="param-item">
+          <span class="param-item__label">并发 Worker</span>
+          <span class="param-item__value">{{ statusData.workers }}</span>
+        </div>
+        <div class="param-item">
+          <span class="param-item__label">ONNX 线程数</span>
+          <span class="param-item__value">{{ statusData.onnx_threads }}</span>
+        </div>
+        <div class="param-item">
+          <span class="param-item__label">图片最大边</span>
+          <span class="param-item__value">{{ statusData.max_side }} px</span>
+        </div>
+        <div class="param-item">
+          <span class="param-item__label">180° 方向分类</span>
+          <span class="param-item__value">{{ statusData.use_angle_cls ? '已启用' : '已关闭' }}</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 识别缓存 -->
+    <section class="ocr-flat-section" aria-label="识别缓存">
+      <div class="ocr-flat-head">
+        <h2 class="ocr-flat-title">识别缓存</h2>
+      </div>
       <div class="cache-panel">
         <div class="cache-panel__info">
           <div class="cache-panel__metrics">
@@ -355,7 +309,7 @@ onBeforeUnmount(() => {
             </FcBadge>
           </div>
           <p class="cache-panel__desc">
-            若升级了 OCR 模型、调整了识别精度或希望释放本地磁盘缓存，可安全清空所有已保存的识别文本缓存；清空不会影响已生成的课次 Markdown 输出文件。
+            清空已保存的识别文本缓存不会影响已生成的课次 Markdown 输出文件。
           </p>
         </div>
 
@@ -368,7 +322,7 @@ onBeforeUnmount(() => {
           清空 OCR 缓存
         </FcButton>
       </div>
-    </FcCard>
+    </section>
 
     <FcModal
       :open="confirmOpen"

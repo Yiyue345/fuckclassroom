@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from http.cookiejar import Cookie, CookieJar
 from pathlib import Path
@@ -112,6 +112,7 @@ class Lesson:
 class CourseDetail:
     course: Course
     lessons: list[Lesson]
+    needs_refresh: bool = False
 
 
 @dataclass(frozen=True)
@@ -213,7 +214,7 @@ class ClassroomClient:
             payload = self._get_json(COURSE_LIST_PATH, params)
             self.cache.set(cache_name, payload)
         else:
-            payload = self._get_json_cached(cache_name, COURSE_LIST_PATH, params)
+            payload = self._get_json_cached(cache_name, COURSE_LIST_PATH, params, max_age_seconds=600)
         result = self._result(payload)
         rows = result.get("data", [])
         selected_term = term
@@ -224,16 +225,26 @@ class ClassroomClient:
         return [self._course_from_row(row) for row in rows]
 
     def get_course_detail(self, course_id: str) -> CourseDetail:
-        payload = self._get_json_cached(
-            f"course_detail_{course_id}",
-            COURSE_DETAIL_PATH.format(course_id=course_id),
+        key = f"course_detail_{course_id}"
+        cached, age = self.cache.get_with_age(key)
+        if cached is None:
+            return self.refresh_course_detail(course_id)
+        detail = self._course_detail_from_payload(cached)
+        now = datetime.now().strftime("%Y-%m-%d %H:%M")
+        missing_recording = any(
+            lesson.end_at and lesson.end_at <= now
+            and not any(r.kind == "video" and r.url for r in lesson.resources)
+            for lesson in detail.lessons
         )
-        return self._course_detail_from_payload(payload)
+        return replace(detail, needs_refresh=age >= 60 or missing_recording)
 
     def refresh_course_detail(self, course_id: str) -> CourseDetail:
         payload = self._get_json(COURSE_DETAIL_PATH.format(course_id=course_id))
+        detail = self._course_detail_from_payload(payload)
+        if detail.course.id != course_id:
+            raise ClassroomClientError("返回的课程与所选课程不符")
         self.cache.set(f"course_detail_{course_id}", payload)
-        return self._course_detail_from_payload(payload)
+        return detail
 
     def list_current_live_lessons(self, courses: list[Course]) -> list[LiveLesson]:
         if not courses:
@@ -861,9 +872,11 @@ class ClassroomClient:
         cache_name: str,
         path: str,
         params: dict[str, str] | None = None,
+        *,
+        max_age_seconds: int | None = None,
     ) -> dict[str, Any]:
-        cached = self.cache.get(cache_name)
-        if cached is not None:
+        cached, age = self.cache.get_with_age(cache_name)
+        if cached is not None and (max_age_seconds is None or age < max_age_seconds):
             return cached
         payload = self._get_json(path, params)
         self.cache.set(cache_name, payload)
@@ -1237,6 +1250,8 @@ def _http_error_message(exc: HTTPError) -> str:
         message = payload.get("message") or payload.get("msg")
         if message:
             return str(message)
+    if "访问策略禁止您访问该网站" in body or "没有权限访问相应的资源" in body:
+        return "访问被平台策略拦截（HTTP 403），当前网络或 IP 暂时无法访问课程平台，请切换网络或稍后再试"
     if "wengine-auth-failed" in body or "访问出错 - 403" in body:
         return "平台认证失败或登录会话已失效，请重新登录后再试"
     reason = exc.reason or "平台拒绝了请求"

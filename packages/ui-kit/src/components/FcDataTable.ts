@@ -86,6 +86,7 @@ export const FcDataTable = defineComponent({
   emits: {
     'sort-change': (_payload: FcTableSortChange) => true,
     'row-click': (_row: RowRecord, _index: number, _event: MouseEvent) => true,
+    'row-contextmenu': (_row: RowRecord, _index: number, _event: MouseEvent) => true,
   },
   setup(props, { slots, emit, attrs }) {
     const scrollerRef = ref<HTMLDivElement | null>(null)
@@ -341,6 +342,8 @@ export const FcDataTable = defineComponent({
                                 ],
                                 style: { height: `${props.rowHeight}px` },
                                 onClick: (event: MouseEvent) => emit('row-click', row, index, event),
+                                onContextmenu: (event: MouseEvent) =>
+                                  emit('row-contextmenu', row, index, event),
                               },
                               props.columns.map((col) =>
                                 h(

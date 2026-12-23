@@ -68,9 +68,24 @@ body {
 
 .workspace-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   align-items: start;
+}
+
+/* Single-layer Fluent 2 Group Surfaces (2col + rect + group) */
+#app .att-shell .fc-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+#app .att-shell .fc-card__header {
+  padding: 14px 16px 12px;
+}
+
+#app .att-shell .fc-card__body {
+  padding: 14px 16px 16px;
 }
 
 @media (max-width: 880px) {
@@ -216,7 +231,7 @@ body {
 .step-index {
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   border: 1px solid currentColor;
   display: inline-flex;
   align-items: center;

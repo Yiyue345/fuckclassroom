@@ -281,11 +281,12 @@ def lab_status(lab, waitlist):
 
 
 def setup_services(context):
+    from fuckclassroom.core.dev_source import academic_storage_root
     from .waitlist import LabWaitlist
 
     lab = LabSelectionService(get_academic_session(context))
     context.services.add("lab_selection", lab)
-    waitlist = LabWaitlist(lab, context.config.data_dir / "lab_selection" / "waitlist.json")
+    waitlist = LabWaitlist(lab, academic_storage_root(context.config.data_dir) / "lab_selection" / "waitlist.json")
     context.services.add("lab_waitlist", waitlist)
     registry = context.services.maybe("plugin_rpc")
     if registry is not None:

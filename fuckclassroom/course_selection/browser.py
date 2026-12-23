@@ -716,9 +716,21 @@ class SelectionBrowserMixin:
         self._invalidate_selection_token()
 
     def _selection_access(self, force: bool = False) -> SelectionAccess:
-        return _selection_access(self._detect_access_mode(force=force))
+        mode = self._detect_access_mode(force=force)
+        if mode == "mock":
+            from ..core.dev_source import active_mock_base_url
+            mock_url = active_mock_base_url(self.config.data_dir)
+            if mock_url:
+                return _selection_access("mock", mock_base_url=mock_url)
+        return _selection_access(mode)
 
     def _detect_access_mode(self, force: bool = False) -> str:
+        from ..core.dev_source import active_mock_base_url
+        if active_mock_base_url(self.config.data_dir):
+            with self._access_mode_lock:
+                self._access_mode = "mock"
+                self._access_mode_checked_at = time.time()
+            return "mock"
         with self._access_mode_lock:
             now = time.time()
             if not force and self._access_mode and self._access_mode_checked_at > now - 60:
@@ -781,7 +793,7 @@ class SelectionBrowserMixin:
         if not isinstance(payload, dict):
             return "webvpn"
         mode = str(payload.get("mode") or "webvpn")
-        return mode if mode in {"campus", "public", "hy2", "webvpn"} else "webvpn"
+        return mode if mode in {"campus", "public", "hy2", "webvpn", "mock"} else "webvpn"
 
     def _write_access_mode(self, mode: str) -> None:
         self._ensure_session_dir()

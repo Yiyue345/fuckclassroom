@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { FcTabs } from '../../../../packages/ui-kit/src/components/FcTabs'
 import { diagnostics } from '../preferences'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { taskResult } from '../taskResult'
 import type { TaskRecord } from '../bridge'
@@ -36,8 +36,50 @@ function toggleLogs(taskId: string) {
   }
 }
 
+const paused = ref<Record<string, boolean>>({})
+const changingPause = ref<Record<string, boolean>>({})
+const processingTask = (id: string) => `/api/v1/plugins/processing/tasks/${encodeURIComponent(id)}`
+type ProcessingStatus = { task: { paused?: boolean } }
+
+// Older plugins omit paused. Only offer the control after the owner confirms support.
+watch(
+  () => tasks.filteredTasks.filter(task =>
+    task.status === 'running' && !task.cancel_requested && /^(批量)?提取文字 · /.test(task.title),
+  ).map(task => task.id).join(','),
+  (ids, _, onCleanup) => {
+    paused.value = {}
+    if (!ids) return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    for (const id of ids.split(',')) {
+      void runtime.request<ProcessingStatus>(processingTask(id), { signal: controller.signal })
+        .then(({ task }) => {
+          if (!controller.signal.aborted && typeof task.paused === 'boolean') paused.value[id] = task.paused
+        })
+        .catch(() => { /* The task may have finished or the plugin may be unavailable. */ })
+    }
+  },
+  { immediate: true },
+)
+
+async function togglePause(id: string) {
+  if (changingPause.value[id]) return
+  changingPause.value[id] = true
+  try {
+    const { task } = await runtime.request<ProcessingStatus>(
+      `${processingTask(id)}/pause?paused=${!paused.value[id]}`, { method: 'POST' },
+    )
+    if (typeof task.paused === 'boolean') paused.value[id] = task.paused
+  } catch {
+    runtime.pushToast('无法更改暂停状态，请刷新任务列表', 'error')
+  } finally {
+    delete changingPause.value[id]
+  }
+}
+
 function statusMeta(task: TaskRecord): { label: string; tone: string } {
   if (task.status === 'running') {
+    if (paused.value[task.id] && !task.cancel_requested) return { label: '暂停中', tone: 'tone-amber' }
     return task.cancel_requested
       ? { label: '取消中', tone: 'tone-amber' }
       : { label: '运行中', tone: 'tone-primary' }
@@ -122,6 +164,15 @@ async function startQuickDemo() {
                 @click="router.push(taskResult(task.result_url)!)">查看结果</button>
               <button v-if="task.logs.length" class="btn-subtle btn-compact" @click="copyLogs(task)">复制日志</button>
               <span class="task-percent">{{ task.progress }}%</span>
+              <button
+                v-if="task.status === 'running' && paused[task.id] !== undefined && !task.cancel_requested"
+                type="button"
+                class="btn-subtle btn-compact"
+                :disabled="changingPause[task.id]"
+                @click="togglePause(task.id)"
+              >
+                {{ paused[task.id] ? '继续转写' : '暂停转写' }}
+              </button>
               <button
                 v-if="task.status === 'running'"
                 type="button"

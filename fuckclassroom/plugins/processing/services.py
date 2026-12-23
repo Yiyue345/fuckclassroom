@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from copy import deepcopy
 from dataclasses import asdict
 import threading
+import time
 
 from .extraction import ExtractionError, LessonExtractionService
 from ...core.plugins import PluginContext, PluginServiceError
@@ -16,6 +20,7 @@ class ProcessingTaskTracker:
     def __init__(self, maxlen: int = 200) -> None:
         self._lock = threading.Lock()
         self._ids: deque[str] = deque(maxlen=maxlen)
+        self.controls: dict[str, threading.Event] = {}
         self._lookup: set[str] = set()
         self._batches: dict[str, dict[str, object]] = {}
         self._latest_batch_id: str | None = None
@@ -27,6 +32,7 @@ class ProcessingTaskTracker:
             if self._ids.maxlen is not None and len(self._ids) >= self._ids.maxlen:
                 evicted = self._ids.popleft()
                 self._lookup.discard(evicted)
+                self.controls.pop(evicted, None)
                 self._batches.pop(evicted, None)
             self._ids.append(task_id)
             self._lookup.add(task_id)
@@ -232,6 +238,10 @@ def get_latest_batch_task_id(context: PluginContext) -> str | None:
 
 def task_payload(context, task):
     snapshot = context.services.get("task_manager").as_dict(task.id) or asdict(task)
+    tracker = context.services.maybe("processing_task_tracker")
+    control = tracker.controls.get(task.id) if tracker else None
+    if control is not None:
+        snapshot = {**snapshot, "paused": control.is_set()}
     payload = {"ok": True, "task": snapshot}
     batch = get_batch_snapshot(context, task.id)
     if batch is not None:
@@ -243,6 +253,37 @@ def lesson_outputs_url(course_id, lesson_id):
     return f"/courses/{course_id}/lessons/{lesson_id}/outputs"
 
 
+class _ControlledProgress:
+    def __init__(self, parent, paused):
+        self.parent = parent
+        self.paused = paused
+
+    def __getattr__(self, name):
+        return getattr(self.parent, name)
+
+    @property
+    def cancel_requested(self):
+        # Worker cancel checks are synchronous. Hold their ACK while paused.
+        while self.paused.is_set() and not getattr(self.parent, "cancel_requested", False):
+            time.sleep(0.1)
+        return bool(getattr(self.parent, "cancel_requested", False))
+
+    def raise_if_cancelled(self, stopped=None):
+        check = getattr(self.parent, "raise_if_cancelled", None)
+        while self.paused.is_set():
+            if stopped is not None and stopped.is_set():
+                raise TaskCancelledError("预下载已停止")
+            if check:
+                check()
+            time.sleep(0.1)
+        if check:
+            check()
+
+    def __call__(self, value, message):
+        self.raise_if_cancelled()
+        self.parent(value, message)
+
+
 def start_extraction(context, course_id, lesson_id, *, run_ocr, auto_open_result, validate_paths=False):
     services = context.services
     extraction = services.get("extraction_service")
@@ -250,7 +291,10 @@ def start_extraction(context, course_id, lesson_id, *, run_ocr, auto_open_result
     result_url = lesson_outputs_url(course_id, lesson_id)
     options = {"validate_paths": True} if validate_paths else {}
 
+    paused = threading.Event()
+
     def worker(progress):
+        progress = _ControlledProgress(progress, paused)
         extraction.extract_lesson(course_id, lesson_id, run_ocr=run_ocr, progress=progress, **options)
         return result_url
 
@@ -258,10 +302,13 @@ def start_extraction(context, course_id, lesson_id, *, run_ocr, auto_open_result
         f"提取文字 · {label}", worker, auto_open_result=auto_open_result,
     )
     record_processing_task(context, task.id)
+    tracker = services.maybe("processing_task_tracker")
+    if tracker is not None:
+        tracker.controls[task.id] = paused
     return task
 
 
-def start_batch_extraction(context, items: list[tuple[str, str, str]], *, run_ocr: bool, validate_paths: bool = False):
+def start_batch_extraction(context, items: list[tuple[str, str, str]], *, run_ocr: bool, validate_paths: bool = False, start_paused: bool = False):
     """Run sequential extraction across multiple (course_id, lesson_id, label) entries in one task."""
     services = context.services
     extraction = services.get("extraction_service")
@@ -278,7 +325,42 @@ def start_batch_extraction(context, items: list[tuple[str, str, str]], *, run_oc
         if task_id_holder:
             tracker.update_batch_item(task_id_holder[0], index, **kwargs)
 
+    paused = threading.Event()
+    if start_paused:
+        paused.set()
+
     def worker(progress):
+        stopped = threading.Event()
+        with TemporaryDirectory(prefix="fc-next-") as folder, ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                return run_batch(_ControlledProgress(progress, paused), Path(folder), pool, stopped)
+            finally:
+                stopped.set()
+
+    def run_batch(progress, folder, pool, stopped):
+        pending = None
+
+        def check_download():
+            if stopped.is_set():
+                raise TaskCancelledError("预下载已停止")
+            progress.raise_if_cancelled(stopped)
+
+        def prepare(index):
+            cid, lid, label = items[index]
+            def report(message):
+                _update_item(index, message=message)
+            try:
+                path = extraction.prefetch_audio(cid, lid, folder / f"{index}.wav", check_download, report)
+                if path:
+                    report("音频已就绪")
+                return path
+            except TaskCancelledError:
+                raise
+            except Exception:
+                if not stopped.is_set():
+                    report("预下载未完成，将在转写时重试")
+                return None
+
         succeeded = 0
         failed: list[str] = []
         last_result_url: str | None = None
@@ -299,13 +381,27 @@ def start_batch_extraction(context, items: list[tuple[str, str, str]], *, run_oc
                 label,
                 on_lesson_update=lambda idx=index, **kw: _update_item(idx, status="running", **kw),
             )
-            sub_progress(0, "准备提取")
+            def start_next(idx=index + 1):
+                nonlocal pending
+                if pending is None and idx < total and not paused.is_set():
+                    if callable(getattr(progress, "log", None)):
+                        progress.log(f"预下载下一课次音频 · {items[idx][2]}")
+                    pending = pool.submit(prepare, idx)
+
+            audio = None
             try:
+                sub_progress(0, "准备提取")
+                if pending is not None:
+                    audio = pending.result()
+                    pending = None
+                progress.raise_if_cancelled()
                 extraction.extract_lesson(
                     course_id,
                     lesson_id,
                     run_ocr=run_ocr,
                     progress=sub_progress,
+                    prepared_audio=audio,
+                    on_asr_ready=start_next,
                     **options,
                 )
                 succeeded += 1
@@ -321,6 +417,12 @@ def start_batch_extraction(context, items: list[tuple[str, str, str]], *, run_oc
                 log_fn = getattr(progress, "log", None)
                 if callable(log_fn):
                     log_fn(f"[{index + 1}/{total}] {label} 提取失败：{exc}", "error")
+            finally:
+                if audio is not None:
+                    try:
+                        audio.unlink(missing_ok=True)
+                    except OSError:
+                        pass  # TemporaryDirectory retries cleanup at batch exit.
             clear_detail = getattr(progress, "clear_detail", None)
             if callable(clear_detail):
                 clear_detail()
@@ -340,6 +442,7 @@ def start_batch_extraction(context, items: list[tuple[str, str, str]], *, run_oc
     task_id_holder.append(task.id)
     if tracker is not None:
         tracker.init_batch(task.id, items)
+        tracker.controls[task.id] = paused
     else:
         record_processing_task(context, task.id)
     ready.set()

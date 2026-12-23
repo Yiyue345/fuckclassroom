@@ -37,6 +37,15 @@ corepack pnpm --dir apps/desktop run tauri dev
 
 Tauri 会启动 Vite（`http://127.0.0.1:5173`）。源码模式优先使用仓库的 `.venv`，默认把开发数据写入 `data/`。可用 `FC_PYTHON_EXE` 和 `FC_UV_BIN` 指定开发工具，用 `FC_DATA_DIR` 指定开发数据目录。
 
+### 开发模拟教务后端（仅开发模式）
+
+为了在学校选课或实验选课未开放时进行本地端到端联调，仓库内置了基于 Rust（`tokio`）的高性能模拟后端 `apps/mock-academic-server`（包名 `fc-mock-academic-server`，默认监听 `http://127.0.0.1:18765`），覆盖本科选课、全校开课查询、定时选课/候补以及实验课整组/单项时间组合选退课与候补协议。
+
+- 在 `tauri dev` 开发模式下，标题栏右侧会显示 `实际源` / `模拟源` 按钮（也可通过 `Ctrl+K` 搜索「数据源」进入），可切换学校实际源与开发模拟源，并按需展开课程名额、实验分组与高级调试项。
+- 也可以手动独立运行模拟后端：`cargo run -p fc-mock-academic-server -- --port 18765`。
+- 切换至开发模拟源后，模拟会话、选课缓存和候补任务会隔离存放在 `data/dev_mock/`，不会影响真实的学校教务会话与数据。
+- 正式构建版本（`pnpm run build` / `tauri build`）会通过 Vite `import.meta.env.DEV`、Rust `#[cfg(debug_assertions)]` 以及 Sidecar `FC_DEV_MODE` 三层编译/运行期门禁彻底移除前端切换入口、Tauri 托管命令及后端 `/api/v1/dev/*` 接口。
+
 要用 Phase 0 Sidecar 排查宿主握手或原型插件，先退出当前桌面实例，再在同一个终端运行以下命令。
 
 ```powershell
@@ -107,9 +116,14 @@ corepack pnpm --dir apps/desktop run build
 ```powershell
 uv --version
 python -B scripts/prepare_desktop_runtime.py
+python -B scripts/stage_desktop_plugins.py
 corepack pnpm --dir apps/desktop exec tauri build --config src-tauri/tauri.bundle.conf.json
 python -B scripts/verify_clean_windows_bundle.py
 ```
+
+安装向导的插件页默认全选，可全部取消。选择文字提取会选中课程录播，转写、OCR 和 AI 总结依赖文字提取，签到依赖课程录播。取消前置插件会同时取消依赖项。安装包携带全部插件和依赖，勾选范围决定首次启动安装哪些插件，不影响安装包体积。已有插件目录会保留，取消勾选不会卸载旧插件。静默全新安装默认全选，静默升级保留已有选择。
+
+`stage_desktop_plugins.py` 构建 8 个官方插件并准备 Windows x64 离线依赖。可用 `--offline` 复用已缓存的插件 wheel，已构建最新插件 UI 时可用 `--skip-ui`。安装器将选择写入 `resources/runtime/official/pending.txt`，首次启动通过托管环境完成校验、安装及启用后移除该文件。转写模型等业务资源仍需按需下载。
 
 准备脚本将独立 Python、uv、应用 wheel、依赖 wheel 和 `manifest.json` 放到 `apps/desktop/src-tauri/resources/runtime/`。运行时标记包含每个 wheel 的文件名和 SHA-256，替换依赖 wheel 后应重新暂存运行时。NSIS 安装包输出到 `target/release/bundle/nsis/`。
 

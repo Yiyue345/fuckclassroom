@@ -53,6 +53,7 @@ const emit = defineEmits<{
 const lessonSearch = ref('')
 const lessonFilter = ref<'all' | 'live' | 'downloadable'>('all')
 const selectedLessonId = ref<string | null>(null)
+const userSelected = ref(false)
 const selectedResourceIds = ref<string[]>([])
 const downloadingKey = ref<string | null>(null)
 const recentStartedTask = ref<TaskSummary | null>(null)
@@ -169,6 +170,23 @@ async function signSelectedLocalFile(): Promise<void> {
     localSignError.value = extractErrorMessage(error, '无法签发本地媒体播放地址')
   } finally {
     if (sequence === signSequence) signingLocal.value = false
+  }
+}
+
+async function revealSelectedLocalFile(): Promise<void> {
+  if (!props.client || !selectedLocalFile.value) return
+  try {
+    await props.client.apiFetch('downloads/local/reveal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ relative_path: selectedLocalFile.value.relative_path }),
+    })
+  } catch (error) {
+    emit('notify', {
+      tone: 'danger',
+      title: '无法打开本地文件夹',
+      detail: extractErrorMessage(error),
+    })
   }
 }
 
@@ -315,7 +333,7 @@ watch(
       selectedLessonId.value = null
       return
     }
-    if (targetLessonId && lessons.value.some((l) => l.id === targetLessonId)) {
+    if (!userSelected.value && targetLessonId && lessons.value.some((l) => l.id === targetLessonId)) {
       selectedLessonId.value = targetLessonId
       return
     }
@@ -382,7 +400,7 @@ watch(selectedLocalPath, () => {
     </FcCard>
 
     <!-- Error State -->
-    <FcBanner v-else-if="error" tone="danger" title="加载课程详情失败">
+    <FcBanner v-else-if="error && !detail" tone="danger" title="加载课程详情失败">
       {{ error }}
       <template #action>
         <div class="cr-inline-actions">
@@ -394,6 +412,7 @@ watch(selectedLocalPath, () => {
 
     <!-- Course Detail Split Workspace -->
     <template v-else>
+      <FcBanner v-if="error" tone="warning" title="更新失败，当前显示上次的课次" />
       <!-- Course Sub-header -->
       <section class="cr-detail-header">
         <div class="cr-detail-header__left">
@@ -479,7 +498,7 @@ watch(selectedLocalPath, () => {
                 type="button"
                 class="cr-lesson-item"
                 :class="{ 'cr-lesson-item--active': currentLesson?.id === lesson.id }"
-                @click="selectedLessonId = lesson.id"
+                @click="userSelected = true; selectedLessonId = lesson.id"
               >
                 <div class="cr-lesson-item__top">
                   <span class="cr-lesson-item__date fc-tabular">
@@ -601,6 +620,13 @@ watch(selectedLocalPath, () => {
                       <FcButton
                         variant="ghost"
                         size="sm"
+                        @click="revealSelectedLocalFile"
+                      >
+                        在文件夹中打开
+                      </FcButton>
+                      <FcButton
+                        variant="ghost"
+                        size="sm"
                         :loading="signingLocal"
                         @click="signSelectedLocalFile"
                       >
@@ -639,7 +665,7 @@ watch(selectedLocalPath, () => {
 
                 <FcEmptyState
                   v-else
-                  title="暂无可播放录像"
+                  :title="loading ? '正在查询录像…' : error ? '未能确认录像状态' : '暂无可播放录像'"
                   compact
                 >
                   <template #action>
@@ -692,9 +718,9 @@ watch(selectedLocalPath, () => {
                   <FcButton v-if="extractAction" variant="secondary" size="sm" @click="viewOutputs">查看提取结果</FcButton>
                   <FcButton
                     v-if="extractAction"
+                    :disabled="!onlineRecording"
                     variant="ghost"
                     size="sm"
-                    :disabled="!onlineRecording"
                     :loading="extracting"
                     @click="handleExtractRpc"
                   >
@@ -725,8 +751,7 @@ watch(selectedLocalPath, () => {
 
               <FcEmptyState
                 v-if="currentLesson.resources.length === 0"
-                title="本课次暂无可用资源"
-                description="录播或课件可能仍在转码生成中，请稍后刷新查看。"
+                :title="loading ? '正在查询资源…' : error ? '未能更新资源' : '本课次暂无可用资源'"
                 compact
               />
 

@@ -199,11 +199,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   box-sizing: border-box;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   font-family: var(--font-sans);
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1;
   white-space: nowrap;
@@ -212,40 +212,93 @@
 
 .fc-badge--sm {
   height: 20px;
-  padding: 0 7px;
+  padding: 0 6px;
   font-size: 11px;
 }
 
 .fc-badge--md {
   height: 24px;
-  padding: 0 10px;
+  padding: 0 8px;
   font-size: var(--font-xs);
 }
 
 .fc-badge--neutral {
+  --fc-badge-fg: var(--text-soft);
   background: var(--surface-subtle);
   border-color: var(--border);
   color: var(--text-soft);
 }
 
 .fc-badge--primary {
+  --fc-badge-fg: var(--primary);
   background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 18%, transparent);
   color: var(--primary);
 }
 
 .fc-badge--success {
+  --fc-badge-fg: var(--green);
   background: var(--green-soft);
+  border-color: color-mix(in srgb, var(--green) 20%, transparent);
   color: var(--green);
 }
 
 .fc-badge--warning {
+  --fc-badge-fg: var(--amber);
   background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 24%, transparent);
   color: var(--amber);
 }
 
 .fc-badge--danger {
+  --fc-badge-fg: var(--red);
   background: var(--red-soft);
+  border-color: color-mix(in srgb, var(--red) 22%, transparent);
   color: var(--red);
+}
+
+/* Non-pill FcBadge visual variants controlled via data-fc-tag */
+[data-fc-tag="dot"] .fc-badge {
+  padding: 0 2px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fc-badge-fg, var(--text-soft));
+}
+
+[data-fc-tag="dot"] .fc-badge:not(:has(.fc-badge__dot))::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+[data-fc-tag="bar"] .fc-badge {
+  padding: 0 7px 0 6px;
+  border-radius: 2px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-left: 2.5px solid var(--fc-badge-fg, var(--border-strong));
+  color: var(--text);
+}
+
+[data-fc-tag="bar"] .fc-badge__dot {
+  display: none;
+}
+
+[data-fc-tag="line"] .fc-badge {
+  padding: 0 2px 2px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fc-badge-fg, var(--text-soft));
+  border-bottom: 1.5px solid color-mix(in srgb, var(--fc-badge-fg, var(--text-soft)) 55%, transparent);
+}
+
+[data-fc-tag="line"] .fc-badge__dot {
+  display: none;
 }
 
 .fc-badge__dot {
@@ -544,7 +597,7 @@
   position: relative;
   width: 100%;
   overflow: hidden;
-  border-radius: var(--radius-pill);
+  border-radius: 2px;
   background: var(--surface-hover);
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
@@ -559,7 +612,7 @@
 
 .fc-progress__fill {
   height: 100%;
-  border-radius: var(--radius-pill);
+  border-radius: 2px;
   transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -715,22 +768,17 @@
 
 .fc-tabs__badge {
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-hover);
+  align-items: baseline;
   color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
 .fc-tabs__tab--active .fc-tabs__badge {
-  background: var(--primary-soft);
-  color: var(--primary);
+  color: var(--text-soft);
+  font-weight: 500;
 }
 
 /* ============================================================================

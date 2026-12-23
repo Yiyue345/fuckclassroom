@@ -1,0 +1,2159 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-accent="blue">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FuckClassroom · Windows 11 Fluent 2 交互原型 v2</title>
+<style>
+/* ============================================================================
+ * FuckClassroom · Windows 11 Fluent 2 Interactive Prototype (v2)
+ * Design Principles:
+ *   1. Visual restraint: no decorative micro-copy, no slogans, no card-in-card.
+ *   2. Spatial continuity: sliding nav/tab indicators, origin-anchored flyouts,
+ *      directional transitions, expandable disclosures.
+ *   3. Human copy: zero engineering jargon; one sentence = one meaning.
+ *   4. Real interactions: live ticking tasks, real playback/slides, undoable
+ *      course actions, and a crafted 3-step first-run Onboarding.
+ * ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+
+  /* 19 Canonical THEME_TOKENS (preserved for @fuckclassroom/ui-kit & 8 plugins) */
+  --bg: #f3f3f3;
+  --surface: rgba(255, 255, 255, 0.78);
+  --surface-subtle: rgba(255, 255, 255, 0.45);
+  --surface-hover: rgba(0, 0, 0, 0.036);
+  --text: #1a1a1a;
+  --text-soft: #5c5c5c;
+  --text-muted: #787878;
+  --border: rgba(0, 0, 0, 0.064);
+  --border-strong: rgba(0, 0, 0, 0.14);
+  --primary: #005fb8;
+  --primary-on: #ffffff;
+  --primary-soft: rgba(0, 95, 184, 0.09);
+  --primary-hover: #00529e;
+  --green: #0f7b0f;
+  --green-soft: #dff6dd;
+  --amber: #9d5d00;
+  --amber-soft: #fff4ce;
+  --red: #c42b1c;
+  --red-soft: #fde7e9;
+
+  /* Fluent 2 Material Extensions */
+  --mica-bg: linear-gradient(155deg, #f2f4f8 0%, #eff2f6 52%, #f4f3f7 100%);
+  --canvas-bg: rgba(255, 255, 255, 0.62);
+  --surface-solid: #ffffff;
+  --surface-pressed: rgba(0, 0, 0, 0.022);
+  --acrylic: rgba(252, 252, 252, 0.88);
+  --stroke-hairline: rgba(0, 0, 0, 0.058);
+  --stroke-bottom: rgba(0, 0, 0, 0.155);
+  --stroke-top-hi: rgba(255, 255, 255, 0.9);
+  --backdrop: rgba(15, 23, 36, 0.28);
+
+  /* Elevation — strictly reserved for floating layers */
+  --shadow-flyout: 0 8px 24px rgba(0, 0, 0, 0.11), 0 1px 4px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.20), 0 2px 10px rgba(0, 0, 0, 0.07), 0 0 0 1px rgba(0, 0, 0, 0.07);
+  --shadow-window: 0 28px 72px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.07), 0 0 0 1px rgba(0, 0, 0, 0.09);
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --ease-in-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --titlebar-h: 42px;
+  --sidebar-w: 224px;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #202020;
+  --surface: rgba(255, 255, 255, 0.052);
+  --surface-subtle: rgba(255, 255, 255, 0.028);
+  --surface-hover: rgba(255, 255, 255, 0.058);
+  --text: #f5f5f5;
+  --text-soft: rgba(255, 255, 255, 0.74);
+  --text-muted: rgba(255, 255, 255, 0.48);
+  --border: rgba(255, 255, 255, 0.072);
+  --border-strong: rgba(255, 255, 255, 0.145);
+  --primary: #60cdff;
+  --primary-on: #001f2e;
+  --primary-soft: rgba(96, 205, 255, 0.13);
+  --primary-hover: #7ad5ff;
+  --green: #6ccb5f;
+  --green-soft: rgba(108, 203, 95, 0.15);
+  --amber: #fce100;
+  --amber-soft: rgba(252, 225, 0, 0.14);
+  --red: #ff99a4;
+  --red-soft: rgba(255, 153, 164, 0.15);
+
+  --mica-bg: linear-gradient(155deg, #1d1f23 0%, #202022 55%, #1d1e22 100%);
+  --canvas-bg: rgba(38, 38, 41, 0.56);
+  --surface-solid: #2b2b2e;
+  --surface-pressed: rgba(255, 255, 255, 0.032);
+  --acrylic: rgba(42, 42, 46, 0.88);
+  --stroke-hairline: rgba(255, 255, 255, 0.068);
+  --stroke-bottom: rgba(255, 255, 255, 0.068);
+  --stroke-top-hi: rgba(255, 255, 255, 0.10);
+  --backdrop: rgba(0, 0, 0, 0.50);
+
+  --shadow-flyout: 0 12px 28px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.085);
+  --shadow-dialog: 0 28px 68px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.10);
+  --shadow-window: 0 32px 84px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.11);
+}
+
+html[data-accent="teal"][data-theme="light"] { --primary: #007878; --primary-hover: #006464; --primary-soft: rgba(0, 120, 120, 0.10); }
+html[data-accent="teal"][data-theme="dark"]  { --primary: #4de2d1; --primary-on: #00201d; --primary-hover: #6debe0; --primary-soft: rgba(77, 226, 209, 0.14); }
+html[data-accent="iris"][data-theme="light"] { --primary: #5b4bc4; --primary-hover: #4c3db0; --primary-soft: rgba(91, 75, 196, 0.10); }
+html[data-accent="iris"][data-theme="dark"]  { --primary: #b6a6ff; --primary-on: #1b1240; --primary-hover: #c6baff; --primary-soft: rgba(182, 166, 255, 0.14); }
+html[data-accent="emerald"][data-theme="light"] { --primary: #107c41; --primary-hover: #0c6534; --primary-soft: rgba(16, 124, 65, 0.10); }
+html[data-accent="emerald"][data-theme="dark"]  { --primary: #66d99a; --primary-on: #042414; --primary-hover: #82e3ae; --primary-soft: rgba(102, 217, 154, 0.14); }
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Desktop backdrop behind the window */
+body {
+  background: linear-gradient(135deg, #d7e3f4 0%, #e6edf7 50%, #eae6f4 100%);
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px 12px;
+  gap: 8px;
+}
+html[data-theme="dark"] body {
+  background: linear-gradient(135deg, #0d1118 0%, #11141c 50%, #15131d 100%);
+}
+body.fullscreen { padding: 0; gap: 0; }
+
+/* Minimal Prototype Toolbar (outside app window) */
+.proto-strip {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 8px;
+  background: var(--acrylic); backdrop-filter: blur(20px);
+  border: 1px solid var(--stroke-hairline);
+  font-size: 12px; flex-shrink: 0; flex-wrap: wrap;
+}
+body.fullscreen .proto-strip { display: none; }
+.proto-label { font-weight: 600; color: var(--text-muted); margin-right: 4px; }
+.proto-sep { width: 1px; height: 12px; background: var(--border); margin: 0 3px; }
+.p-btn {
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-soft);
+  font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 5px; cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.p-btn:hover { background: var(--surface-solid); color: var(--text); }
+.p-btn.active { background: var(--primary-soft); color: var(--primary); border-color: transparent; font-weight: 600; }
+.swatch {
+  width: 13px; height: 13px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0;
+  transition: transform 140ms var(--ease-in-out);
+}
+.swatch:hover { transform: scale(1.18); }
+.swatch.active { border-color: var(--text); }
+
+/* ============================================================================
+ * Windows 11 Application Window (Mica Backdrop + Integrated 42px Titlebar)
+ * ========================================================================== */
+.win {
+  flex: 1; min-height: 0;
+  border-radius: 10px;
+  background: var(--mica-bg);
+  box-shadow: var(--shadow-window);
+  display: flex; flex-direction: column;
+  overflow: hidden; position: relative;
+}
+body.fullscreen .win { border-radius: 0; box-shadow: none; }
+
+.titlebar {
+  height: var(--titlebar-h);
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(240px, 400px) minmax(180px, 1fr);
+  align-items: center;
+  padding-left: 8px;
+  user-select: none;
+  z-index: 30;
+}
+.tb-left, .tb-right { display: flex; align-items: center; gap: 2px; height: 100%; min-width: 0; }
+.tb-right { justify-content: flex-end; }
+
+.icon-btn {
+  width: 34px; height: 30px; border-radius: var(--radius-xs);
+  border: none; background: transparent; color: var(--text);
+  display: grid; place-items: center; cursor: pointer;
+  transition: background 110ms ease, opacity 110ms ease;
+}
+.icon-btn:hover:not(:disabled) { background: var(--surface-hover); }
+.icon-btn:active:not(:disabled) { background: var(--surface-pressed); }
+.icon-btn:disabled { opacity: 0.3; cursor: default; }
+
+.tb-brand { display: flex; align-items: center; gap: 8px; padding: 0 6px; min-width: 0; }
+.app-mark {
+  width: 19px; height: 19px; border-radius: 5px;
+  background: var(--primary); color: var(--primary-on);
+  display: grid; place-items: center; flex-shrink: 0;
+}
+.tb-title { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; }
+
+/* Titlebar Search Trigger */
+.tb-search {
+  height: 30px; padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  border-bottom-color: var(--stroke-bottom);
+  background: var(--surface);
+  color: var(--text-muted);
+  display: flex; align-items: center; gap: 8px;
+  font: inherit; font-size: 12.5px; cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.tb-search:hover { background: var(--surface-solid); border-color: var(--border-strong); color: var(--text-soft); }
+.tb-search span { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kbd {
+  font-family: var(--font-mono); font-size: 10.5px;
+  padding: 1px 5px; border-radius: 4px;
+  border: 1px solid var(--border); color: var(--text-muted);
+}
+
+/* Activity indicator in titlebar (only visible when tasks are running) */
+.tb-activity {
+  height: 26px; padding: 0 10px; margin-right: 4px;
+  border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-soft);
+  font: inherit; font-size: 12px;
+  display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.tb-activity:hover { background: var(--surface-solid); color: var(--text); }
+.spin-ring {
+  width: 11px; height: 11px; border-radius: 50%;
+  border: 1.8px solid var(--primary); border-right-color: transparent;
+  animation: spin 850ms linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Win11 Caption Controls */
+.captions { display: flex; height: 100%; margin-left: 6px; }
+.cap-btn {
+  width: 46px; height: 100%; border: none; background: transparent; color: var(--text);
+  display: grid; place-items: center; cursor: pointer;
+  transition: background 90ms ease, color 90ms ease;
+}
+.cap-btn:hover { background: var(--surface-hover); }
+.cap-btn.close:hover { background: #c42b1c; color: #fff; }
+
+/* ============================================================================
+ * NavigationView (Mica) + Layer-1 Rounded Workspace Canvas
+ * ========================================================================== */
+.body-split { flex: 1; min-height: 0; display: flex; position: relative; }
+
+.nav {
+  width: var(--sidebar-w);
+  flex-shrink: 0;
+  display: flex; flex-direction: column;
+  padding: 4px 8px 10px;
+  transition: width 220ms var(--ease-in-out);
+  overflow: hidden;
+  position: relative;
+}
+.nav.compact { width: 52px; }
+
+.nav-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; gap: 2px;
+  position: relative;
+}
+.nav-sep { height: 1px; background: var(--border); margin: 8px 10px; flex-shrink: 0; }
+
+/* Spatially Continuous Sliding Accent Pill Indicator */
+.nav-indicator {
+  position: absolute; left: 8px; top: 0;
+  width: 3px; height: 16px; border-radius: 999px;
+  background: var(--primary);
+  pointer-events: none;
+  opacity: 0;
+  transition: transform 240ms var(--ease-in-out), opacity 140ms ease;
+  z-index: 5;
+}
+
+.nav-item {
+  height: 36px; padding: 0 10px 0 11px;
+  border-radius: var(--radius-xs); border: none;
+  background: transparent; color: var(--text-soft);
+  font: inherit; font-size: 13.5px;
+  display: flex; align-items: center; gap: 11px;
+  cursor: pointer; text-align: left; width: 100%;
+  white-space: nowrap; flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease;
+}
+.nav-item:hover { background: var(--surface-hover); color: var(--text); }
+.nav-item.active { background: var(--surface-hover); color: var(--text); font-weight: 600; }
+.nav-ico { width: 16px; height: 16px; flex-shrink: 0; display: grid; place-items: center; }
+.nav-item.active .nav-ico { color: var(--primary); }
+.nav-lbl { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.nav.compact .nav-lbl, .nav.compact .nav-dot, .nav.compact .nav-count { display: none; }
+.nav-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--red); flex-shrink: 0; }
+.nav-count {
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+  padding: 0 6px; height: 18px; border-radius: 999px;
+  background: var(--primary-soft); color: var(--primary);
+  display: inline-flex; align-items: center;
+}
+.nav-footer {
+  padding-top: 6px; border-top: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 2px; position: relative;
+}
+
+/* Layer-1 Workspace Canvas */
+.canvas {
+  flex: 1; min-width: 0; min-height: 0;
+  background: var(--canvas-bg);
+  border-top-left-radius: 8px;
+  border-top: 1px solid var(--stroke-hairline);
+  border-left: 1px solid var(--stroke-hairline);
+  display: flex; flex-direction: column;
+  overflow: hidden; position: relative;
+}
+
+/* Global InfoBars (concise, actionable) */
+.bars { padding: 12px 32px 0; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.bars:empty { display: none; }
+.infobar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 14px; border-radius: var(--radius-sm);
+  font-size: 13px;
+  animation: reveal-down 200ms var(--ease-in-out);
+}
+@keyframes reveal-down { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+.infobar.info { background: var(--primary-soft); }
+.infobar.warn { background: var(--amber-soft); }
+.infobar-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.infobar.info .infobar-dot { background: var(--primary); }
+.infobar.warn .infobar-dot { background: var(--amber); }
+.infobar-text { flex: 1; min-width: 0; }
+.infobar-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+/* Page Scroll Area */
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 26px 36px 40px; }
+.page {
+  max-width: 1040px; margin: 0 auto;
+  display: flex; flex-direction: column; gap: 24px;
+}
+.page.enter-forward { animation: slide-in-fwd 210ms var(--ease-in-out); }
+.page.enter-back { animation: slide-in-back 210ms var(--ease-in-out); }
+@keyframes slide-in-fwd { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes slide-in-back { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+
+/* Clean Page Header (Title + Actions ONLY. Zero filler subtitles!) */
+.page-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+}
+.page-title {
+  margin: 0; font-family: var(--font-display); font-size: 26px; font-weight: 600;
+  letter-spacing: -0.02em; line-height: 1.2;
+}
+.actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Section Heading (no box around everything!) */
+.sec { display: flex; flex-direction: column; gap: 10px; }
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sec-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+
+/* ============================================================================
+ * Fluent 2 Controls (Clean, Tactile, No Card-in-Card)
+ * ========================================================================== */
+.btn {
+  height: 32px; padding: 0 14px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  border-bottom-color: var(--stroke-bottom);
+  background: var(--surface); color: var(--text);
+  font: inherit; font-size: 13px; font-weight: 500;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  cursor: pointer; white-space: nowrap; user-select: none;
+  box-shadow: inset 0 1px 0 var(--stroke-top-hi);
+  transition: background 110ms ease, border-color 110ms ease, transform 90ms ease;
+}
+.btn:hover:not(:disabled) { background: var(--surface-solid); border-color: var(--border-strong); }
+.btn:active:not(:disabled) { transform: scale(0.98); background: var(--surface-pressed); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn.sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.btn.primary {
+  background: var(--primary); color: var(--primary-on);
+  border-color: transparent; border-bottom-color: rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+}
+.btn.primary:hover:not(:disabled) { background: var(--primary-hover); }
+.btn.subtle { background: transparent; border-color: transparent; box-shadow: none; color: var(--text-soft); }
+.btn.subtle:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.btn.danger { background: transparent; border-color: transparent; box-shadow: none; color: var(--red); }
+.btn.danger:hover:not(:disabled) { background: var(--red-soft); }
+
+.input, .select {
+  height: 32px; padding: 0 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  border-bottom: 1.5px solid var(--border-strong);
+  background: var(--surface-solid); color: var(--text);
+  font: inherit; font-size: 13px; outline: none;
+  transition: border-color 120ms ease;
+}
+.input:focus, .select:focus { border-bottom: 2px solid var(--primary); }
+
+.switch {
+  width: 40px; height: 20px; border-radius: 999px;
+  border: 1px solid var(--text-muted); background: transparent;
+  position: relative; cursor: pointer; padding: 0; flex-shrink: 0;
+  transition: background 150ms var(--ease-in-out), border-color 150ms ease;
+}
+.switch::after {
+  content: ""; position: absolute; left: 3px; top: 3px;
+  width: 12px; height: 12px; border-radius: 999px;
+  background: var(--text-soft);
+  transition: transform 170ms var(--ease-in-out), width 110ms ease, background 150ms ease;
+}
+.switch:active::after { width: 15px; }
+.switch.on { background: var(--primary); border-color: var(--primary); }
+.switch.on::after { transform: translateX(20px); background: var(--primary-on); }
+
+/* Pivot Tabs with Spatially Sliding Underline */
+.tabs {
+  display: flex; align-items: center; gap: 4px;
+  border-bottom: 1px solid var(--border);
+  position: relative;
+}
+.tab {
+  height: 36px; padding: 0 12px;
+  border: none; background: transparent; color: var(--text-soft);
+  font: inherit; font-size: 13.5px; font-weight: 500;
+  cursor: pointer; white-space: nowrap;
+  transition: color 120ms ease;
+}
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--text); font-weight: 600; }
+.tab-line {
+  position: absolute; bottom: -1px; left: 0; height: 3px;
+  border-radius: 999px; background: var(--primary);
+  transition: transform 220ms var(--ease-in-out), width 220ms var(--ease-in-out);
+  pointer-events: none;
+}
+
+/* Unified Grouped List Surface (NO stacked floating cards, NO card-in-card!) */
+.list-group {
+  background: var(--surface);
+  border: 1px solid var(--stroke-hairline);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.list-row {
+  min-height: 54px; padding: 12px 16px;
+  display: flex; align-items: center; gap: 14px;
+  border-bottom: 1px solid var(--border);
+  transition: background 110ms ease;
+}
+.list-row:last-child { border-bottom: none; }
+.list-row.clickable { cursor: pointer; }
+.list-row.clickable:hover { background: var(--surface-hover); }
+.row-main { flex: 1; min-width: 0; }
+.row-title { font-size: 14px; font-weight: 500; color: var(--text); }
+.row-sub { font-size: 12.5px; color: var(--text-muted); margin-top: 1px; }
+.row-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+/* Smooth Disclosure / Expander (Secondary controls revealed on demand!) */
+.expander-wrap { border-bottom: 1px solid var(--border); }
+.expander-wrap:last-child { border-bottom: none; }
+.expander-head {
+  min-height: 56px; padding: 12px 16px;
+  display: flex; align-items: center; gap: 14px;
+  cursor: pointer; user-select: none;
+  transition: background 110ms ease;
+}
+.expander-head:hover { background: var(--surface-hover); }
+.chev { transition: transform 200ms var(--ease-in-out); color: var(--text-muted); flex-shrink: 0; }
+.expander-wrap.open .chev { transform: rotate(180deg); }
+.expander-body {
+  display: grid; grid-template-rows: 0fr;
+  transition: grid-template-rows 220ms var(--ease-in-out);
+}
+.expander-wrap.open .expander-body { grid-template-rows: 1fr; }
+.expander-inner { overflow: hidden; }
+.expander-content {
+  padding: 12px 16px 14px 46px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-subtle);
+  display: flex; flex-direction: column; gap: 12px;
+}
+
+/* Minimal Semantic Tags */
+.tag {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12px; font-weight: 500;
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--surface-hover); color: var(--text-soft);
+}
+.tag.live { background: var(--red-soft); color: var(--red); font-weight: 600; }
+.tag.ok { background: var(--green-soft); color: var(--green); }
+.tag.warn { background: var(--amber-soft); color: var(--amber); }
+.tag.accent { background: var(--primary-soft); color: var(--primary); }
+.pulse {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--red);
+  animation: pulse 1.5s infinite;
+}
+@keyframes pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(196, 43, 28, 0.45); }
+  50% { box-shadow: 0 0 0 5px rgba(196, 43, 28, 0); }
+}
+
+/* Progress bar */
+.bar { height: 3px; border-radius: 999px; background: var(--border); overflow: hidden; width: 100%; }
+.bar > i { display: block; height: 100%; background: var(--primary); transition: width 320ms var(--ease-in-out); }
+.bar.ok > i { background: var(--green); }
+.bar.err > i { background: var(--red); }
+
+/* Live Strip (Single purposeful focal element on Home) */
+.live-strip {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 16px 20px; border-radius: var(--radius-md);
+  background: var(--surface); border: 1px solid var(--stroke-hairline);
+}
+
+/* Course Grid (Airy, quiet, zero rainbow clutter) */
+.course-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.course-tile {
+  padding: 14px 16px; border-radius: var(--radius-md);
+  background: var(--surface); border: 1px solid var(--stroke-hairline);
+  cursor: pointer; display: flex; flex-direction: column; gap: 8px;
+  transition: background 120ms ease, border-color 120ms ease, transform 140ms var(--ease-in-out);
+}
+.course-tile:hover { background: var(--surface-solid); border-color: var(--border-strong); transform: translateY(-1px); }
+.course-name { font-size: 14.5px; font-weight: 600; color: var(--text); }
+.course-meta { font-size: 12.5px; color: var(--text-muted); display: flex; justify-content: space-between; }
+
+/* Clean High-Density Data Table */
+.table-box {
+  background: var(--surface); border: 1px solid var(--stroke-hairline);
+  border-radius: var(--radius-md); overflow: hidden;
+}
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th {
+  text-align: left; font-size: 12px; font-weight: 600; color: var(--text-muted);
+  padding: 9px 14px; border-bottom: 1px solid var(--border);
+}
+td { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+tr:last-child td { border-bottom: none; }
+tbody tr:hover td { background: var(--surface-hover); }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* Classroom Split Player + Slide */
+.classroom-stage { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; }
+.player {
+  border-radius: var(--radius-md); overflow: hidden;
+  background: #14171d; color: #f3f4f6;
+  display: flex; flex-direction: column; justify-content: space-between;
+  min-height: 300px;
+}
+.player-top { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; font-size: 12px; }
+.player-mid { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; }
+.play-btn {
+  width: 50px; height: 50px; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.22);
+  background: rgba(255,255,255,0.12); backdrop-filter: blur(10px);
+  color: #fff; font-size: 16px; display: grid; place-items: center; cursor: pointer;
+  transition: transform 140ms var(--ease-in-out), background 120ms ease;
+}
+.play-btn:hover { transform: scale(1.06); background: var(--primary); border-color: transparent; }
+.player-foot { padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+.scrubber {
+  width: 100%; accent-color: var(--primary); cursor: pointer; height: 4px;
+}
+
+.slides {
+  border-radius: var(--radius-md); background: var(--surface-solid);
+  border: 1px solid var(--stroke-hairline);
+  display: flex; flex-direction: column; justify-content: space-between;
+  min-height: 300px; overflow: hidden;
+}
+.slide-canvas {
+  flex: 1; padding: 24px 22px; display: flex; flex-direction: column; justify-content: center; gap: 10px;
+}
+.slide-bar {
+  padding: 10px 14px; border-top: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+
+/* Reader */
+.reader {
+  background: var(--surface); border: 1px solid var(--stroke-hairline);
+  border-radius: var(--radius-md); padding: 24px 28px;
+  line-height: 1.78;
+}
+.reader h3 { margin: 18px 0 8px; font-size: 16px; }
+.reader h3:first-child { margin-top: 0; }
+.reader p { margin: 0 0 12px; color: var(--text-soft); }
+.reader pre {
+  margin: 12px 0; padding: 12px 14px; border-radius: var(--radius-sm);
+  background: var(--surface-subtle); border: 1px solid var(--border);
+  font-family: var(--font-mono); font-size: 12.5px; overflow-x: auto;
+}
+
+/* ============================================================================
+ * Spatially Continuous Overlays: Flyout, Dialog, Command Palette, Onboarding
+ * ========================================================================== */
+.flyout {
+  position: absolute; top: 44px; right: 146px; z-index: 50;
+  width: 210px; padding: 5px;
+  border-radius: var(--radius-md);
+  background: var(--acrylic); backdrop-filter: blur(30px) saturate(150%);
+  box-shadow: var(--shadow-flyout);
+  transform-origin: top right;
+  opacity: 0; transform: scale(0.94) translateY(-6px);
+  pointer-events: none;
+  transition: opacity 150ms ease, transform 180ms var(--ease-in-out);
+}
+.flyout.open { opacity: 1; transform: scale(1) translateY(0); pointer-events: auto; }
+.flyout-item {
+  width: 100%; border: none; background: transparent; color: var(--text);
+  padding: 7px 10px; border-radius: var(--radius-xs);
+  display: flex; align-items: center; justify-content: space-between;
+  font: inherit; font-size: 13px; cursor: pointer; text-align: left;
+}
+.flyout-item:hover { background: var(--surface-hover); }
+.flyout-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+
+.modal-bg {
+  position: absolute; inset: 0; z-index: 60;
+  background: var(--backdrop);
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+  opacity: 0; pointer-events: none;
+  transition: opacity 160ms ease;
+}
+.modal-bg.open { opacity: 1; pointer-events: auto; }
+.dialog {
+  width: min(440px, 100%);
+  border-radius: var(--radius-lg);
+  background: var(--acrylic); backdrop-filter: blur(34px) saturate(160%);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+  transform: scale(0.96) translateY(8px);
+  transition: transform 200ms var(--ease-in-out);
+}
+.modal-bg.open .dialog { transform: scale(1) translateY(0); }
+.dialog-body { padding: 22px 24px 18px; }
+.dialog-title { margin: 0 0 8px; font-size: 17px; font-weight: 600; }
+.dialog-desc { margin: 0 0 16px; font-size: 13.5px; color: var(--text-soft); }
+.dialog-foot {
+  padding: 12px 24px; background: var(--surface-subtle);
+  border-top: 1px solid var(--border);
+  display: flex; justify-content: flex-end; gap: 8px;
+}
+
+/* Command Palette anchored to top center search bar */
+.cmd-bg { align-items: flex-start; padding-top: 52px; }
+.cmd-box {
+  width: min(540px, 100%);
+  border-radius: var(--radius-lg);
+  background: var(--acrylic); backdrop-filter: blur(36px) saturate(165%);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+  transform: scale(0.97) translateY(-10px);
+  transition: transform 190ms var(--ease-in-out);
+}
+.modal-bg.open .cmd-box { transform: scale(1) translateY(0); }
+.cmd-top { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.cmd-in { flex: 1; border: none; background: transparent; color: var(--text); font: inherit; font-size: 14px; outline: none; }
+.cmd-list { max-height: 320px; overflow-y: auto; padding: 6px; }
+.cmd-row {
+  width: 100%; border: none; background: transparent; color: var(--text);
+  padding: 9px 12px; border-radius: var(--radius-sm);
+  display: flex; align-items: center; justify-content: space-between;
+  font: inherit; font-size: 13px; cursor: pointer; text-align: left;
+}
+.cmd-row:hover, .cmd-row.sel { background: var(--primary-soft); color: var(--primary); }
+.cmd-row small { color: var(--text-muted); font-size: 12px; }
+
+/* ============================================================================
+ * Crafted First-Run Onboarding (Serene Windows 11 OOBE Moment)
+ * ========================================================================== */
+.oobe {
+  position: absolute; inset: var(--titlebar-h) 0 0 0; z-index: 55;
+  background: var(--mica-bg);
+  display: flex; align-items: center; justify-content: center; padding: 32px;
+  opacity: 0; pointer-events: none; transform: scale(1.015);
+  transition: opacity 260ms var(--ease-in-out), transform 280ms var(--ease-in-out);
+}
+.oobe.open { opacity: 1; pointer-events: auto; transform: scale(1); }
+.oobe-stage {
+  width: min(520px, 100%);
+  padding: 36px 38px 30px;
+  border-radius: 14px;
+  background: var(--surface-solid);
+  border: 1px solid var(--stroke-hairline);
+  box-shadow: var(--shadow-dialog);
+  display: flex; flex-direction: column; gap: 22px;
+  position: relative; overflow: hidden;
+}
+.oobe-glow {
+  position: absolute; top: -90px; right: -80px; width: 240px; height: 240px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--primary-soft) 0%, transparent 70%);
+  pointer-events: none;
+}
+.oobe-dots { display: flex; gap: 6px; }
+.oobe-dots i {
+  height: 4px; width: 16px; border-radius: 999px; background: var(--border);
+  transition: width 240ms var(--ease-in-out), background 200ms ease;
+}
+.oobe-dots i.active { width: 32px; background: var(--primary); }
+.oobe-dots i.done { background: var(--primary); opacity: 0.45; }
+.oobe-title { margin: 0; font-family: var(--font-display); font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
+.oobe-copy { margin: 6px 0 0; font-size: 14px; color: var(--text-soft); }
+.oobe-choice {
+  padding: 13px 16px; border-radius: var(--radius-md);
+  border: 1px solid var(--border); background: var(--surface-subtle);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  cursor: pointer; transition: border-color 140ms ease, background 140ms ease;
+}
+.oobe-choice.selected { border-color: var(--primary); background: var(--primary-soft); }
+.oobe-foot { display: flex; align-items: center; justify-content: space-between; padding-top: 6px; }
+
+/* Celebratory Toast (Bottom-Right, clean & restrained) */
+.toasts {
+  position: absolute; right: 20px; bottom: 20px; z-index: 80;
+  display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  padding: 10px 14px; border-radius: var(--radius-md);
+  background: var(--acrylic); backdrop-filter: blur(28px) saturate(160%);
+  box-shadow: var(--shadow-flyout);
+  font-size: 13px; display: flex; align-items: center; gap: 10px;
+  animation: toast-in 200ms var(--ease-in-out);
+}
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.toast-undo {
+  border: none; background: transparent; color: var(--primary);
+  font: inherit; font-weight: 600; cursor: pointer; padding: 0 4px;
+}
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.25); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(128, 128, 128, 0.42); }
+
+@media (max-width: 960px) {
+  .course-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .classroom-stage { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+
+<!-- Prototype Controls (Outside Application Window) -->
+<div class="proto-strip">
+  <span class="proto-label">原型预览</span>
+  <button class="p-btn" id="p-theme">深 / 浅色</button>
+  <button class="swatch active" data-accent="blue" style="background:#005fb8" title="默认蓝"></button>
+  <button class="swatch" data-accent="teal" style="background:#007878" title="青色"></button>
+  <button class="swatch" data-accent="iris" style="background:#5b4bc4" title="靛紫"></button>
+  <button class="swatch" data-accent="emerald" style="background:#107c41" title="翠绿"></button>
+  <span class="proto-sep"></span>
+  <button class="p-btn" id="p-oobe">首次引导 (Onboarding)</button>
+  <button class="p-btn" id="p-update">新版本提示</button>
+  <button class="p-btn" id="p-auth">短信验证弹窗</button>
+  <button class="p-btn" id="p-cmd">搜索 Ctrl+K</button>
+  <button class="p-btn" id="p-full" style="margin-left:auto">沉浸全屏</button>
+</div>
+
+<!-- Windows 11 Fluent 2 Application Window -->
+<div class="win">
+  <header class="titlebar">
+    <div class="tb-left">
+      <button class="icon-btn" id="btn-back" title="返回" disabled>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>
+      </button>
+      <button class="icon-btn" id="btn-nav-toggle" title="折叠导航栏">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
+      </button>
+      <div class="tb-brand">
+        <div class="app-mark">
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-9zm3 2v5h1.6V8.6h2.7V7.2H6.6V6.8h3.3V5.5H5z"/></svg>
+        </div>
+        <span class="tb-title">FuckClassroom</span>
+      </div>
+    </div>
+
+    <button class="tb-search" id="btn-cmd" type="button">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.8"/><path d="M10.8 10.8L14 14" stroke-linecap="round"/></svg>
+      <span>搜索课程、笔记或功能</span>
+      <span class="kbd">Ctrl K</span>
+    </button>
+
+    <div class="tb-right">
+      <button class="tb-activity" id="btn-activity" style="display:none" onclick="navigate('tasks')">
+        <span class="spin-ring"></span>
+        <span id="activity-label">1 个任务</span>
+      </button>
+      <button class="icon-btn" id="btn-theme" title="切换外观">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 9.8A5.5 5.5 0 1 1 6.2 2.5a4.5 4.5 0 0 0 7.3 7.3z"/></svg>
+      </button>
+      <button class="icon-btn" id="btn-more" title="更多">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.15"/><circle cx="8" cy="8" r="1.15"/><circle cx="12.5" cy="8" r="1.15"/></svg>
+      </button>
+      <div class="captions">
+        <button class="cap-btn" title="最小化" onclick="toast('已最小化到托盘')">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.1"/></svg>
+        </button>
+        <button class="cap-btn" title="最大化" onclick="toggleFullscreen()">
+          <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+        </button>
+        <button class="cap-btn close" title="关闭" onclick="toast('已留在后台运行')">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.8 1.8l6.4 6.4M8.2 1.8l-6.4 6.4" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Origin-Anchored Acrylic Flyout -->
+  <div class="flyout" id="flyout" role="menu">
+    <button class="flyout-item" onclick="toggleUpdateBar(); closeFlyout()"><span>检查更新</span><small style="color:var(--primary)">v0.3.1</small></button>
+    <button class="flyout-item" onclick="toast('正在重新加载后台服务'); closeFlyout()"><span>重载后台</span></button>
+    <div class="flyout-sep"></div>
+    <button class="flyout-item" onclick="toast('已打开数据文件夹'); closeFlyout()"><span>打开数据目录</span></button>
+    <button class="flyout-item" onclick="openOobe(); closeFlyout()"><span>重新运行首次引导</span></button>
+  </div>
+
+  <!-- Shell Body -->
+  <div class="body-split">
+    <aside class="nav" id="nav">
+      <div class="nav-indicator" id="nav-indicator"></div>
+      <div class="nav-scroll" id="nav-scroll">
+        <div id="nav-items"></div>
+      </div>
+      <div class="nav-footer" id="nav-footer"></div>
+    </aside>
+
+    <main class="canvas">
+      <div class="bars" id="bars"></div>
+      <div class="scroll" id="scroll">
+        <div class="page" id="page"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Crafted 3-Step First-Run Onboarding -->
+  <div class="oobe" id="oobe">
+    <div class="oobe-stage" id="oobe-stage"></div>
+  </div>
+
+  <!-- SMS Verification Dialog -->
+  <div class="modal-bg" id="auth-modal">
+    <div class="dialog" role="dialog" aria-modal="true">
+      <div class="dialog-body">
+        <h3 class="dialog-title">输入短信验证码</h3>
+        <p class="dialog-desc">教务登录已过期，验证后将继续当前选课任务。</p>
+        <div style="display:flex;gap:8px">
+          <input class="input mono" id="sms-code" value="482916" placeholder="6 位验证码" style="flex:1;letter-spacing:0.16em" />
+          <button class="btn" id="btn-resend" onclick="resendSms()">重新发送</button>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn" onclick="closeModal('auth-modal')">取消</button>
+        <button class="btn primary" onclick="closeModal('auth-modal'); toast('验证成功，已恢复登录', true)">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Dialog -->
+  <div class="modal-bg" id="confirm-modal">
+    <div class="dialog" role="dialog" aria-modal="true">
+      <div class="dialog-body">
+        <h3 class="dialog-title" id="c-title"></h3>
+        <p class="dialog-desc" id="c-desc"></p>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn" onclick="closeModal('confirm-modal')">取消</button>
+        <button class="btn primary" id="c-ok">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Command Palette (Ctrl+K) -->
+  <div class="modal-bg cmd-bg" id="cmd-modal">
+    <div class="cmd-box" role="dialog">
+      <div class="cmd-top">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.8"/><path d="M10.8 10.8L14 14" stroke-linecap="round"/></svg>
+        <input class="cmd-in" id="cmd-in" placeholder="搜索课程、笔记或功能…" autocomplete="off" />
+        <span class="kbd">ESC</span>
+      </div>
+      <div class="cmd-list" id="cmd-list"></div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+</div>
+
+<script>
+/* ============================================================================
+ * Live Interactive State (Real product feedback, real progress ticks)
+ * ========================================================================== */
+const state = {
+  route: 'home',
+  dir: 'forward',
+  history: [],
+  navCompact: false,
+  devMode: false,
+  updateBar: false,
+  migrationVisible: true,
+
+  // Onboarding
+  oobeStep: 0,
+  oobePicks: { classroom: true, selection: true, attendance: true },
+  oobeAccount: '2300310421',
+
+  // Sub-views
+  pluginTab: 'installed',
+  taskTab: 'all',
+  expandedTasks: {},
+  expandedSettings: { extract: false, selection: false, advanced: false },
+  classroomTab: 'courses',
+  courseId: 'os',
+  isPlaying: false,
+  playSec: 1868, // 31:08
+  speed: '1.25x',
+  slideIdx: 0,
+  noteTab: 'summary',
+  asrTab: 'all',
+  attTab: 'password',
+  autoScan: true,
+  csTab: 'catalog',
+  csQuery: '',
+  csTargetOnly: false,
+  csMoreFilter: false,
+  csCampus: '全部校区',
+  labTab: 'browse',
+  aiStyle: 'exam',
+  aiGenerating: false,
+  settings: {
+    stayInTray: true,
+    autoSummary: true,
+    autoOpenNote: true,
+    asrModel: 'small',
+    ocrEngine: 'rapidocr',
+    hy2: true,
+  },
+};
+
+const SLIDES = [
+  { num: 14, title: 'Clock 页面置换算法', bullets: ['仅需 1 位引用位 R，指针循环扫描页表', '遇到 R = 0 直接淘汰，遇到 R = 1 置 0 后继续', '改进型 Clock 结合修改位 M，优先保留已修改页'] },
+  { num: 15, title: 'Belady 异常与栈算法', bullets: ['FIFO 增加物理块数后缺页率反而可能上升', 'LRU 与 OPT 均满足包含性，不会出现 Belady 异常', '常见考点：给访问序列手算缺页次数'] },
+  { num: 16, title: '工作集与抖动防治', bullets: ['工作集 W(t, Δ) 表示最近 Δ 次访问的页面集合', '驻留集小于工作集时发生频繁换页（抖动）', '通过挂起部分进程或局部置换策略缓解'] },
+];
+
+const COURSES = [
+  { id: 'os', name: '操作系统原理', teacher: '陈志强', count: 24, live: true, liveLesson: '第 14 讲 · 虚拟内存', hasNote: true },
+  { id: 'net', name: '计算机网络', teacher: '林雅婷', count: 22, live: false, hasNote: true },
+  { id: 'db', name: '数据库系统概论', teacher: '周明远', count: 18, live: false, hasNote: true },
+  { id: 'comp', name: '编译原理', teacher: '黄建华', count: 16, live: false, hasNote: false },
+  { id: 'ml', name: '机器学习基础', teacher: '吴思远', count: 14, live: false, hasNote: true },
+  { id: 'se', name: '软件工程导论', teacher: '赵静怡', count: 12, live: false, hasNote: false },
+];
+
+const PLUGINS = [
+  { id: 'classroom', name: '课程与回放', ver: '0.3.0', enabled: true, desc: '看直播、回放与课件' },
+  { id: 'processing', name: '笔记阅读', ver: '0.3.0', enabled: true, desc: '查看转写、OCR 与总结' },
+  { id: 'transcription', name: '语音转写', ver: '0.3.0', enabled: true, desc: '本地离线转写课堂语音' },
+  { id: 'ocr', name: '课件识别', ver: '0.3.0', enabled: true, desc: '提取图片型 PPT 文字' },
+  { id: 'ai_summary', name: 'AI 总结', ver: '0.3.0', enabled: true, desc: '自动整理重点与考点' },
+  { id: 'attendance', name: '课堂签到', ver: '0.3.0', enabled: true, desc: '自动识别直播签到码' },
+  { id: 'course_selection', name: '本科选课', ver: '0.3.0', enabled: true, desc: '查全校开课、选退与候补' },
+  { id: 'lab_selection', name: '实验选课', ver: '0.3.0', enabled: true, desc: '实验分组与满员候补' },
+];
+
+const TASKS = [
+  { id: 't1', title: '操作系统原理 · 第 14 讲 笔记提取', status: 'running', progress: 64, detail: '正在转写语音', time: '刚刚', log: '22:08:11 已获取课堂音频\n22:08:14 正在分段识别语音（64%）' },
+  { id: 't2', title: '人机交互设计 · 空位候补', status: 'running', progress: 45, detail: '60/60 满员，持续监测中', time: '12 分钟前', log: '21:58:02 已开始空位监测\n22:09:40 第 19 次查询：暂无空位' },
+  { id: 't3', title: '计算机网络 · 第 11 讲 AI 总结', status: 'done', progress: 100, detail: '已完成，共 3,420 字', time: '1 小时前', log: '21:14:02 读取合并文本\n21:14:19 总结已保存' },
+];
+
+const CATALOG = [
+  { code: 'CS4011-01', name: '人机交互设计', teacher: '沈墨林', campus: '花江', time: '周三 3–4 节', enrolled: 60, max: 60, picked: false, queued: true, target: true },
+  { code: 'CS3042-02', name: '分布式系统实践', teacher: '陆川', campus: '花江', time: '周二 5–6 节', enrolled: 41, max: 45, picked: false, queued: false, target: true },
+  { code: 'GE1088-04', name: '电影艺术赏析', teacher: '许清欢', campus: '花江', time: '周四 9–10 节', enrolled: 118, max: 120, picked: false, queued: false, target: false },
+  { code: 'AI3015-01', name: '大模型应用开发', teacher: '吴思远', campus: '金鸡岭', time: '周一 7–8 节', enrolled: 50, max: 50, picked: false, queued: false, target: true },
+  { code: 'CS3055-01', name: '信息安全数学基础', teacher: '何明哲', campus: '花江', time: '周五 1–2 节', enrolled: 32, max: 60, picked: true, queued: false, target: false },
+];
+
+const LABS = [
+  { id: 'l1', name: '操作系统 · 实验三 内存管理', time: '第 12 周 周四 14:30', room: '慧谷 2-304', left: 5, max: 40, picked: false, queued: false },
+  { id: 'l2', name: '计算机网络 · 实验四 路由协议', time: '第 13 周 周二 19:00', room: '实验楼 C402', left: 0, max: 36, picked: false, queued: true },
+];
+
+const ICONS = {
+  home: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"><path d="M2.5 7.2L8 2.5l5.5 4.7V13.5h-3.8V9.8H6.3v3.7H2.5V7.2z"/></svg>',
+  tasks: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M2.5 4.5h11M2.5 8h7.5M2.5 11.5h5"/><circle cx="12.2" cy="11.2" r="2.1"/></svg>',
+  plugins: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><rect x="2.5" y="2.5" width="4.8" height="4.8" rx="1.1"/><rect x="8.7" y="2.5" width="4.8" height="4.8" rx="1.1"/><rect x="2.5" y="8.7" width="4.8" height="4.8" rx="1.1"/><rect x="8.7" y="8.7" width="4.8" height="4.8" rx="1.1"/></svg>',
+  accounts: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><circle cx="8" cy="5.5" r="2.6"/><path d="M3.2 13.5c.8-2.3 2.5-3.4 4.8-3.4s4 1.1 4.8 3.4" stroke-linecap="round"/></svg>',
+  settings: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1" stroke-linecap="round"/></svg>',
+  classroom: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><rect x="2" y="3" width="12" height="8.5" rx="1.5"/><path d="M6.8 5.6l3 1.7-3 1.7V5.6z" fill="currentColor" stroke="none"/><path d="M5.5 13.5h5" stroke-linecap="round"/></svg>',
+  processing: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M4 2.5h5.5L12.5 5.5v8H4v-11z"/><path d="M6 8h4M6 10.5h3"/></svg>',
+  transcription: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="6" y="2.2" width="4" height="6.8" rx="2"/><path d="M3.8 7.5a4.2 4.2 0 0 0 8.4 0M8 11.7v2.1M5.8 13.8h4.4"/></svg>',
+  ocr: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M2.5 5.2V3.5a1 1 0 0 1 1-1h1.7M10.8 2.5h1.7a1 1 0 0 1 1 1v1.7M13.5 10.8v1.7a1 1 0 0 1-1 1h-1.7M5.2 13.5H3.5a1 1 0 0 1-1-1v-1.7"/><path d="M5 8h6"/></svg>',
+  ai_summary: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"><path d="M8 2.2l1.4 4.1 4.1 1.7-4.1 1.4L8 13.8l-1.4-4.4-4.1-1.4 4.1-1.7L8 2.2z"/></svg>',
+  attendance: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><rect x="2.5" y="2.5" width="4" height="4" rx=".8"/><rect x="9.5" y="2.5" width="4" height="4" rx=".8"/><rect x="2.5" y="9.5" width="4" height="4" rx=".8"/><path d="M9.5 9.5h2v2h-2zM12 12h1.5v1.5H12z"/></svg>',
+  course_selection: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="2.2" y="3" width="11.6" height="10.5" rx="1.5"/><path d="M2.2 6.5h11.6M5.5 9.8l1.6 1.5 3.3-3.2"/></svg>',
+  lab_selection: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h4M7 2.5v3.8L3.4 12.2a1 1 0 0 0 .9 1.5h7.4a1 1 0 0 0 .9-1.5L9 6.3V2.5"/></svg>',
+  dev: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></svg>',
+  chev: '<svg class="chev" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>',
+};
+
+/* ============================================================================
+ * Navigation & Spatially Continuous Indicators
+ * ========================================================================== */
+function navigate(route, push = true) {
+  if (push && state.route !== route) {
+    state.history.push(state.route);
+    state.dir = 'forward';
+  }
+  state.route = route;
+  renderAll(true);
+}
+
+function goBack() {
+  if (!state.history.length) return;
+  state.dir = 'back';
+  navigate(state.history.pop(), false);
+}
+
+function renderNav() {
+  const running = TASKS.filter(t => t.status === 'running').length;
+  const actBtn = document.getElementById('btn-activity');
+  if (running > 0) {
+    actBtn.style.display = 'inline-flex';
+    document.getElementById('activity-label').textContent = `${running} 个任务`;
+  } else {
+    actBtn.style.display = 'none';
+  }
+
+  const item = (route, icon, label, right = '') => `
+    <button class="nav-item ${state.route === route ? 'active' : ''}" data-route="${route}" onclick="navigate('${route}')" title="${label}">
+      <span class="nav-ico">${ICONS[icon]}</span>
+      <span class="nav-lbl">${label}</span>
+      ${right}
+    </button>
+  `;
+
+  let mainHtml = '';
+  mainHtml += item('home', 'home', '主页');
+  mainHtml += item('tasks', 'tasks', '任务', running ? `<span class="nav-count">${running}</span>` : '');
+  mainHtml += item('plugins', 'plugins', '插件');
+  mainHtml += item('accounts', 'accounts', '账户');
+  mainHtml += '<div class="nav-sep"></div>';
+
+  PLUGINS.filter(p => p.enabled).forEach(p => {
+    const right = p.id === 'classroom' ? '<span class="nav-dot" title="直播中"></span>' : '';
+    mainHtml += item(`plugin/${p.id}`, p.id, p.name, right);
+  });
+
+  if (state.devMode) {
+    mainHtml += '<div class="nav-sep"></div>';
+    mainHtml += item('diagnostics', 'dev', '诊断');
+  }
+
+  document.getElementById('nav-items').innerHTML = mainHtml;
+  document.getElementById('nav-footer').innerHTML = item('settings', 'settings', '设置');
+  document.getElementById('btn-back').disabled = state.history.length === 0;
+
+  requestAnimationFrame(positionNavIndicator);
+}
+
+function positionNavIndicator() {
+  const ind = document.getElementById('nav-indicator');
+  const navEl = document.getElementById('nav');
+  const active = navEl.querySelector('.nav-item.active');
+  if (!active) { ind.style.opacity = '0'; return; }
+  const navRect = navEl.getBoundingClientRect();
+  const actRect = active.getBoundingClientRect();
+  const y = actRect.top - navRect.top + (actRect.height - 16) / 2;
+  ind.style.opacity = '1';
+  ind.style.transform = `translateY(${y}px)`;
+}
+
+function positionTabLine() {
+  const tabs = document.querySelector('.tabs');
+  if (!tabs) return;
+  let line = tabs.querySelector('.tab-line');
+  const active = tabs.querySelector('.tab.active');
+  if (!active) return;
+  if (!line) { line = document.createElement('span'); line.className = 'tab-line'; tabs.appendChild(line); }
+  const w = Math.max(18, active.offsetWidth - 20);
+  const x = active.offsetLeft + (active.offsetWidth - w) / 2;
+  line.style.width = `${w}px`;
+  line.style.transform = `translateX(${x}px)`;
+}
+
+function renderBars() {
+  const bars = document.getElementById('bars');
+  let html = '';
+  if (state.updateBar) {
+    const busy = TASKS.some(t => t.status === 'running');
+    html += `
+      <div class="infobar info">
+        <span class="infobar-dot"></span>
+        <span class="infobar-text">${busy ? '新版本 v0.3.1 已就绪，将在当前任务结束后更新。' : '新版本 v0.3.1 已下载，重启后生效。'}</span>
+        <div class="infobar-actions">
+          <button class="btn sm primary" onclick="toggleUpdateBar(); toast('已安排更新')">${busy ? '空闲时更新' : '立即重启'}</button>
+          <button class="btn sm subtle" onclick="toggleUpdateBar()">稍后</button>
+        </div>
+      </div>
+    `;
+  }
+  bars.innerHTML = html;
+}
+
+/* ============================================================================
+ * Page Views (Clean, Breathable, Human Language, Zero Jargon)
+ * ========================================================================== */
+function renderPage(animate = false) {
+  const el = document.getElementById('page');
+  const r = state.route;
+  if (r === 'home') el.innerHTML = viewHome();
+  else if (r === 'tasks') el.innerHTML = viewTasks();
+  else if (r === 'plugins') el.innerHTML = viewPlugins();
+  else if (r === 'accounts') el.innerHTML = viewAccounts();
+  else if (r === 'settings') el.innerHTML = viewSettings();
+  else if (r === 'diagnostics') el.innerHTML = viewDiagnostics();
+  else if (r === 'plugin/classroom') el.innerHTML = viewClassroom();
+  else if (r === 'plugin/processing') el.innerHTML = viewProcessing();
+  else if (r === 'plugin/transcription') el.innerHTML = viewTranscription();
+  else if (r === 'plugin/ocr') el.innerHTML = viewOcr();
+  else if (r === 'plugin/ai_summary') el.innerHTML = viewAiSummary();
+  else if (r === 'plugin/attendance') el.innerHTML = viewAttendance();
+  else if (r === 'plugin/course_selection') el.innerHTML = viewCourseSelection();
+  else if (r === 'plugin/lab_selection') el.innerHTML = viewLabSelection();
+
+  if (animate) {
+    el.classList.remove('enter-forward', 'enter-back');
+    void el.offsetWidth;
+    el.classList.add(state.dir === 'back' ? 'enter-back' : 'enter-forward');
+    document.getElementById('scroll').scrollTop = 0;
+  }
+  requestAnimationFrame(positionTabLine);
+}
+
+/* 1. Home */
+function viewHome() {
+  const live = COURSES.find(c => c.live);
+  const activeTasks = TASKS.filter(t => t.status === 'running');
+  return `
+    <div class="page-head">
+      <h1 class="page-title">主页</h1>
+      <div class="actions">
+        <button class="btn" onclick="openCourse('os','downloads')">本地文件</button>
+        <button class="btn primary" onclick="navigate('plugin/classroom')">全部课程</button>
+      </div>
+    </div>
+
+    ${state.migrationVisible ? `
+      <div class="infobar info">
+        <span class="infobar-dot"></span>
+        <span class="infobar-text">发现旧版课程笔记与设置，是否导入？</span>
+        <div class="infobar-actions">
+          <button class="btn sm primary" onclick="state.migrationVisible=false; renderPage(); toast('旧版数据已导入', true)">导入</button>
+          <button class="btn sm subtle" onclick="state.migrationVisible=false; renderPage()">暂不</button>
+        </div>
+      </div>
+    ` : ''}
+
+    ${live ? `
+      <section class="live-strip">
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="tag live"><i class="pulse"></i> 直播中</span>
+            <strong style="font-size:16px">${live.name}</strong>
+          </div>
+          <span style="font-size:13px;color:var(--text-soft)">${live.liveLesson} · ${live.teacher}</span>
+        </div>
+        <button class="btn primary" onclick="openCourse('${live.id}','detail')">进入课堂</button>
+      </section>
+    ` : ''}
+
+    <section class="sec">
+      <div class="sec-head">
+        <h2 class="sec-title">本学期课程</h2>
+        <button class="btn sm subtle" onclick="navigate('plugin/classroom')">查看全部</button>
+      </div>
+      <div class="course-grid">
+        ${COURSES.map(c => `
+          <div class="course-tile" onclick="openCourse('${c.id}','detail')">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span class="course-name">${c.name}</span>
+              ${c.live ? '<span class="pulse" title="直播中"></span>' : ''}
+            </div>
+            <div class="course-meta">
+              <span>${c.teacher}</span>
+              <span class="num">${c.count} 讲</span>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </section>
+
+    ${activeTasks.length ? `
+      <section class="sec">
+        <div class="sec-head">
+          <h2 class="sec-title">正在进行</h2>
+          <button class="btn sm subtle" onclick="navigate('tasks')">全部任务</button>
+        </div>
+        <div class="list-group">
+          ${activeTasks.map(t => `
+            <div class="list-row clickable" onclick="navigate('tasks')">
+              <div class="row-main">
+                <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:6px">
+                  <span class="row-title">${t.title}</span>
+                  <span class="num" style="font-size:12.5px;color:var(--text-soft)">${t.progress}%</span>
+                </div>
+                <div class="bar"><i style="width:${t.progress}%"></i></div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </section>
+    ` : ''}
+  `;
+}
+
+/* 2. Tasks (Logs hidden behind on-demand disclosure) */
+function viewTasks() {
+  const list = state.taskTab === 'all' ? TASKS : TASKS.filter(t => t.status === state.taskTab);
+  return `
+    <div class="page-head">
+      <h1 class="page-title">任务</h1>
+      <div class="actions">
+        <button class="btn" onclick="startLiveTask()">新建转写测试</button>
+      </div>
+    </div>
+    <div class="tabs">
+      ${[['all','全部'],['running','进行中'],['done','已完成']].map(([k,l]) => `
+        <button class="tab ${state.taskTab===k?'active':''}" onclick="state.taskTab='${k}';renderPage()">${l}</button>
+      `).join('')}
+    </div>
+    <div class="list-group">
+      ${list.length ? list.map(t => {
+        const open = !!state.expandedTasks[t.id];
+        return `
+          <div class="expander-wrap ${open ? 'open' : ''}">
+            <div class="expander-head" onclick="state.expandedTasks['${t.id}']=!state.expandedTasks['${t.id}'];renderPage()">
+              ${ICONS.chev}
+              <div class="row-main">
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span class="row-title">${t.title}</span>
+                  <span class="tag ${t.status==='done'?'ok':t.status==='running'?'accent':'warn'}">${t.status==='done'?'已完成':t.status==='running'?t.progress+'%':'已取消'}</span>
+                </div>
+                <div class="row-sub">${t.detail} · ${t.time}</div>
+              </div>
+              <div class="row-right" onclick="event.stopPropagation()">
+                ${t.status==='done' ? `<button class="btn sm primary" onclick="navigate('plugin/processing')">查看笔记</button>` : ''}
+                ${t.status==='running' ? `<button class="btn sm danger" onclick="cancelTask('${t.id}')">取消</button>` : ''}
+              </div>
+            </div>
+            <div class="expander-body"><div class="expander-inner"><div class="expander-content">
+              ${t.status==='running' ? `<div class="bar"><i style="width:${t.progress}%"></i></div>` : ''}
+              <pre class="mono" style="margin:0;color:var(--text-soft);white-space:pre-wrap">${t.log}</pre>
+              <div><button class="btn sm" onclick="copyText(this, '${t.id}')">复制日志</button></div>
+            </div></div></div>
+          </div>
+        `;
+      }).join('') : `<div class="list-row"><span class="row-sub">暂无任务</span></div>`}
+    </div>
+  `;
+}
+
+/* 3. Plugins */
+function viewPlugins() {
+  return `
+    <div class="page-head">
+      <h1 class="page-title">插件</h1>
+      <div class="actions">
+        <button class="btn" onclick="toast('请选择本地插件压缩包')">从本地安装</button>
+        <button class="btn primary" onclick="toast('全部插件均为最新版')">检查更新</button>
+      </div>
+    </div>
+    <div class="tabs">
+      <button class="tab ${state.pluginTab==='installed'?'active':''}" onclick="state.pluginTab='installed';renderPage()">已安装</button>
+      <button class="tab ${state.pluginTab==='market'?'active':''}" onclick="state.pluginTab='market';renderPage()">探索</button>
+    </div>
+    ${state.pluginTab === 'installed' ? `
+      <div class="list-group">
+        ${PLUGINS.map(p => `
+          <div class="list-row">
+            <span class="nav-ico" style="color:var(--text-soft)">${ICONS[p.id]}</span>
+            <div class="row-main">
+              <div class="row-title">${p.name}</div>
+              <div class="row-sub">${p.desc}</div>
+            </div>
+            <div class="row-right">
+              <button class="btn sm subtle" onclick="navigate('plugin/${p.id}')">打开</button>
+              <button class="switch ${p.enabled?'on':''}" onclick="togglePlugin('${p.id}')" aria-label="${p.name}"></button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    ` : `
+      <div class="list-group">
+        <div class="list-row">
+          <div class="row-main"><div class="row-title">课表日历导出</div><div class="row-sub">把本学期课表导出为日历文件</div></div>
+          <div class="row-right"><button class="btn sm primary" onclick="toast('已开始安装「课表日历导出」')">安装</button></div>
+        </div>
+        <div class="list-row">
+          <div class="row-main"><div class="row-title">成绩单统计</div><div class="row-sub">计算学分与绩点变化</div></div>
+          <div class="row-right"><button class="btn sm primary" onclick="toast('已开始安装「成绩单统计」')">安装</button></div>
+        </div>
+      </div>
+    `}
+  `;
+}
+
+/* 4. Accounts */
+function viewAccounts() {
+  return `
+    <div class="page-head">
+      <h1 class="page-title">账户</h1>
+      <div class="actions">
+        <button class="btn danger" onclick="openConfirm('退出当前登录？','已保存的账号密码会保留，下次可自动登录。',()=>toast('已清除登录状态'))">清除登录状态</button>
+      </div>
+    </div>
+
+    <section class="sec">
+      <h2 class="sec-title">桂电统一账号</h2>
+      <div class="list-group">
+        <div class="list-row" style="flex-wrap:wrap">
+          <input class="input" value="${state.oobeAccount}" placeholder="学号" style="width:180px" />
+          <input class="input" type="password" value="••••••••••" placeholder="密码" style="width:200px" />
+          <span class="row-sub" style="flex:1">仅保存在本机</span>
+          <button class="btn primary" onclick="toast('账号已保存')">保存</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <h2 class="sec-title">登录状态</h2>
+      <div class="list-group">
+        ${[
+          { name: '课程录播', ok: true, sub: '已登录', target: 'plugin/classroom' },
+          { name: '本科教务', ok: true, sub: '已登录 · 校外加速可用', target: 'plugin/course_selection' },
+          { name: '课堂派', ok: false, sub: '未登录', target: 'plugin/attendance' },
+        ].map(a => `
+          <div class="list-row">
+            <div class="row-main">
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="row-title">${a.name}</span>
+                <span class="tag ${a.ok?'ok':'warn'}">${a.ok?'在线':'未登录'}</span>
+              </div>
+              <div class="row-sub">${a.sub}</div>
+            </div>
+            <div class="row-right">
+              <button class="btn sm subtle" onclick="navigate('${a.target}')">前往</button>
+              <button class="btn sm" onclick="openModal('auth-modal')">${a.ok?'重新验证':'登录'}</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </section>
+  `;
+}
+
+/* 5. Settings (Grouped WinUI 3 Expanders — Secondary options on demand!) */
+function viewSettings() {
+  const s = state.settings;
+  const exp = state.expandedSettings;
+  return `
+    <div class="page-head">
+      <h1 class="page-title">设置</h1>
+    </div>
+
+    <section class="sec">
+      <h2 class="sec-title">通用</h2>
+      <div class="list-group">
+        <div class="list-row">
+          <div class="row-main"><div class="row-title">外观</div><div class="row-sub">跟随浅色或深色主题</div></div>
+          <div class="row-right"><button class="btn sm" onclick="toggleTheme()">${document.documentElement.dataset.theme==='dark'?'深色':'浅色'}</button></div>
+        </div>
+        <div class="list-row">
+          <div class="row-main"><div class="row-title">关闭窗口时留在后台</div><div class="row-sub">继续运行转写和选课</div></div>
+          <div class="row-right"><button class="switch ${s.stayInTray?'on':''}" onclick="state.settings.stayInTray=!state.settings.stayInTray;renderPage()"></button></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <h2 class="sec-title">功能偏好</h2>
+      <div class="list-group">
+        <div class="expander-wrap ${exp.extract?'open':''}">
+          <div class="expander-head" onclick="state.expandedSettings.extract=!state.expandedSettings.extract;renderPage()">
+            ${ICONS.chev}
+            <div class="row-main"><div class="row-title">笔记提取与 AI 总结</div><div class="row-sub">语音模型、PPT 识别与自动总结</div></div>
+          </div>
+          <div class="expander-body"><div class="expander-inner"><div class="expander-content">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span>语音识别模型</span>
+              <select class="select" onchange="state.settings.asrModel=this.value;toast('已切换模型')">
+                ${['tiny','base','small','medium'].map(m=>`<option ${s.asrModel===m?'selected':''}>${m}</option>`).join('')}
+              </select>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span>PPT 识别方式</span>
+              <select class="select" onchange="state.settings.ocrEngine=this.value;toast('已保存识别设置')">
+                ${[['rapidocr','本地快速识别'],['tesseract','Tesseract'],['ai','视觉模型']].map(([v,l])=>`<option value="${v}" ${s.ocrEngine===v?'selected':''}>${l}</option>`).join('')}
+              </select>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span>提取完成后自动生成总结</span>
+              <button class="switch ${s.autoSummary?'on':''}" onclick="state.settings.autoSummary=!state.settings.autoSummary;renderPage()"></button>
+            </div>
+          </div></div></div>
+        </div>
+
+        <div class="expander-wrap ${exp.selection?'open':''}">
+          <div class="expander-head" onclick="state.expandedSettings.selection=!state.expandedSettings.selection;renderPage()">
+            ${ICONS.chev}
+            <div class="row-main"><div class="row-title">教务与选课</div><div class="row-sub">校外访问方式与目标课程</div></div>
+          </div>
+          <div class="expander-body"><div class="expander-inner"><div class="expander-content">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span>校外加速通道</span>
+              <button class="switch ${s.hy2?'on':''}" onclick="state.settings.hy2=!state.settings.hy2;renderPage()"></button>
+            </div>
+          </div></div></div>
+        </div>
+
+        <div class="expander-wrap ${exp.advanced?'open':''}">
+          <div class="expander-head" onclick="state.expandedSettings.advanced=!state.expandedSettings.advanced;renderPage()">
+            ${ICONS.chev}
+            <div class="row-main"><div class="row-title">存储与高级</div><div class="row-sub">清理缓存、开发者诊断与版本</div></div>
+          </div>
+          <div class="expander-body"><div class="expander-inner"><div class="expander-content">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span>清理业务缓存（42.6 MB）</span>
+              <button class="btn sm" onclick="openConfirm('清理缓存？','不会删除登录状态和已下载的课件。',()=>toast('已清理 42.6 MB 缓存'))">清理</button>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span>开发者诊断入口</span>
+              <button class="switch ${state.devMode?'on':''}" onclick="state.devMode=!state.devMode;renderNav();renderPage()"></button>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;color:var(--text-muted);font-size:12.5px">
+              <span>FuckClassroom 0.3.0</span>
+              <button class="btn sm subtle" onclick="toggleUpdateBar()">检查更新</button>
+            </div>
+          </div></div></div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+/* Diagnostics (Hidden unless Developer Mode is explicitly turned on) */
+function viewDiagnostics() {
+  return `
+    <div class="page-head"><h1 class="page-title">诊断</h1></div>
+    <div class="list-group">
+      <div class="list-row"><div class="row-main"><div class="row-title">事件流</div><div class="row-sub">Rust Event Hub · 正常（13 ms）</div></div><span class="tag ok">正常</span></div>
+      <div class="list-row"><div class="row-main"><div class="row-title">插件隔离</div><div class="row-sub">子 WebView 权限边界 · 56/56 拦截通过</div></div><span class="tag ok">正常</span></div>
+      <div class="list-row"><div class="row-main"><div class="row-title">媒体代理</div><div class="row-sub">HMAC Range 206 流式透传</div></div><span class="tag ok">正常</span></div>
+    </div>
+  `;
+}
+
+/* ============================================================================
+ * 8 Plugin Views (Native look & human language, zero sandbox clutter)
+ * ========================================================================== */
+function viewClassroom() {
+  const c = COURSES.find(x => x.id === state.courseId) || COURSES[0];
+  const slide = SLIDES[state.slideIdx];
+  const mm = String(Math.floor(state.playSec / 60)).padStart(2, '0');
+  const ss = String(state.playSec % 60).padStart(2, '0');
+  return `
+    <div class="page-head">
+      <h1 class="page-title">${state.classroomTab === 'detail' ? c.name : '课程与回放'}</h1>
+      <div class="actions">
+        ${state.classroomTab === 'detail' ? `
+          <button class="btn" onclick="toast('当前课件未发现签到码')">扫码签到</button>
+          <button class="btn primary" onclick="startExtractFromLesson('${c.name}')">提取笔记</button>
+        ` : `
+          <select class="select"><option>2026 秋季学期</option><option>全部学期</option></select>
+          <button class="btn" onclick="toast('已刷新课程列表')">刷新</button>
+        `}
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab ${state.classroomTab==='courses'?'active':''}" onclick="state.classroomTab='courses';renderPage()">课程</button>
+      <button class="tab ${state.classroomTab==='detail'?'active':''}" onclick="state.classroomTab='detail';renderPage()">课堂画面</button>
+      <button class="tab ${state.classroomTab==='downloads'?'active':''}" onclick="state.classroomTab='downloads';renderPage()">本地文件</button>
+    </div>
+
+    ${state.classroomTab === 'courses' ? `
+      <div class="course-grid">
+        ${COURSES.map(item => `
+          <div class="course-tile" onclick="openCourse('${item.id}','detail')">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span class="course-name">${item.name}</span>
+              ${item.live ? '<span class="tag live"><i class="pulse"></i> 直播</span>' : ''}
+            </div>
+            <div class="course-meta"><span>${item.teacher}</span><span class="num">${item.count} 讲</span></div>
+          </div>
+        `).join('')}
+      </div>
+    ` : state.classroomTab === 'detail' ? `
+      <div class="classroom-stage">
+        <div class="player">
+          <div class="player-top">
+            <span>${c.live ? '● 直播中 · 第 14 讲' : '回放 · 第 14 讲'}</span>
+            <button class="btn sm" style="background:rgba(255,255,255,0.12);color:#fff;border:none;box-shadow:none" onclick="cycleSpeed()">${state.speed}</button>
+          </div>
+          <div class="player-mid">
+            <button class="play-btn" onclick="state.isPlaying=!state.isPlaying;renderPage()">${state.isPlaying ? '❚❚' : '▶'}</button>
+            <span style="font-size:13px;opacity:.8">${state.isPlaying ? '正在播放' : '点击播放'}</span>
+          </div>
+          <div class="player-foot">
+            <input class="scrubber" type="range" min="0" max="3000" value="${state.playSec}" oninput="state.playSec=+this.value;renderPage()" />
+            <div style="display:flex;justify-content:space-between;font-size:12px;opacity:.75" class="mono">
+              <span>${mm}:${ss}</span><span>50:00</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="slides">
+          <div class="slide-canvas">
+            <span style="font-size:12px;color:var(--text-muted)" class="num">第 ${slide.num} / 42 页</span>
+            <h3 style="margin:0;font-size:18px;font-weight:600">${slide.title}</h3>
+            <ul style="margin:4px 0 0;padding-left:18px;color:var(--text-soft);display:flex;flex-direction:column;gap:6px;font-size:13.5px">
+              ${slide.bullets.map(b => `<li>${b}</li>`).join('')}
+            </ul>
+          </div>
+          <div class="slide-bar">
+            <div style="display:flex;gap:6px">
+              <button class="btn sm" onclick="stepSlide(-1)" ${state.slideIdx===0?'disabled':''}>上一页</button>
+              <button class="btn sm" onclick="stepSlide(1)" ${state.slideIdx===SLIDES.length-1?'disabled':''}>下一页</button>
+            </div>
+            <button class="btn sm subtle" onclick="toast('已下载原始 PPTX')">下载课件</button>
+          </div>
+        </div>
+      </div>
+    ` : `
+      <div class="table-box"><table>
+        <thead><tr><th>文件</th><th>课程</th><th>大小</th><th></th></tr></thead>
+        <tbody>
+          <tr><td>第14讲_虚拟内存.pptx</td><td>操作系统原理</td><td class="num">14.2 MB</td><td style="text-align:right"><button class="btn sm subtle" onclick="toast('已打开文件')">打开</button><button class="btn sm subtle" onclick="toast('已在文件夹中定位')">定位</button></td></tr>
+          <tr><td>第11讲_拥塞控制.pptx</td><td>计算机网络</td><td class="num">9.8 MB</td><td style="text-align:right"><button class="btn sm subtle" onclick="toast('已打开文件')">打开</button><button class="btn sm subtle" onclick="toast('已在文件夹中定位')">定位</button></td></tr>
+        </tbody>
+      </table></div>
+    `}
+  `;
+}
+
+function viewProcessing() {
+  const map = {
+    summary: `<h3>核心考点</h3><p>本讲围绕请求分页管理展开，重点在缺页中断流程与页面置换算法对比。</p><pre>有效访问时间 = (1 - p) × 内存访问时间 + p × 缺页处理时间</pre><p>改进型 Clock 淘汰优先级：(0,0) → (0,1) → (1,0) → (1,1)。</p>`,
+    combined: `<h3>完整讲义</h3><p>已按时间合并语音转写与 42 页课件内容，自动跳过重复过渡页。</p>`,
+    transcript: `<h3>语音转写</h3><p><span class="mono">14:02</span> 物理块为 3 时，FIFO 在该访问序列下分配 4 块反而缺页增多，这就是 Belady 异常。</p>`,
+    ocr: `<h3>课件文字</h3><p>第 14 页：Clock 置换算法通过循环指针检查引用位，平衡开销与命中率。</p>`,
+  };
+  return `
+    <div class="page-head">
+      <h1 class="page-title">操作系统原理 · 第 14 讲</h1>
+      <div class="actions">
+        <button class="btn" onclick="openCourse('os','detail')">回到课堂</button>
+        <button class="btn primary" onclick="navigate('plugin/ai_summary')">重新总结</button>
+      </div>
+    </div>
+    <div class="tabs">
+      ${[['summary','AI 总结'],['combined','合并全文'],['transcript','语音转写'],['ocr','课件文字']].map(([k,l])=>`
+        <button class="tab ${state.noteTab===k?'active':''}" onclick="state.noteTab='${k}';renderPage()">${l}</button>
+      `).join('')}
+    </div>
+    <article class="reader">${map[state.noteTab]}</article>
+  `;
+}
+
+function viewTranscription() {
+  const models = [
+    { name: 'tiny', size: '75 MB', note: '速度最快', installed: false },
+    { name: 'small', size: '488 MB', note: '推荐，速度与准确度均衡', installed: true },
+    { name: 'medium', size: '1.52 GB', note: '中文准确度更高', installed: true },
+    { name: 'large-v3-turbo', size: '1.62 GB', note: '适合独立显卡', installed: false },
+  ].filter(m => state.asrTab==='all' || (state.asrTab==='installed'?m.installed:!m.installed));
+  return `
+    <div class="page-head"><h1 class="page-title">语音转写</h1></div>
+    <div class="tabs">
+      ${[['all','全部模型'],['installed','已下载'],['available','未下载']].map(([k,l])=>`<button class="tab ${state.asrTab===k?'active':''}" onclick="state.asrTab='${k}';renderPage()">${l}</button>`).join('')}
+    </div>
+    <div class="list-group">
+      ${models.map(m=>`
+        <div class="list-row">
+          <div class="row-main">
+            <div style="display:flex;align-items:center;gap:8px"><span class="row-title mono">${m.name}</span>${m.installed?'<span class="tag ok">已下载</span>':''}</div>
+            <div class="row-sub">${m.note} · ${m.size}</div>
+          </div>
+          <div class="row-right">
+            ${m.installed ? `<button class="btn sm danger" onclick="openConfirm('删除 ${m.name}？','可释放 ${m.size} 空间。',()=>toast('已删除模型'))">删除</button>` : `<button class="btn sm primary" onclick="toast('已开始下载 ${m.name}')">下载</button>`}
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function viewOcr() {
+  return `
+    <div class="page-head">
+      <h1 class="page-title">课件识别</h1>
+      <div class="actions"><button class="btn" onclick="openConfirm('清理识别缓存？','不会影响已生成的笔记。',()=>toast('缓存已清理'))">清理缓存</button></div>
+    </div>
+    <div class="list-group">
+      <div class="list-row"><div class="row-main"><div class="row-title">本地快速识别</div><div class="row-sub">默认引擎，离线运行</div></div><span class="tag ok">可用</span></div>
+      <div class="list-row"><div class="row-main"><div class="row-title">视觉模型识别</div><div class="row-sub">适合手写板书与公式</div></div><span class="tag ok">已配置</span></div>
+      <div class="list-row"><div class="row-main"><div class="row-title">Tesseract</div><div class="row-sub">未在系统中检测到</div></div><span class="tag">未安装</span></div>
+    </div>
+  `;
+}
+
+function viewAiSummary() {
+  return `
+    <div class="page-head">
+      <h1 class="page-title">AI 总结</h1>
+      <div class="actions"><button class="btn primary" onclick="generateSummaryDemo()" ${state.aiGenerating?'disabled':''}>${state.aiGenerating?'正在生成…':'生成总结'}</button></div>
+    </div>
+    <div class="list-group">
+      <div class="list-row">
+        <div class="row-main"><div class="row-title">输出风格</div><div class="row-sub">按你的复习习惯调整结构</div></div>
+        <div class="row-right">
+          ${[['exam','考点提纲'],['detail','逐段笔记'],['flash','问答卡片']].map(([k,l])=>`<button class="btn sm ${state.aiStyle===k?'primary':''}" onclick="state.aiStyle='${k}';renderPage()">${l}</button>`).join('')}
+        </div>
+      </div>
+      <div class="list-row clickable" onclick="navigate('plugin/processing')">
+        <div class="row-main"><div class="row-title">操作系统原理 · 第 14 讲</div><div class="row-sub">10 分钟前更新</div></div>
+        <span class="row-sub">阅读 →</span>
+      </div>
+      <div class="list-row clickable" onclick="navigate('plugin/processing')">
+        <div class="row-main"><div class="row-title">计算机网络 · 第 11 讲</div><div class="row-sub">1 小时前更新</div></div>
+        <span class="row-sub">阅读 →</span>
+      </div>
+    </div>
+  `;
+}
+
+function viewAttendance() {
+  return `
+    <div class="page-head">
+      <h1 class="page-title">课堂签到</h1>
+      <div class="actions">
+        <span style="font-size:13px;color:var(--text-soft)">直播自动扫码</span>
+        <button class="switch ${state.autoScan?'on':''}" onclick="state.autoScan=!state.autoScan;renderPage();toast(state.autoScan?'已开启自动扫码':'已关闭自动扫码')"></button>
+      </div>
+    </div>
+
+    <section class="sec">
+      <h2 class="sec-title">课堂派登录</h2>
+      <div class="list-group">
+        <div class="list-row" style="flex-direction:column;align-items:stretch;gap:12px">
+          <div style="display:flex;gap:8px">
+            <button class="btn sm ${state.attTab==='password'?'primary':''}" onclick="state.attTab='password';renderPage()">密码登录</button>
+            <button class="btn sm ${state.attTab==='sms'?'primary':''}" onclick="state.attTab='sms';renderPage()">短信登录</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input class="input" placeholder="手机号" style="width:180px" />
+            <input class="input" type="${state.attTab==='password'?'password':'text'}" placeholder="${state.attTab==='password'?'密码':'验证码'}" style="width:180px" />
+            <button class="btn primary" onclick="toast('课堂派已登录', true)">登录</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <h2 class="sec-title">最近记录</h2>
+      <div class="list-group">
+        <div class="list-row"><div class="row-main"><div class="row-title">操作系统原理</div><div class="row-sub">今天 08:04</div></div><span class="tag ok">已签到</span></div>
+        <div class="list-row"><div class="row-main"><div class="row-title">软件工程导论</div><div class="row-sub">昨天 14:21</div></div><span class="tag warn">码已过期</span></div>
+      </div>
+    </section>
+  `;
+}
+
+function viewCourseSelection() {
+  const pickedCount = CATALOG.filter(c => c.picked).length;
+  const queuedCount = CATALOG.filter(c => c.queued).length;
+  const rows = CATALOG.filter(r =>
+    (!state.csTargetOnly || r.target) &&
+    (state.csCampus === '全部校区' || r.campus === state.csCampus) &&
+    (!state.csQuery || r.name.includes(state.csQuery) || r.teacher.includes(state.csQuery) || r.code.toLowerCase().includes(state.csQuery.toLowerCase()))
+  );
+  return `
+    <div class="page-head">
+      <h1 class="page-title">本科选课</h1>
+      <div class="actions">
+        <span class="tag ok">正选第一轮开放中</span>
+        <button class="btn" onclick="toast('已刷新余量')">刷新人数</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      ${[['catalog','全校开课'],['timetable',`已选 (${pickedCount})`],['queue',`候补 (${queuedCount})`]].map(([k,l])=>`
+        <button class="tab ${state.csTab===k?'active':''}" onclick="state.csTab='${k}';renderPage()">${l}</button>
+      `).join('')}
+    </div>
+
+    ${state.csTab === 'catalog' ? `
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input class="input" id="cs-q" value="${state.csQuery}" oninput="updateCsSearch(this)" placeholder="搜索课程、教师或代码" style="width:240px" />
+        <button class="btn sm ${state.csTargetOnly?'primary':''}" onclick="state.csTargetOnly=!state.csTargetOnly;renderPage()">仅看关注</button>
+        <button class="btn sm subtle" onclick="state.csMoreFilter=!state.csMoreFilter;renderPage()">${state.csMoreFilter?'收起筛选':'更多筛选'}</button>
+      </div>
+      ${state.csMoreFilter ? `
+        <div style="display:flex;gap:8px;align-items:center;animation:reveal-down 160ms var(--ease-in-out)">
+          <select class="select" onchange="state.csCampus=this.value;renderPage()">
+            ${['全部校区','花江','金鸡岭'].map(x=>`<option ${state.csCampus===x?'selected':''}>${x}</option>`).join('')}
+          </select>
+        </div>
+      ` : ''}
+      <div class="table-box"><table>
+        <thead><tr><th>课程</th><th>教师</th><th>时间</th><th>人数</th><th></th></tr></thead>
+        <tbody>${rows.map(r => {
+          const full = r.enrolled >= r.max;
+          return `
+            <tr>
+              <td><strong>${r.name}</strong> <span class="mono" style="color:var(--text-muted)">${r.code}</span></td>
+              <td>${r.teacher}</td>
+              <td style="color:var(--text-soft)">${r.time} · ${r.campus}</td>
+              <td class="num"><span class="tag ${full?'warn':'ok'}">${r.enrolled}/${r.max}</span></td>
+              <td style="text-align:right">
+                ${r.picked
+                  ? `<button class="btn sm danger" onclick="toggleSelectCourse('${r.code}')">退课</button>`
+                  : full
+                    ? `<button class="btn sm ${r.queued?'subtle':''}" onclick="toggleQueueCourse('${r.code}')">${r.queued?'取消候补':'候补'}</button>`
+                    : `<button class="btn sm primary" onclick="toggleSelectCourse('${r.code}')">选课</button>`
+                }
+              </td>
+            </tr>
+          `;
+        }).join('')}</tbody>
+      </table></div>
+    ` : state.csTab === 'timetable' ? `
+      <div class="list-group">
+        ${CATALOG.filter(c=>c.picked).map(c=>`
+          <div class="list-row">
+            <div class="row-main"><div class="row-title">${c.name}</div><div class="row-sub">${c.teacher} · ${c.time} · ${c.campus}</div></div>
+            <button class="btn sm danger" onclick="toggleSelectCourse('${c.code}')">退课</button>
+          </div>
+        `).join('') || `<div class="list-row"><span class="row-sub">暂未选择课程</span></div>`}
+      </div>
+    ` : `
+      <div class="list-group">
+        ${CATALOG.filter(c=>c.queued).map(c=>`
+          <div class="list-row">
+            <div class="row-main"><div class="row-title">${c.name}</div><div class="row-sub">满员监测中 · 有空位自动提交</div></div>
+            <button class="btn sm danger" onclick="toggleQueueCourse('${c.code}')">取消</button>
+          </div>
+        `).join('') || `<div class="list-row"><span class="row-sub">暂无候补课程</span></div>`}
+      </div>
+    `}
+  `;
+}
+
+function viewLabSelection() {
+  return `
+    <div class="page-head">
+      <h1 class="page-title">实验选课</h1>
+      <div class="actions"><button class="btn" onclick="toast('已刷新实验分组')">刷新</button></div>
+    </div>
+    <div class="list-group">
+      ${LABS.map(l => `
+        <div class="list-row">
+          <div class="row-main">
+            <div class="row-title">${l.name}</div>
+            <div class="row-sub">${l.time} · ${l.room}</div>
+          </div>
+          <div class="row-right">
+            <span class="tag ${l.left>0?'ok':'warn'} num">余 ${l.left}/${l.max}</span>
+            ${l.picked
+              ? `<button class="btn sm danger" onclick="toggleLab('${l.id}')">退选</button>`
+              : l.left > 0
+                ? `<button class="btn sm primary" onclick="toggleLab('${l.id}')">选择</button>`
+                : `<button class="btn sm" onclick="toggleLabQueue('${l.id}')">${l.queued?'取消候补':'候补'}</button>`
+            }
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+/* ============================================================================
+ * Crafted 3-Step First-Run Onboarding (Serene, Human, Zero Jargon)
+ * ========================================================================== */
+function openOobe() {
+  state.oobeStep = 0;
+  renderOobe();
+  document.getElementById('oobe').classList.add('open');
+  document.getElementById('p-oobe').classList.add('active');
+}
+function closeOobe() {
+  document.getElementById('oobe').classList.remove('open');
+  document.getElementById('p-oobe').classList.remove('active');
+}
+function renderOobe() {
+  const s = state.oobeStep;
+  const dots = [0,1,2].map(i => `<i class="${i===s?'active':i<s?'done':''}"></i>`).join('');
+  let body = '';
+  if (s === 0) {
+    body = `
+      <div>
+        <h2 class="oobe-title">欢迎使用 FuckClassroom</h2>
+        <p class="oobe-copy">看回放、理笔记、选课，一处搞定。</p>
+      </div>
+      <div class="list-group">
+        <div class="list-row"><span class="nav-ico" style="color:var(--primary)">${ICONS.classroom}</span><div class="row-main"><div class="row-title">看直播与回放</div><div class="row-sub">视频和课件同屏同步</div></div></div>
+        <div class="list-row"><span class="nav-ico" style="color:var(--primary)">${ICONS.ai_summary}</span><div class="row-main"><div class="row-title">一键整理笔记</div><div class="row-sub">语音转写与课件文字自动汇总</div></div></div>
+        <div class="list-row"><span class="nav-ico" style="color:var(--primary)">${ICONS.course_selection}</span><div class="row-main"><div class="row-title">选课与空位候补</div><div class="row-sub">后台静默监测，有空位自动提交</div></div></div>
+      </div>
+      <div class="oobe-foot">
+        <button class="btn subtle" onclick="closeOobe()">跳过</button>
+        <button class="btn primary" onclick="state.oobeStep=1;renderOobe()">开始设置</button>
+      </div>
+    `;
+  } else if (s === 1) {
+    body = `
+      <div>
+        <h2 class="oobe-title">登录桂电账号</h2>
+        <p class="oobe-copy">用于同步你的课程与教务信息，密码仅保存在本机。</p>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <input class="input" value="${state.oobeAccount}" oninput="state.oobeAccount=this.value" placeholder="学号" />
+        <input class="input" type="password" value="••••••••••" placeholder="统一登录密码" />
+      </div>
+      <div class="oobe-foot">
+        <button class="btn subtle" onclick="state.oobeStep=0;renderOobe()">上一步</button>
+        <div style="display:flex;gap:8px">
+          <button class="btn" onclick="state.oobeStep=2;renderOobe()">稍后再说</button>
+          <button class="btn primary" onclick="state.oobeStep=2;renderOobe()">继续</button>
+        </div>
+      </div>
+    `;
+  } else {
+    const picks = [
+      ['classroom', '课程回放与笔记整理', '含视频回放、本地转写与 AI 总结'],
+      ['selection', '本科与实验选课', '含全校开课查询与空位候补'],
+      ['attendance', '直播签到助手', '自动识别课件中的签到二维码'],
+    ];
+    body = `
+      <div>
+        <h2 class="oobe-title">选择常用功能</h2>
+        <p class="oobe-copy">随时可以在「插件」中增减。</p>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${picks.map(([k,t,d]) => `
+          <div class="oobe-choice ${state.oobePicks[k]?'selected':''}" onclick="state.oobePicks['${k}']=!state.oobePicks['${k}'];renderOobe()">
+            <div><div class="row-title">${t}</div><div class="row-sub">${d}</div></div>
+            <span class="tag ${state.oobePicks[k]?'accent':''}">${state.oobePicks[k]?'已选':'未选'}</span>
+          </div>
+        `).join('')}
+      </div>
+      <div class="oobe-foot">
+        <button class="btn subtle" onclick="state.oobeStep=1;renderOobe()">上一步</button>
+        <button class="btn primary" onclick="finishOobe()">进入应用</button>
+      </div>
+    `;
+  }
+  document.getElementById('oobe-stage').innerHTML = `<div class="oobe-glow"></div><div class="oobe-dots">${dots}</div>${body}`;
+}
+function finishOobe() {
+  closeOobe();
+  navigate('home');
+  toast('一切就绪，欢迎回来', true);
+}
+
+/* ============================================================================
+ * Real Interactive Actions & Immediate Feedback
+ * ========================================================================== */
+function openCourse(id, tab) {
+  state.courseId = id;
+  state.classroomTab = tab;
+  navigate('plugin/classroom');
+}
+
+function stepSlide(delta) {
+  state.slideIdx = Math.max(0, Math.min(SLIDES.length - 1, state.slideIdx + delta));
+  renderPage();
+}
+
+function cycleSpeed() {
+  const sp = ['1.0x', '1.25x', '1.5x', '2.0x'];
+  state.speed = sp[(sp.indexOf(state.speed) + 1) % sp.length];
+  renderPage();
+}
+
+function startExtractFromLesson(courseName) {
+  const id = 't' + Date.now();
+  TASKS.unshift({ id, title: `${courseName} · 第 14 讲 笔记提取`, status: 'running', progress: 12, detail: '正在提取文字与语音', time: '刚刚', log: '已开始处理课次资源' });
+  renderNav();
+  toast('已开始提取笔记', false, { label: '查看进度', fn: () => navigate('tasks') });
+}
+
+function startLiveTask() {
+  const id = 't' + Date.now();
+  TASKS.unshift({ id, title: '数据库系统概论 · 第 08 讲 笔记提取', status: 'running', progress: 8, detail: '正在转写语音', time: '刚刚', log: '任务已启动' });
+  renderAll();
+  toast('任务已开始');
+}
+
+function cancelTask(id) {
+  const t = TASKS.find(x => x.id === id);
+  if (!t) return;
+  t.status = 'cancelled'; t.detail = '已取消';
+  renderAll();
+  toast('已取消任务');
+}
+
+function togglePlugin(id) {
+  const p = PLUGINS.find(x => x.id === id);
+  p.enabled = !p.enabled;
+  renderAll();
+  toast(`${p.name}已${p.enabled ? '开启' : '关闭'}`);
+}
+
+function toggleSelectCourse(code) {
+  const r = CATALOG.find(x => x.code === code);
+  if (!r) return;
+  if (r.picked) {
+    r.picked = false; r.enrolled--;
+    renderPage();
+    toast(`已退选《${r.name}》`, false, { label: '撤销', fn: () => { r.picked = true; r.enrolled++; renderPage(); } });
+  } else {
+    r.picked = true; r.enrolled++;
+    renderPage();
+    toast(`已选上《${r.name}》`, true, { label: '撤销', fn: () => { r.picked = false; r.enrolled--; renderPage(); } });
+  }
+}
+
+function toggleQueueCourse(code) {
+  const r = CATALOG.find(x => x.code === code);
+  if (!r) return;
+  r.queued = !r.queued;
+  renderPage();
+  toast(r.queued ? `已加入《${r.name}》空位候补` : `已取消《${r.name}》候补`);
+}
+
+function toggleLab(id) {
+  const l = LABS.find(x => x.id === id);
+  l.picked = !l.picked;
+  l.left += l.picked ? -1 : 1;
+  renderPage();
+  toast(l.picked ? `已选定「${l.name}」` : `已退选「${l.name}」`, l.picked);
+}
+
+function toggleLabQueue(id) {
+  const l = LABS.find(x => x.id === id);
+  l.queued = !l.queued;
+  renderPage();
+  toast(l.queued ? '已加入实验课候补' : '已取消候补');
+}
+
+function generateSummaryDemo() {
+  state.aiGenerating = true;
+  renderPage();
+  setTimeout(() => {
+    state.aiGenerating = false;
+    renderPage();
+    toast('总结已更新', true, { label: '立即阅读', fn: () => navigate('plugin/processing') });
+  }, 1100);
+}
+
+function updateCsSearch(input) {
+  const pos = input.selectionStart || input.value.length;
+  state.csQuery = input.value;
+  renderPage();
+  const next = document.getElementById('cs-q');
+  if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+}
+
+function copyText(btn) {
+  const orig = btn.textContent;
+  btn.textContent = '已复制 ✓';
+  setTimeout(() => { btn.textContent = orig; }, 1400);
+}
+
+function resendSms() {
+  const btn = document.getElementById('btn-resend');
+  btn.disabled = true;
+  btn.textContent = '已发送 (60s)';
+  setTimeout(() => { btn.disabled = false; btn.textContent = '重新发送'; }, 3000);
+}
+
+function toggleTheme() {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  renderPage();
+}
+
+function toggleUpdateBar() {
+  state.updateBar = !state.updateBar;
+  document.getElementById('p-update').classList.toggle('active', state.updateBar);
+  renderBars();
+}
+
+function toggleFullscreen() {
+  document.body.classList.toggle('fullscreen');
+}
+
+function openModal(id) { document.getElementById(id).classList.add('open'); }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+function closeFlyout() { document.getElementById('flyout').classList.remove('open'); }
+
+function openConfirm(title, desc, onOk) {
+  document.getElementById('c-title').textContent = title;
+  document.getElementById('c-desc').textContent = desc;
+  document.getElementById('c-ok').onclick = () => { closeModal('confirm-modal'); onOk(); };
+  openModal('confirm-modal');
+}
+
+function toast(msg, celebrate = false, action = null) {
+  const host = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  const dotColor = celebrate ? 'var(--green)' : 'var(--primary)';
+  el.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:${dotColor};flex-shrink:0"></span><span>${msg}</span>`;
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'toast-undo';
+    b.textContent = action.label;
+    b.onclick = () => { el.remove(); action.fn(); };
+    el.appendChild(b);
+  }
+  host.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 180ms'; setTimeout(() => el.remove(), 190); }, 2800);
+}
+
+/* Command Palette */
+const CMDS = [
+  { label: '主页', tag: '页面', run: () => navigate('home') },
+  { label: '操作系统原理 · 进入直播', tag: '直播中', run: () => openCourse('os', 'detail') },
+  { label: '任务', tag: '页面', run: () => navigate('tasks') },
+  { label: '本科选课', tag: '插件', run: () => navigate('plugin/course_selection') },
+  { label: '笔记阅读', tag: '插件', run: () => navigate('plugin/processing') },
+  { label: '语音转写', tag: '插件', run: () => navigate('plugin/transcription') },
+  { label: '课件识别', tag: '插件', run: () => navigate('plugin/ocr') },
+  { label: 'AI 总结', tag: '插件', run: () => navigate('plugin/ai_summary') },
+  { label: '课堂签到', tag: '插件', run: () => navigate('plugin/attendance') },
+  { label: '实验选课', tag: '插件', run: () => navigate('plugin/lab_selection') },
+  { label: '切换浅色 / 深色', tag: '外观', run: () => toggleTheme() },
+  { label: '重新运行首次引导', tag: '引导', run: () => openOobe() },
+];
+
+function renderCmd(q = '') {
+  const list = document.getElementById('cmd-list');
+  const hits = CMDS.filter(c => !q || c.label.toLowerCase().includes(q.toLowerCase()) || c.tag.includes(q));
+  list.innerHTML = hits.map((c, i) => `<button class="cmd-row ${i===0?'sel':''}"><span>${c.label}</span><small>${c.tag}</small></button>`).join('')
+    || `<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:13px">无匹配结果</div>`;
+  list.querySelectorAll('.cmd-row').forEach((b, i) => {
+    b.onclick = () => { closeModal('cmd-modal'); hits[i].run(); };
+  });
+}
+
+function openCmd() {
+  openModal('cmd-modal');
+  const inp = document.getElementById('cmd-in');
+  inp.value = '';
+  renderCmd('');
+  setTimeout(() => inp.focus(), 40);
+}
+
+/* Live Background Simulation (Makes the prototype feel alive!) */
+setInterval(() => {
+  let changed = false;
+  TASKS.forEach(t => {
+    if (t.status === 'running' && t.id !== 't2') {
+      t.progress = Math.min(100, t.progress + 3);
+      if (t.progress >= 100) {
+        t.status = 'done';
+        t.detail = '已完成';
+        toast(`「${t.title}」已完成`, true, { label: '查看', fn: () => navigate('plugin/processing') });
+      }
+      changed = true;
+    }
+  });
+  if (state.isPlaying) {
+    state.playSec = Math.min(3000, state.playSec + 1);
+    if (state.route === 'plugin/classroom' && state.classroomTab === 'detail') changed = true;
+  }
+  if (changed) {
+    renderNav();
+    if (state.route === 'home' || state.route === 'tasks' || (state.route === 'plugin/classroom' && state.classroomTab === 'detail')) {
+      renderPage(false);
+    }
+  }
+}, 1000);
+
+/* Bindings */
+document.getElementById('btn-back').onclick = goBack;
+document.getElementById('btn-nav-toggle').onclick = () => {
+  state.navCompact = !state.navCompact;
+  document.getElementById('nav').classList.toggle('compact', state.navCompact);
+};
+document.getElementById('btn-theme').onclick = toggleTheme;
+document.getElementById('btn-cmd').onclick = openCmd;
+document.getElementById('btn-more').onclick = (e) => { e.stopPropagation(); document.getElementById('flyout').classList.toggle('open'); };
+document.getElementById('cmd-in').oninput = (e) => renderCmd(e.target.value);
+
+document.getElementById('p-theme').onclick = toggleTheme;
+document.getElementById('p-oobe').onclick = () => document.getElementById('oobe').classList.contains('open') ? closeOobe() : openOobe();
+document.getElementById('p-update').onclick = toggleUpdateBar;
+document.getElementById('p-auth').onclick = () => openModal('auth-modal');
+document.getElementById('p-cmd').onclick = openCmd;
+document.getElementById('p-full').onclick = toggleFullscreen;
+
+document.querySelectorAll('.swatch').forEach(s => {
+  s.onclick = () => {
+    document.querySelectorAll('.swatch').forEach(x => x.classList.remove('active'));
+    s.classList.add('active');
+    document.documentElement.dataset.accent = s.dataset.accent;
+  };
+});
+document.addEventListener('click', (e) => { if (!e.target.closest('#flyout')) closeFlyout(); });
+document.querySelectorAll('.modal-bg').forEach(bg => { bg.onclick = (e) => { if (e.target === bg) closeModal(bg.id); }; });
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmd(); }
+  else if (e.key === 'Escape') { ['cmd-modal','auth-modal','confirm-modal'].forEach(closeModal); closeFlyout(); if (document.body.classList.contains('fullscreen')) toggleFullscreen(); }
+  else if (state.route === 'plugin/classroom' && state.classroomTab === 'detail') {
+    if (e.key === 'ArrowLeft') stepSlide(-1);
+    if (e.key === 'ArrowRight') stepSlide(1);
+  }
+});
+
+function renderAll(animate = false) {
+  renderNav();
+  renderBars();
+  renderPage(animate);
+}
+
+document.getElementById('nav-scroll').addEventListener('scroll', positionNavIndicator, { passive: true });
+window.addEventListener('resize', () => { positionNavIndicator(); positionTabLine(); });
+
+renderAll(false);
+</script>
+</body>
+</html>

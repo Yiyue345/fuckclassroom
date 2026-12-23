@@ -203,6 +203,112 @@ class PipelineDesktopApiTests(unittest.TestCase):
         self.classroom.side_effect = ClassroomClientError("尚未保存登录会话，请先登录")
         self.api("GET", "processing", OUTPUT_URL, 409)
 
+    def test_start_paused_and_cancel_never_starts_download(self):
+        response = self.api("POST", "processing", "/batch/extract", json={
+            "items": [self.lesson_params()], "start_paused": True,
+        })
+        self.assertTrue(response["task"]["paused"])
+        task_id = response["task"]["id"]
+        self.assertTrue(self.api("GET", "processing", "/batch/active")["task"]["paused"])
+        started, cancel = Event(), Event()
+
+        def check():
+            started.set()
+            if cancel.is_set():
+                raise TaskCancelledError("cancelled")
+
+        with patch.object(self.extraction, "extract_lesson") as extract, ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(self.workers[-1], Mock(raise_if_cancelled=check))
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertFalse(pending.done())
+            finally:
+                cancel.set()
+            with self.assertRaises(TaskCancelledError):
+                pending.result(timeout=2)
+            extract.assert_not_called()
+        self.assertEqual(self.api("GET", "processing", f"/tasks/{task_id}")["batch"]["items"][0]["status"], "cancelled")
+
+    def test_pause_blocks_worker_ack_and_next_lesson_download(self):
+        self.detail.lessons.append(replace(self.detail.lessons[0], id="lesson-2", title="Second"))
+        response = self.api("POST", "processing", "/batch/extract", json={
+            "items": [self.lesson_params(), self.lesson_params(lesson_id="lesson-2")],
+            "run_ocr": False,
+        })
+        route = f"/tasks/{response['task']['id']}/pause?paused="
+        ready, paused = Event(), Event()
+        ack, read = Event(), Event()
+
+        def download(url, path, duration, check, report):
+            ready.set()
+            self.assertTrue(paused.wait(5))
+            check()
+            read.set()
+            path.write_bytes(b"audio")
+
+        def transcribe(source, cache, progress, **kwargs):
+            progress(4, "准备模型")
+            self.assertTrue(paused.wait(5))
+            self.assertFalse(progress.cancel_requested)
+            ack.set()
+            return Mock(text="正文")
+
+        with patch.object(self.transcription, "prefetch_audio", side_effect=download), \
+             patch.object(self.transcription, "transcribe_url", side_effect=transcribe), \
+             ThreadPoolExecutor(1) as pool:
+            job = pool.submit(self.workers[-1], Mock(cancel_requested=False))
+            try:
+                self.assertTrue(ready.wait(3))
+                self.api("POST", "processing", route + "true")
+                paused.set()
+                self.assertFalse(read.wait(0.3))
+                self.assertFalse(ack.is_set())
+            finally:
+                paused.set()
+                self.api("POST", "processing", route + "false")
+            job.result(timeout=5)
+            self.assertTrue(read.is_set() and ack.is_set())
+
+    def test_batch_prefetch_is_consumed_once_and_pause_resumes(self):
+        second = replace(self.detail.lessons[0], id="lesson-2", title="Second")
+        self.detail.lessons.append(second)
+        task_id = self.api("POST", "processing", "/batch/extract", json={
+            "items": [self.lesson_params(), self.lesson_params(lesson_id=second.id)],
+            "run_ocr": False,
+        })["task"]["id"]
+        route = f"/tasks/{task_id}/pause?paused="
+        self.assertTrue(self.api("POST", "processing", route + "true")["task"]["paused"])
+        downloaded = Event()
+        sources = []
+
+        def download(url, path, duration, check, report):
+            check()
+            path.write_bytes(b"audio")
+            downloaded.set()
+
+        def transcribe(source, cache, progress, **kwargs):
+            sources.append(source)
+            progress(4, "准备模型")
+            progress(5, "转写")
+            self.assertTrue(downloaded.wait(3))
+            if len(sources) == 2:
+                self.assertEqual(Path(source).read_bytes(), b"audio")
+            return Mock(text="课堂正文")
+
+        with patch.object(self.transcription, "prefetch_audio", side_effect=download) as prefetch, \
+             patch.object(self.transcription, "transcribe_url", side_effect=transcribe), \
+             ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(self.workers[-1], Mock(cancel_requested=False))
+            try:
+                self.assertFalse(downloaded.wait(0.2))
+                self.assertFalse(sources)
+            finally:
+                self.api("POST", "processing", route + "false")
+            pending.result(timeout=6)
+            prefetch.assert_called_once()
+        self.assertEqual(len(sources), 2)
+        self.assertFalse(Path(sources[1]).exists())
+
     def test_processing_courses_lessons_and_batch_extract(self):
         auth = self.services.get("auth_service")
         with patch.object(auth, "get_session_status", return_value=Mock(is_logged_in=False)):

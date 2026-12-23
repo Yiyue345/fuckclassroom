@@ -110,8 +110,10 @@ def _open_local_file(path: Path) -> None:
 
 def _show_in_file_manager(path: Path) -> None:
     if os.name == "nt":
-        command = ["explorer.exe", f"/select,{path}"]
-    elif sys.platform == "darwin":
+        normalized = os.path.normpath(str(path))
+        subprocess.Popen(f'explorer.exe /select,"{normalized}"')
+        return
+    if sys.platform == "darwin":
         command = ["open", "-R", str(path)]
     else:
         command = ["xdg-open", str(path.parent)]

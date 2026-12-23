@@ -13,7 +13,7 @@ import {
   type FcTableColumn,
   type FcTableSortChange,
 } from '@fuckclassroom/ui-kit'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   deleteDownloadedFile,
   extractErrorMessage,
@@ -64,6 +64,111 @@ const deleteTarget = ref<DownloadedFileItem | null>(null)
 const deleting = ref(false)
 
 const selected = ref<string[]>([])
+
+// Fluent 2 right-click context menu state
+const contextMenu = ref<{
+  open: boolean
+  x: number
+  y: number
+  file: DownloadedFileItem | null
+}>({
+  open: false,
+  x: 0,
+  y: 0,
+  file: null,
+})
+
+function closeContextMenu(): void {
+  if (contextMenu.value.open) {
+    contextMenu.value.open = false
+    contextMenu.value.file = null
+  }
+}
+
+function handleRowContextMenu(rawRow: Record<string, unknown>, _index: number, event: MouseEvent): void {
+  event.preventDefault()
+  const row = asRow(rawRow)
+  const menuW = 228
+  const menuH = isPreviewableFile(row.name) ? 248 : 212
+  const pad = 8
+  const x = Math.min(Math.max(pad, event.clientX), Math.max(pad, window.innerWidth - menuW - pad))
+  const y = Math.min(Math.max(pad, event.clientY), Math.max(pad, window.innerHeight - menuH - pad))
+  contextMenu.value = {
+    open: true,
+    x,
+    y,
+    file: row,
+  }
+}
+
+async function copyText(text: string, label: string): Promise<void> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    } else {
+      const el = document.createElement('textarea')
+      el.value = text
+      el.style.position = 'fixed'
+      el.style.opacity = '0'
+      document.body.appendChild(el)
+      el.select()
+      document.execCommand('copy')
+      el.remove()
+    }
+    emit('notify', { tone: 'success', title: `已复制${label}` })
+  } catch {
+    emit('notify', { tone: 'danger', title: `复制${label}失败` })
+  }
+}
+
+function runContextAction(
+  action: 'reveal' | 'open' | 'preview' | 'export' | 'copy-name' | 'copy-path' | 'delete',
+): void {
+  const file = contextMenu.value.file
+  closeContextMenu()
+  if (!file) return
+  if (action === 'reveal') {
+    void fileAction('reveal', file.relative_path)
+  } else if (action === 'open') {
+    void fileAction('open', file.relative_path)
+  } else if (action === 'preview') {
+    void openPreview(file)
+  } else if (action === 'export') {
+    void handleExport(file)
+  } else if (action === 'copy-name') {
+    void copyText(file.name, '文件名')
+  } else if (action === 'copy-path') {
+    void copyText(file.relative_path, '相对路径')
+  } else if (action === 'delete') {
+    requestDelete(file)
+  }
+}
+
+function handleGlobalKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') closeContextMenu()
+}
+
+function handleGlobalPointerDown(event: MouseEvent): void {
+  if (!contextMenu.value.open) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.cr-context-menu')) return
+  closeContextMenu()
+}
+
+onMounted(() => {
+  window.addEventListener('pointerdown', handleGlobalPointerDown, true)
+  window.addEventListener('keydown', handleGlobalKeydown)
+  window.addEventListener('scroll', closeContextMenu, true)
+  window.addEventListener('resize', closeContextMenu)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', handleGlobalPointerDown, true)
+  window.removeEventListener('keydown', handleGlobalKeydown)
+  window.removeEventListener('scroll', closeContextMenu, true)
+  window.removeEventListener('resize', closeContextMenu)
+})
+
 async function fileAction(action: 'open' | 'reveal' | 'delete-many', path?: string) {
   if (!props.client || deleting.value) return
   const batch = action === 'delete-many'
@@ -91,7 +196,7 @@ const columns: FcTableColumn<Record<string, unknown>>[] = [
   { key: 'category', label: '类型', width: 108, sortable: true },
   { key: 'size_bytes', label: '大小', width: 112, align: 'right', numeric: true, sortable: true },
   { key: 'modified_at', label: '修改时间', width: 156, numeric: true, sortable: true },
-  { key: 'actions', label: '操作', width: 370, align: 'right' },
+  { key: 'actions', label: '操作', width: 420, align: 'right' },
 ]
 
 const totalBytes = computed(() =>
@@ -330,6 +435,7 @@ async function confirmDelete(): Promise<void> {
         empty-text="当前没有符合条件的已下载文件"
         striped
         @sort-change="handleSortChange"
+        @row-contextmenu="handleRowContextMenu"
       >
         <template #cell-name="{ row }">
           <input v-model="selected" type="checkbox" :value="asRow(row).relative_path" :aria-label="'选择 ' + asRow(row).name" />
@@ -373,7 +479,14 @@ async function confirmDelete(): Promise<void> {
         <template #cell-actions="{ row }">
           <div class="cr-table-actions">
             <FcButton size="sm" variant="ghost" @click="fileAction('open', asRow(row).relative_path)">打开</FcButton>
-            <FcButton size="sm" variant="ghost" @click="fileAction('reveal', asRow(row).relative_path)">定位</FcButton>
+            <FcButton
+              size="sm"
+              variant="ghost"
+              title="在本地文件资源管理器中定位该文件"
+              @click="fileAction('reveal', asRow(row).relative_path)"
+            >
+              在文件夹中打开
+            </FcButton>
             <FcButton
               v-if="isPreviewableFile(asRow(row).name)"
               variant="primary"
@@ -405,6 +518,113 @@ async function confirmDelete(): Promise<void> {
         </template>
       </FcDataTable>
     </FcCard>
+
+    <!-- Right-Click Fluent Context Menu -->
+    <Teleport to="body">
+      <div
+        v-if="contextMenu.open && contextMenu.file"
+        class="cr-context-menu"
+        role="menu"
+        aria-label="文件操作菜单"
+        :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+        @contextmenu.prevent
+      >
+        <button
+          type="button"
+          class="cr-context-menu__item cr-context-menu__item--primary"
+          role="menuitem"
+          :disabled="!client || deleting"
+          @click="runContextAction('reveal')"
+        >
+          <svg class="cr-context-menu__icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M1.75 3.5A1.25 1.25 0 0 1 3 2.25h3.1c.33 0 .65.13.88.37l.9.9H13A1.25 1.25 0 0 1 14.25 4.75v7.5A1.25 1.25 0 0 1 13 13.5H3a1.25 1.25 0 0 1-1.25-1.25v-8.75Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" />
+          </svg>
+          <span>在文件资源管理器中打开</span>
+        </button>
+
+        <button
+          type="button"
+          class="cr-context-menu__item"
+          role="menuitem"
+          :disabled="!client || deleting"
+          @click="runContextAction('open')"
+        >
+          <svg class="cr-context-menu__icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M6.5 3.5H3.75A1.25 1.25 0 0 0 2.5 4.75v7.5A1.25 1.25 0 0 0 3.75 13.5h7.5a1.25 1.25 0 0 0 1.25-1.25V9.5M9.5 2.5h4v4M13.5 2.5 7.5 8.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>用默认应用打开</span>
+        </button>
+
+        <button
+          v-if="isPreviewableFile(contextMenu.file.name)"
+          type="button"
+          class="cr-context-menu__item"
+          role="menuitem"
+          :disabled="!client"
+          @click="runContextAction('preview')"
+        >
+          <svg class="cr-context-menu__icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4.5 3.25 12.25 8 4.5 12.75V3.25Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" />
+          </svg>
+          <span>播放预览</span>
+        </button>
+
+        <button
+          type="button"
+          class="cr-context-menu__item"
+          role="menuitem"
+          :disabled="!client"
+          @click="runContextAction('export')"
+        >
+          <svg class="cr-context-menu__icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2.5v7.5m0 0-2.75-2.75M8 10l2.75-2.75M2.75 12.75h10.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>导出副本</span>
+        </button>
+
+        <div class="cr-context-menu__sep" role="separator" />
+
+        <button
+          type="button"
+          class="cr-context-menu__item"
+          role="menuitem"
+          @click="runContextAction('copy-name')"
+        >
+          <svg class="cr-context-menu__icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="5.25" y="5.25" width="8" height="8" rx="1.25" stroke="currentColor" stroke-width="1.25" />
+            <path d="M3.75 10.75h-.5a1.25 1.25 0 0 1-1.25-1.25v-6a1.25 1.25 0 0 1 1.25-1.25h6a1.25 1.25 0 0 1 1.25 1.25v.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+          </svg>
+          <span>复制文件名</span>
+        </button>
+
+        <button
+          type="button"
+          class="cr-context-menu__item"
+          role="menuitem"
+          @click="runContextAction('copy-path')"
+        >
+          <svg class="cr-context-menu__icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3 5.5h10M3 8.5h7M3 11.5h5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+          </svg>
+          <span>复制相对路径</span>
+        </button>
+
+        <div class="cr-context-menu__sep" role="separator" />
+
+        <button
+          type="button"
+          class="cr-context-menu__item cr-context-menu__item--danger"
+          role="menuitem"
+          :disabled="!client || deleting"
+          @click="runContextAction('delete')"
+        >
+          <svg class="cr-context-menu__icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2.75 4.25h10.5M6 4.25V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.25M4.5 4.25l.5 8.5a1.25 1.25 0 0 0 1.25 1.15h3.5A1.25 1.25 0 0 0 11 12.75l.5-8.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>删除本地文件</span>
+        </button>
+      </div>
+    </Teleport>
 
     <!-- Inline Media Preview Modal (via HMAC signMedia) -->
     <FcModal

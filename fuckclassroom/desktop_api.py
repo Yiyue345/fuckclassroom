@@ -129,6 +129,13 @@ class _MigrationRollbackRequest(BaseModel):
     receipt_path: StrictStr | None = None
 
 
+class _DevDataSourceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    academic_source: StrictStr = Field(pattern=r"^(real|mock)$")
+    mock_base_url: StrictStr | None = Field(default=None, max_length=256)
+
+
 @cache
 def _pinned_registry_installer():
     from .plugins.registry_client import PluginRegistryClient, PluginRegistryError
@@ -689,5 +696,133 @@ def build_desktop_api_router(
     async def cancel_challenge(challenge_id: str, state: State = Depends(current_state)):
         state.plugin_runtime.services.get("verification_broker").request_cancel(challenge_id)
         return {"ok": True}
+
+    from .core.dev_source import (
+        call_mock_admin,
+        is_dev_mode,
+        load_dev_source,
+        probe_mock_server,
+        save_dev_source,
+    )
+
+    if is_dev_mode():
+        @router.get("/dev/data-source")
+        async def get_dev_data_source(state: State = Depends(current_state)):
+            data_dir = state.plugin_manager.config.data_dir
+            cfg = await asyncio.to_thread(load_dev_source, data_dir)
+            server = await asyncio.to_thread(probe_mock_server, cfg.mock_base_url)
+            return {
+                "dev_mode": True,
+                "academic_source": cfg.academic_source,
+                "mock_base_url": cfg.mock_base_url,
+                "mock_server": server,
+            }
+
+        @router.put("/dev/data-source")
+        async def put_dev_data_source(
+            body: _DevDataSourceUpdate,
+            state: State = Depends(maintenance_state),
+        ):
+            data_dir = state.plugin_manager.config.data_dir
+
+            async def apply_and_reload():
+                previous = await asyncio.to_thread(load_dev_source, data_dir)
+                updated = await asyncio.to_thread(
+                    save_dev_source,
+                    data_dir,
+                    academic_source=body.academic_source,
+                    mock_base_url=body.mock_base_url,
+                )
+                changed = updated != previous
+                reloading = await reloadable.request_reload() if changed else False
+                server = await asyncio.to_thread(probe_mock_server, updated.mock_base_url)
+                return {
+                    "ok": True,
+                    "dev_mode": True,
+                    "academic_source": updated.academic_source,
+                    "mock_base_url": updated.mock_base_url,
+                    "mock_server": server,
+                    "reloading": reloading,
+                }
+
+            return await _complete_write(apply_and_reload())
+
+        @router.get("/dev/mock/state")
+        async def get_dev_mock_state(state: State = Depends(current_state)):
+            cfg = await asyncio.to_thread(load_dev_source, state.plugin_manager.config.data_dir)
+            try:
+                return await asyncio.to_thread(call_mock_admin, cfg.mock_base_url, "GET", "/state")
+            except RuntimeError as exc:
+                raise HTTPException(502, str(exc)) from exc
+
+        @router.post("/dev/mock/reset")
+        async def post_dev_mock_reset(state: State = Depends(current_state)):
+            data_dir = state.plugin_manager.config.data_dir
+            cfg = await asyncio.to_thread(load_dev_source, data_dir)
+
+            def reset_all():
+                result = call_mock_admin(cfg.mock_base_url, "POST", "/reset")
+                mock_webvpn = data_dir / "dev_mock" / "webvpn"
+                for name in ("selection_info.json", "catalog_desktop.json", "catalog_worker_cache.json"):
+                    (mock_webvpn / name).unlink(missing_ok=True)
+                return result
+
+            try:
+                return await asyncio.to_thread(reset_all)
+            except RuntimeError as exc:
+                raise HTTPException(502, str(exc)) from exc
+
+        @router.post("/dev/mock/course/{lesson_id}/capacity")
+        async def post_dev_mock_course_capacity(
+            lesson_id: int,
+            body: dict[str, Any],
+            state: State = Depends(current_state),
+        ):
+            cfg = await asyncio.to_thread(load_dev_source, state.plugin_manager.config.data_dir)
+            try:
+                return await asyncio.to_thread(
+                    call_mock_admin, cfg.mock_base_url, "POST", f"/course/{lesson_id}/capacity", body,
+                )
+            except RuntimeError as exc:
+                raise HTTPException(502, str(exc)) from exc
+
+        @router.post("/dev/mock/lab/group/{group_id}/capacity")
+        async def post_dev_mock_lab_group_capacity(
+            group_id: str,
+            body: dict[str, Any],
+            state: State = Depends(current_state),
+        ):
+            cfg = await asyncio.to_thread(load_dev_source, state.plugin_manager.config.data_dir)
+            try:
+                return await asyncio.to_thread(
+                    call_mock_admin, cfg.mock_base_url, "POST", f"/lab/group/{group_id}/capacity", body,
+                )
+            except RuntimeError as exc:
+                raise HTTPException(502, str(exc)) from exc
+
+        @router.post("/dev/mock/lab/slot/{slot_id}/flags")
+        async def post_dev_mock_lab_slot_flags(
+            slot_id: str,
+            body: dict[str, Any],
+            state: State = Depends(current_state),
+        ):
+            cfg = await asyncio.to_thread(load_dev_source, state.plugin_manager.config.data_dir)
+            try:
+                return await asyncio.to_thread(
+                    call_mock_admin, cfg.mock_base_url, "POST", f"/lab/slot/{slot_id}/flags", body,
+                )
+            except RuntimeError as exc:
+                raise HTTPException(502, str(exc)) from exc
+
+        @router.post("/dev/mock/config")
+        async def post_dev_mock_config(
+            body: dict[str, Any],
+            state: State = Depends(current_state),
+        ):
+            cfg = await asyncio.to_thread(load_dev_source, state.plugin_manager.config.data_dir)
+            try:
+                return await asyncio.to_thread(call_mock_admin, cfg.mock_base_url, "POST", "/config", body)
+            except RuntimeError as exc:
+                raise HTTPException(502, str(exc)) from exc
 
     return router

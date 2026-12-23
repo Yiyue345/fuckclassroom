@@ -74,6 +74,29 @@ body {
   gap: var(--space-3);
 }
 
+.ocr-flat-section {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ocr-flat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ocr-flat-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
 .engine-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -81,19 +104,18 @@ body {
 }
 
 .engine-tile {
-  padding: var(--space-4);
-  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border);
-  background: var(--surface-subtle);
+  background: transparent;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .engine-tile--active {
   border-color: var(--primary);
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface-subtle);
 }
 
 .engine-tile__head {
@@ -106,14 +128,14 @@ body {
 .engine-tile__name {
   margin: 0;
   font-size: var(--font-md);
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text);
 }
 
 .engine-tile__badges {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -128,19 +150,16 @@ body {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-2);
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
 }
 
 .param-item {
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--surface-subtle);
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: transparent;
   border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .param-item__label {

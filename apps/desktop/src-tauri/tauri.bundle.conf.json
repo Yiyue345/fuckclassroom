@@ -13,6 +13,8 @@
     ],
     "windows": {
       "nsis": {
+        "compression": "zlib",
+        "installerHooks": "nsis/plugins.nsh",
         "installMode": "currentUser",
         "languages": [
           "SimpChinese",

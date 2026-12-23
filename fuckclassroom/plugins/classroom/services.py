@@ -267,6 +267,7 @@ def _course_detail(row: dict[str, Any]) -> CourseDetail:
     return CourseDetail(
         course=_course(course),
         lessons=[_lesson(item) for item in lessons if isinstance(item, dict)],
+        needs_refresh=bool(row.get("needs_refresh", True)),
     )
 
 

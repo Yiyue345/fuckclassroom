@@ -310,7 +310,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="plugin-page">
+  <main class="plugin-page ai-summary-page" data-fc-tag="dot">
     <header class="plugin-header">
       <div class="plugin-header__titles">
         <h1 class="plugin-header__title">AI 总结</h1>
@@ -377,75 +377,66 @@ onBeforeUnmount(() => {
       {{ successNotice }}
     </FcBanner>
 
-    <details class="fc-expander"><summary>查看状态</summary>
-    <section class="stat-grid" aria-label="AI 服务配置状态">
-      <FcStatCard
-        label="AI 服务总状态"
-        :value="statusData ? (statusData.configured ? '已就绪' : '未完成配置') : '—'"
-        :tone="statusData ? (statusData.configured ? 'success' : 'warning') : 'neutral'"
-        :hint="
-          statusData
-            ? statusData.configured
-              ? '所有必需参数均已配置，可直接生成总结'
-              : '请先完成设置'
-            : '等待连接'
-        "
-      >
-        <template v-if="statusData" #badge>
-          <FcBadge :tone="statusData.configured ? 'success' : 'warning'" size="sm" dot>
-            {{ statusData.configured ? '可用' : '待配置' }}
-          </FcBadge>
-        </template>
-      </FcStatCard>
+    <!-- 1. 服务配置 (1col + flat + dot) -->
+    <section class="ai-flat-section" aria-label="AI 服务配置状态">
+      <div class="stat-grid">
+        <FcStatCard
+          label="服务状态"
+          :value="statusData ? (statusData.configured ? '已就绪' : '待配置') : '—'"
+          :tone="statusData ? (statusData.configured ? 'success' : 'warning') : 'neutral'"
+        >
+          <template v-if="statusData" #badge>
+            <FcBadge :tone="statusData.configured ? 'success' : 'warning'" size="sm" dot>
+              {{ statusData.configured ? '可用' : '待配置' }}
+            </FcBadge>
+          </template>
+        </FcStatCard>
 
-      <FcStatCard
-        label="服务地址 (Base URL)"
-        :value="
-          statusData
-            ? statusData.base_url || (statusData.endpoint_configured ? '已配置' : '未配置')
-            : '—'
-        "
-        :tone="statusData?.endpoint_configured ? 'primary' : 'neutral'"
-        :hint="statusData?.endpoint_configured ? 'OpenAI 兼容接口地址有效' : '请在设置中填写服务地址'"
-      >
-        <template v-if="statusData" #badge>
-          <FcBadge :tone="statusData.endpoint_configured ? 'success' : 'warning'" size="sm">
-            {{ statusData.endpoint_configured ? '已配置' : '缺失' }}
-          </FcBadge>
-        </template>
-      </FcStatCard>
+        <FcStatCard
+          label="服务地址"
+          :value="
+            statusData
+              ? statusData.base_url || (statusData.endpoint_configured ? '已配置' : '未配置')
+              : '—'
+          "
+          :tone="statusData?.endpoint_configured ? 'primary' : 'neutral'"
+        >
+          <template v-if="statusData" #badge>
+            <FcBadge :tone="statusData.endpoint_configured ? 'success' : 'warning'" size="sm">
+              {{ statusData.endpoint_configured ? '已配置' : '缺失' }}
+            </FcBadge>
+          </template>
+        </FcStatCard>
 
-      <FcStatCard
-        label="总结模型"
-        :value="
-          statusData
-            ? statusData.model || (statusData.model_configured ? '已配置' : '未配置')
-            : '—'
-        "
-        :tone="statusData?.model_configured ? 'primary' : 'neutral'"
-        :hint="statusData?.model_configured ? '用于生成结构化课程总结' : '请在设置中指定模型名称'"
-      >
-        <template v-if="statusData" #badge>
-          <FcBadge :tone="statusData.model_configured ? 'success' : 'warning'" size="sm">
-            {{ statusData.model_configured ? '已配置' : '缺失' }}
-          </FcBadge>
-        </template>
-      </FcStatCard>
+        <FcStatCard
+          label="总结模型"
+          :value="
+            statusData
+              ? statusData.model || (statusData.model_configured ? '已配置' : '未配置')
+              : '—'
+          "
+          :tone="statusData?.model_configured ? 'primary' : 'neutral'"
+        >
+          <template v-if="statusData" #badge>
+            <FcBadge :tone="statusData.model_configured ? 'success' : 'warning'" size="sm">
+              {{ statusData.model_configured ? '已配置' : '缺失' }}
+            </FcBadge>
+          </template>
+        </FcStatCard>
 
-      <FcStatCard
-        label="服务密钥"
-        :value="statusData ? (statusData.api_key_configured ? '已安全保存' : '未配置') : '—'"
-        :tone="statusData?.api_key_configured ? 'success' : 'warning'"
-        hint="仅以布尔状态展示，密钥永不返回前端"
-      >
-        <template v-if="statusData" #badge>
-          <FcBadge :tone="statusData.api_key_configured ? 'success' : 'danger'" size="sm" dot>
-            {{ statusData.api_key_configured ? '已设置' : '未设置' }}
-          </FcBadge>
-        </template>
-      </FcStatCard>
+        <FcStatCard
+          label="服务密钥"
+          :value="statusData ? (statusData.api_key_configured ? '已保存' : '未配置') : '—'"
+          :tone="statusData?.api_key_configured ? 'success' : 'warning'"
+        >
+          <template v-if="statusData" #badge>
+            <FcBadge :tone="statusData.api_key_configured ? 'success' : 'danger'" size="sm" dot>
+              {{ statusData.api_key_configured ? '已设置' : '未设置' }}
+            </FcBadge>
+          </template>
+        </FcStatCard>
+      </div>
     </section>
-    </details>
 
     <FcCard
       title="选择课次"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, watch, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { isTauri, invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { diagnostics, favorites } from './preferences'
@@ -56,6 +56,12 @@ const primary = [
   { url: '/accounts', label: '账户', icon: 'accounts' },
 ]
 const settingsLink = { url: '/settings', label: '设置', icon: 'settings' }
+const DevSourceIndicator = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('./components/DevSourceIndicator.vue'))
+  : null
+const devSourceCommand = import.meta.env.DEV
+  ? [{ url: '/dev-source', label: '数据源', icon: 'dev' }]
+  : []
 const developerLinks = [
   { url: '/events', label: '事件诊断', icon: 'dev' },
   { url: '/isolation', label: '插件隔离', icon: 'dev' },
@@ -69,7 +75,7 @@ const links = computed(() => [
   })).sort((a,b) => Number(favorites.value.includes(b.icon)) - Number(favorites.value.includes(a.icon))),
   ...(diagnostics.value ? developerLinks.filter(item => !runtime.isDesktopBackend || item.url === '/events') : []),
 ])
-const commands = computed(() => [...links.value, settingsLink, { url: '/about', label: '关于', icon: 'settings' }])
+const commands = computed(() => [...links.value, ...devSourceCommand, settingsLink, { url: '/about', label: '关于', icon: 'settings' }])
 const title = computed(() => commands.value.find(item => item.url === route.path)?.label)
 const compact = ref(false)
 const nav = ref<HTMLElement>()
@@ -240,6 +246,7 @@ onUnmounted(() => {
       </button>
 
       <div class="tb-right" data-tauri-drag-region>
+        <component :is="DevSourceIndicator" v-if="DevSourceIndicator && !onboarding" />
         <button v-if="accounts.hasActiveChallenge && !accounts.shouldShowChallengeModal" @click="accounts.reopenChallengeModal()">待验证</button>
         <button v-if="runtime.toasts.length" class="toast-chip" role="status" @click="runtime.dismissToast(runtime.toasts[0].id)">{{ runtime.toasts[0].text }}</button>
         <div id="plugin-actions" />

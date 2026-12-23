@@ -1,0 +1,2167 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-accent="blue" data-tag="rect" data-surface="group" data-density="normal">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FuckClassroom 插件界面方案实验室 — 非胶囊样式与拖拽布局</title>
+<style>
+:root {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "Cascadia Code", Consolas, monospace;
+
+  --bg: #f3f3f3;
+  --mica: #f6f7f9;
+  --surface: rgba(255, 255, 255, 0.84);
+  --surface-solid: #ffffff;
+  --surface-subtle: rgba(255, 255, 255, 0.54);
+  --surface-hover: rgba(0, 0, 0, 0.038);
+  --acrylic: rgba(252, 252, 252, 0.92);
+
+  --text: #1a1a1a;
+  --text-soft: #545454;
+  --text-muted: #767676;
+
+  --border: rgba(0, 0, 0, 0.075);
+  --border-strong: rgba(0, 0, 0, 0.16);
+  --stroke-bottom: rgba(0, 0, 0, 0.18);
+
+  --primary: #005fb8;
+  --primary-on: #ffffff;
+  --primary-soft: rgba(0, 95, 184, 0.09);
+  --primary-hover: #00519c;
+
+  --green: #0f7b0f;
+  --green-soft: #dff6dd;
+  --amber: #9d5d00;
+  --amber-soft: #fff4ce;
+  --red: #c42b1c;
+  --red-soft: #fde7e9;
+
+  --shadow-flyout: 0 8px 24px rgba(0, 0, 0, 0.12), 0 1px 4px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --pad-block: 16px;
+  --gap-grid: 14px;
+  --row-h: 44px;
+}
+
+html[data-theme="dark"] {
+  --bg: #1e1e20;
+  --mica: #242427;
+  --surface: rgba(255, 255, 255, 0.054);
+  --surface-solid: #2b2b2f;
+  --surface-subtle: rgba(255, 255, 255, 0.03);
+  --surface-hover: rgba(255, 255, 255, 0.065);
+  --acrylic: rgba(40, 40, 44, 0.92);
+
+  --text: #f3f3f3;
+  --text-soft: rgba(255, 255, 255, 0.76);
+  --text-muted: rgba(255, 255, 255, 0.48);
+
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.17);
+  --stroke-bottom: rgba(255, 255, 255, 0.14);
+
+  --primary: #60cdff;
+  --primary-on: #001f2e;
+  --primary-soft: rgba(96, 205, 255, 0.14);
+  --primary-hover: #7ad5ff;
+
+  --green: #6ccb5f;
+  --green-soft: rgba(108, 203, 95, 0.15);
+  --amber: #fce100;
+  --amber-soft: rgba(252, 225, 0, 0.15);
+  --red: #ff99a4;
+  --red-soft: rgba(255, 153, 164, 0.15);
+
+  --shadow-flyout: 0 12px 28px rgba(0, 0, 0, 0.46), 0 0 0 1px rgba(255, 255, 255, 0.09);
+}
+
+html[data-accent="teal"] { --primary: #00786c; --primary-hover: #006157; --primary-soft: rgba(0, 120, 108, 0.10); }
+html[data-theme="dark"][data-accent="teal"] { --primary: #4fd1c5; --primary-on: #002420; --primary-hover: #6ee2d7; --primary-soft: rgba(79, 209, 197, 0.14); }
+
+html[data-accent="indigo"] { --primary: #4338ca; --primary-hover: #3730a3; --primary-soft: rgba(67, 56, 202, 0.10); }
+html[data-theme="dark"][data-accent="indigo"] { --primary: #a5b4fc; --primary-on: #1e1b4b; --primary-hover: #c7d2fe; --primary-soft: rgba(165, 180, 252, 0.15); }
+
+html[data-accent="slate"] { --primary: #334155; --primary-hover: #1e293b; --primary-soft: rgba(51, 65, 85, 0.10); }
+html[data-theme="dark"][data-accent="slate"] { --primary: #cbd5e1; --primary-on: #0f172a; --primary-hover: #e2e8f0; --primary-soft: rgba(203, 213, 225, 0.14); }
+
+html[data-density="compact"] { --pad-block: 11px; --gap-grid: 10px; --row-h: 36px; }
+html[data-density="spacious"] { --pad-block: 20px; --gap-grid: 18px; --row-h: 52px; }
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--bg); color: var(--text);
+  font: 400 13.5px/1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.app-frame {
+  display: grid;
+  grid-template-columns: 212px minmax(0, 1fr);
+  height: 100vh;
+  background: var(--mica);
+}
+
+/* Sidebar */
+.nav-rail {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 10px;
+  gap: 10px;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+  overflow-y: auto;
+}
+
+.brand-head {
+  padding: 4px 8px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+}
+
+.brand-name {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.nav-group-label {
+  padding: 6px 8px 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px 0 12px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-soft);
+  font: 500 13px/1 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nav-item:hover { background: var(--surface-hover); color: var(--text); }
+
+.nav-item--active {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.nav-item--active::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 9px; bottom: 9px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--primary);
+}
+
+.nav-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.theme-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+.accent-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.accent-btn {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.accent-btn--active {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+/* Main Workspace */
+.main-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100vh;
+}
+
+/* Control Bar (Combinator Options) */
+.control-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.control-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ctrl-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.seg-btn {
+  height: 27px;
+  padding: 0 9px;
+  border: none;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-soft);
+  font: 500 12px/1 var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.seg-btn:last-child { border-right: none; }
+.seg-btn:hover { background: var(--surface-hover); color: var(--text); }
+.seg-btn--active {
+  background: var(--primary);
+  color: var(--primary-on);
+  font-weight: 600;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  border-bottom-color: var(--stroke-bottom);
+  background: var(--surface-solid);
+  color: var(--text);
+  font: 500 12.5px/1 var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 110ms ease, border-color 110ms ease, transform 80ms ease;
+}
+
+.btn:hover:not(:disabled) { background: var(--surface-hover); }
+.btn:active:not(:disabled) { transform: translateY(0.5px); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn--primary { background: var(--primary); border-color: var(--primary); color: var(--primary-on); }
+.btn--primary:hover:not(:disabled) { background: var(--primary-hover); }
+.btn--ghost { background: transparent; border-color: transparent; color: var(--text-soft); }
+.btn--ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.btn--danger { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 28%, transparent); color: var(--red); }
+
+/* Canvas */
+.canvas-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 26px 40px;
+}
+
+.canvas-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-grid);
+}
+
+.page-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.page-h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.hidden-tray {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-subtle);
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+/* Draggable Grid Modes */
+.module-grid {
+  display: grid;
+  gap: var(--gap-grid);
+  align-items: start;
+}
+
+.module-grid--1col { grid-template-columns: minmax(0, 1fr); }
+.module-grid--2col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.module-grid--sidebar-left { grid-template-columns: 320px minmax(0, 1fr); }
+.module-grid--sidebar-right { grid-template-columns: minmax(0, 1fr) 320px; }
+
+@media (max-width: 920px) {
+  .app-frame { grid-template-columns: 1fr; }
+  .nav-rail { display: none; }
+  .module-grid--2col,
+  .module-grid--sidebar-left,
+  .module-grid--sidebar-right { grid-template-columns: 1fr; }
+}
+
+/* Draggable Module Block — 3 Surface Modes */
+.mod-block {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  transition: transform 180ms var(--ease), border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+
+.mod-block--full { grid-column: 1 / -1; }
+
+html[data-surface="group"] .mod-block {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--pad-block);
+}
+
+html[data-surface="flat"] .mod-block {
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding: var(--pad-block) 2px;
+}
+
+html[data-surface="stroke"] .mod-block {
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: var(--pad-block);
+}
+
+.mod-block.is-dragging {
+  opacity: 0.42;
+  border-style: dashed;
+  border-color: var(--primary);
+}
+
+.mod-block.is-drop-before {
+  box-shadow: 0 -2px 0 0 var(--primary);
+}
+
+.mod-block.is-drop-after {
+  box-shadow: 0 2px 0 0 var(--primary);
+}
+
+.mod-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  cursor: grab;
+  user-select: none;
+}
+
+.mod-head:active { cursor: grabbing; }
+
+.mod-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.drag-grip {
+  display: inline-grid;
+  grid-template-columns: repeat(2, 3px);
+  gap: 2px;
+  padding: 4px 3px;
+  border-radius: 3px;
+  color: var(--text-muted);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.mod-head:hover .drag-grip { opacity: 1; background: var(--surface-hover); color: var(--primary); }
+.drag-grip i { width: 3px; height: 3px; background: currentColor; border-radius: 1px; display: block; }
+
+.mod-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mod-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.65;
+  transition: opacity 120ms ease;
+}
+
+.mod-block:hover .mod-controls { opacity: 1; }
+
+.mod-ctrl-btn {
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface-subtle);
+  color: var(--text-soft);
+  font: 500 11px/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.mod-ctrl-btn:hover { background: var(--surface-hover); color: var(--text); border-color: var(--border-strong); }
+
+/* =====================================================================
+ * 4 Non-Pill Status / Tag Variants
+ * =================================================================== */
+.fc-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-tag__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.fc-tag--primary { --tag-fg: var(--primary); --tag-bg: var(--primary-soft); }
+.fc-tag--success { --tag-fg: var(--green); --tag-bg: var(--green-soft); }
+.fc-tag--warning { --tag-fg: var(--amber); --tag-bg: var(--amber-soft); }
+.fc-tag--danger  { --tag-fg: var(--red); --tag-bg: var(--red-soft); }
+.fc-tag--neutral { --tag-fg: var(--text-soft); --tag-bg: var(--surface-hover); }
+
+/* 1. 微圆角方标 (4px rect) */
+html[data-tag="rect"] .fc-tag {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--tag-fg);
+  background: var(--tag-bg);
+  border: 1px solid color-mix(in srgb, var(--tag-fg) 20%, transparent);
+}
+html[data-tag="rect"] .fc-tag--neutral { border-color: var(--border); }
+
+/* 2. 色点 + 纯文字 (no box) */
+html[data-tag="dot"] .fc-tag {
+  height: 20px;
+  padding: 0 2px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  color: var(--tag-fg);
+}
+html[data-tag="dot"] .fc-tag:not(.has-dot)::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+/* 3. 左竖条标识 (left accent bar) */
+html[data-tag="bar"] .fc-tag {
+  height: 20px;
+  padding: 0 7px 0 6px;
+  border-radius: 2px;
+  color: var(--text);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-left: 2.5px solid var(--tag-fg);
+}
+html[data-tag="bar"] .fc-tag__dot { display: none; }
+
+/* 4. 下划线轻标 (minimal underline) */
+html[data-tag="line"] .fc-tag {
+  height: 20px;
+  padding: 0 2px 2px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--tag-fg);
+  border-bottom: 1.5px solid color-mix(in srgb, var(--tag-fg) 55%, transparent);
+}
+html[data-tag="line"] .fc-tag__dot { display: none; }
+
+/* Shared Domain UI Controls */
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.kpi-cell {
+  padding: 10px 12px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kpi-label { font-size: 12px; color: var(--text-muted); }
+.kpi-val { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.kpi-val--primary { color: var(--primary); }
+.kpi-val--green { color: var(--green); }
+.kpi-val--amber { color: var(--amber); }
+
+.toolbar-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.input, .select {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  border-bottom-color: var(--stroke-bottom);
+  background: var(--surface-solid);
+  color: var(--text);
+  font: 400 12.5px/1 var(--font-sans);
+  outline: none;
+}
+
+.input:focus, .select:focus { border-bottom: 2px solid var(--primary); }
+
+.filter-bar {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.filter-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-solid);
+  color: var(--text-soft);
+  font: 500 12px/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.filter-btn--active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+/* Tables & Lists */
+.list-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.list-table th {
+  text-align: left;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.list-table td {
+  height: var(--row-h);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.list-table tbody tr { transition: background-color 100ms ease; }
+.list-table tbody tr:hover { background: var(--surface-hover); }
+.list-table tbody tr.is-ctx { background: var(--primary-soft); }
+.list-table tbody tr:last-child td { border-bottom: none; }
+
+.row-stack { display: flex; flex-direction: column; }
+.row-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: var(--row-h);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  transition: background-color 100ms ease;
+}
+.row-item:last-child { border-bottom: none; }
+.row-item:hover { background: var(--surface-hover); }
+.row-item--active { background: var(--primary-soft); }
+.row-item--running { background: var(--primary-soft); }
+.row-item--running::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 8px; bottom: 8px;
+  width: 3px; border-radius: 2px; background: var(--primary);
+}
+
+.row-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.row-title { font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-sub { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-right { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+.mono { font-family: var(--font-mono); font-size: 12px; }
+
+/* Progress Bar (Non-pill 2px radius) */
+.prog-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--surface-hover);
+  overflow: hidden;
+}
+.prog-fill { height: 100%; border-radius: 2px; background: var(--primary); transition: width 240ms var(--ease); }
+.prog-fill--green { background: var(--green); }
+.prog-fill--red { background: var(--red); }
+
+/* Fluent Checkboxes */
+.f-check {
+  width: 16px; height: 16px; border-radius: 3px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-solid);
+  color: var(--primary-on);
+  display: inline-grid; place-items: center;
+  cursor: pointer; padding: 0; flex-shrink: 0;
+}
+.f-check--on { background: var(--primary); border-color: var(--primary); }
+.f-check--done { background: var(--surface-hover); border-color: var(--border); color: var(--text-muted); cursor: default; }
+
+/* Stepper & Square Step Indices */
+.step-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+.step-box {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px; border-radius: var(--radius-xs);
+  border: 1px solid var(--border); background: var(--surface-subtle);
+  font-size: 12px; color: var(--text-muted); cursor: pointer;
+}
+.step-box--active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+.step-box--done { border-color: color-mix(in srgb, var(--green) 45%, transparent); background: var(--green-soft); color: var(--green); font-weight: 600; }
+.step-num {
+  width: 18px; height: 18px; border-radius: 3px;
+  border: 1px solid currentColor;
+  display: inline-grid; place-items: center;
+  font-size: 11px; font-weight: 700; flex-shrink: 0;
+}
+
+/* Course cards grid */
+.course-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.course-tile {
+  padding: 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--surface-subtle);
+  display: flex; flex-direction: column; gap: 8px; cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.course-tile:hover { border-color: var(--primary); background: var(--surface-solid); }
+.course-tile__title { font-weight: 600; font-size: 13.5px; }
+
+/* Tag group */
+.tag-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* Recent shortcut button (non-pill) */
+.shortcut-btn {
+  height: 24px; padding: 0 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-soft);
+  font: 500 12px/1 var(--font-sans);
+  cursor: pointer;
+}
+.shortcut-btn:hover { background: var(--surface-hover); color: var(--text); border-color: var(--border-strong); }
+
+/* Reader box */
+.reader-box {
+  padding: 14px 16px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  line-height: 1.7;
+  font-size: 13px;
+}
+.reader-box h4 { margin: 0 0 6px; font-size: 14.5px; }
+.reader-box p { margin: 0 0 8px; color: var(--text-soft); }
+.reader-box ul { margin: 0; padding-left: 18px; color: var(--text-soft); }
+
+/* Fluent 2 Right-Click Context Menu */
+@keyframes ctx-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.ctx-menu {
+  position: fixed;
+  z-index: 2000;
+  min-width: 224px;
+  padding: 5px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--acrylic);
+  backdrop-filter: blur(24px);
+  box-shadow: var(--shadow-flyout);
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  animation: ctx-in 140ms var(--ease);
+}
+.ctx-menu.is-open { display: flex; }
+.ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text);
+  font: 400 13px/1.3 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-item:hover { background: var(--surface-hover); }
+.ctx-item--primary { font-weight: 600; }
+.ctx-item--primary svg { color: var(--primary); }
+.ctx-item--danger { color: var(--red); }
+.ctx-item--danger:hover { background: var(--red-soft); }
+.ctx-sep { height: 1px; margin: 3px 6px; background: var(--border); }
+
+/* Toast */
+.toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2100;
+  max-width: 440px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: var(--shadow-flyout);
+  font-size: 12.5px;
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 180ms var(--ease);
+}
+.toast.is-show { opacity: 1; transform: translateY(0); }
+
+/* Sub-tabs (underline) */
+.sub-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+.sub-tab {
+  padding: 6px 10px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--text-soft);
+  font: 500 13px/1 var(--font-sans);
+  cursor: pointer;
+}
+.sub-tab--active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="app-frame">
+  <aside class="nav-rail" aria-label="插件页面切换">
+    <div class="brand-head">
+      <span class="brand-name">插件布局方案台</span>
+    </div>
+    <div class="nav-group-label">全部 8 个插件页</div>
+    <nav id="pluginNav" class="nav-list"></nav>
+    <div class="nav-footer">
+      <div class="theme-row">
+        <span class="ctrl-label">主题色</span>
+        <div class="accent-dots" id="accentDots">
+          <button class="accent-btn accent-btn--active" data-accent="blue" style="background:#005fb8" title="经典蓝"></button>
+          <button class="accent-btn" data-accent="teal" style="background:#00786c" title="青瓷"></button>
+          <button class="accent-btn" data-accent="indigo" style="background:#4338ca" title="靛青"></button>
+          <button class="accent-btn" data-accent="slate" style="background:#475569" title="石墨"></button>
+        </div>
+      </div>
+      <div class="theme-row">
+        <button class="btn" id="btnTheme" style="width:100%">切换深色</button>
+      </div>
+    </div>
+  </aside>
+
+  <section class="main-col">
+    <header class="control-bar" aria-label="样式与布局组合选项">
+      <div class="control-group">
+        <span class="ctrl-label">快捷方案</span>
+        <div class="seg" id="presetSeg">
+          <button class="seg-btn" data-preset="a">方案 A · 极简流式</button>
+          <button class="seg-btn" data-preset="b">方案 B · 效率分栏</button>
+          <button class="seg-btn" data-preset="c">方案 C · 焦点看板</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <span class="ctrl-label">标签样式</span>
+        <div class="seg" id="tagSeg">
+          <button class="seg-btn" data-tag="rect">方标 4px</button>
+          <button class="seg-btn" data-tag="dot">色点文字</button>
+          <button class="seg-btn" data-tag="bar">左竖条</button>
+          <button class="seg-btn" data-tag="line">底线轻标</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <span class="ctrl-label">排布</span>
+        <div class="seg" id="layoutSeg">
+          <button class="seg-btn" data-layout="1col">单栏</button>
+          <button class="seg-btn" data-layout="2col">双栏</button>
+          <button class="seg-btn" data-layout="sidebar-left">左窄右宽</button>
+          <button class="seg-btn" data-layout="sidebar-right">左宽右窄</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <span class="ctrl-label">容器</span>
+        <div class="seg" id="surfaceSeg">
+          <button class="seg-btn" data-surface="group">分组面</button>
+          <button class="seg-btn" data-surface="flat">无框分隔</button>
+          <button class="seg-btn" data-surface="stroke">轻描边</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <span class="ctrl-label">密度</span>
+        <div class="seg" id="densitySeg">
+          <button class="seg-btn" data-density="compact">紧凑</button>
+          <button class="seg-btn" data-density="normal">标准</button>
+          <button class="seg-btn" data-density="spacious">舒展</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <button class="btn" id="btnReset">重置本页</button>
+        <button class="btn btn--primary" id="btnExport">复制当前方案</button>
+      </div>
+    </header>
+
+    <main class="canvas-scroll">
+      <div class="canvas-inner">
+        <div class="page-top">
+          <h1 class="page-h1" id="pageTitle"></h1>
+          <div class="control-group" id="pageExtraActions"></div>
+        </div>
+        <div id="hiddenTray" class="hidden-tray" style="display:none"></div>
+        <div id="moduleGrid" class="module-grid"></div>
+      </div>
+    </main>
+  </section>
+</div>
+
+<!-- Real Right-Click Context Menu for Classroom Downloads -->
+<div id="ctxMenu" class="ctx-menu" role="menu">
+  <button class="ctx-item ctx-item--primary" data-ctx="reveal">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M1.75 3.5A1.25 1.25 0 0 1 3 2.25h3.1c.33 0 .65.13.88.37l.9.9H13A1.25 1.25 0 0 1 14.25 4.75v7.5A1.25 1.25 0 0 1 13 13.5H3a1.25 1.25 0 0 1-1.25-1.25v-8.75Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>
+    <span>在文件资源管理器中打开</span>
+  </button>
+  <button class="ctx-item" data-ctx="open">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M6.5 3.5H3.75A1.25 1.25 0 0 0 2.5 4.75v7.5A1.25 1.25 0 0 0 3.75 13.5h7.5a1.25 1.25 0 0 0 1.25-1.25V9.5M9.5 2.5h4v4M13.5 2.5 7.5 8.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>用默认应用打开</span>
+  </button>
+  <button class="ctx-item" data-ctx="preview">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M4.5 3.25 12.25 8 4.5 12.75V3.25Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>
+    <span>播放预览</span>
+  </button>
+  <div class="ctx-sep"></div>
+  <button class="ctx-item" data-ctx="copy-name">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="5.25" y="5.25" width="8" height="8" rx="1.25" stroke="currentColor" stroke-width="1.25"/><path d="M3.75 10.75h-.5a1.25 1.25 0 0 1-1.25-1.25v-6a1.25 1.25 0 0 1 1.25-1.25h6a1.25 1.25 0 0 1 1.25 1.25v.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+    <span>复制文件名</span>
+  </button>
+  <button class="ctx-item" data-ctx="copy-path">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3 5.5h10M3 8.5h7M3 11.5h5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+    <span>复制相对路径</span>
+  </button>
+  <div class="ctx-sep"></div>
+  <button class="ctx-item ctx-item--danger" data-ctx="delete">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2.75 4.25h10.5M6 4.25V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.25M4.5 4.25l.5 8.5a1.25 1.25 0 0 0 1.25 1.15h3.5A1.25 1.25 0 0 0 11 12.75l.5-8.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>删除本地文件</span>
+  </button>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  const STORAGE_KEY = 'fc.layout.playground.v2';
+
+  const tag = (text, tone = 'neutral', dot = false) =>
+    `<span class="fc-tag fc-tag--${tone}${dot ? ' has-dot' : ''}">${dot ? '<span class="fc-tag__dot"></span>' : ''}${text}</span>`;
+
+  // Interactive demo state per plugin
+  const runtimeState = {
+    crCategory: 'all',
+    crFiles: [
+      { id: 'f1', name: '第04讲_进程调度算法.mp4', course: '操作系统 A', lesson: '09-23 第4讲', cat: 'video', catLabel: '视频', tone: 'primary', size: '412.6 MB', time: '2026-09-23 11:45', path: '操作系统A/2026-09-23/第04讲_进程调度算法.mp4' },
+      { id: 'f2', name: '第04讲_课件板书.pdf', course: '操作系统 A', lesson: '09-23 第4讲', cat: 'document', catLabel: '课件', tone: 'success', size: '18.4 MB', time: '2026-09-23 11:48', path: '操作系统A/2026-09-23/第04讲_课件板书.pdf' },
+      { id: 'f3', name: '第03讲_TCP拥塞控制.mp4', course: '计算机网络', lesson: '09-21 第3讲', cat: 'video', catLabel: '视频', tone: 'primary', size: '386.2 MB', time: '2026-09-21 16:20', path: '计算机网络/2026-09-21/第03讲_TCP拥塞控制.mp4' },
+      { id: 'f4', name: '第03讲_语音字幕.srt', course: '计算机网络', lesson: '09-21 第3讲', cat: 'document', catLabel: '字幕', tone: 'neutral', size: '94.2 KB', time: '2026-09-21 16:35', path: '计算机网络/2026-09-21/第03讲_语音字幕.srt' },
+      { id: 'f5', name: '第02讲_音频轨.m4a', course: '编译原理', lesson: '09-18 第2讲', cat: 'audio', catLabel: '音频', tone: 'warning', size: '62.8 MB', time: '2026-09-18 10:15', path: '编译原理/2026-09-18/第02讲_音频轨.m4a' }
+    ],
+    procSelected: new Set(['l4', 'l5']),
+    procLessons: [
+      { id: 'l1', title: '09-14 第1讲 · 操作系统引论', done: true, status: 'done', meta: '语音转写 · PPT 识别 · 已完成' },
+      { id: 'l2', title: '09-16 第2讲 · 进程与线程模型', done: true, status: 'done', meta: '语音转写 · PPT 识别 · 已完成' },
+      { id: 'l3', title: '09-21 第3讲 · 处理机调度', done: false, status: 'running', pct: 64, msg: '语音转写中 · 64%', meta: '预计剩余 42 秒' },
+      { id: 'l4', title: '09-23 第4讲 · 同步与互斥信号量', done: false, status: 'idle', meta: '未提取 · 含 48 页课件' },
+      { id: 'l5', title: '09-28 第5讲 · 死锁检测与避免', done: false, status: 'idle', meta: '未提取 · 含 36 页课件' }
+    ],
+    attTab: 'sms',
+    attSmsStep: 2,
+    summaryRaw: false,
+    labCourse: 'lab1',
+    labSelectedGroup: { lab1: 'g1', lab2: 'g2_1', lab3: '' },
+    csFilterOpen: false,
+    ocrCacheCleared: false
+  };
+
+  const LAB_COURSES_DATA = {
+    lab1: {
+      name: '操作系统实验',
+      meta: 'LAB204 · 按组选课 · 共 3 个可选分组',
+      groups: [
+        {
+          id: 'g1', name: '第 1 组（周三 5-6 节）', cap: '28 / 30', pct: 93, full: false,
+          window: '2026-09-10 09:00 至 2026-09-25 22:00',
+          items: [
+            { title: '实验一：进程控制与调度模拟', time: '第 4 周 周三 5-6 节', teacher: '王强', room: '实训楼 5-402' },
+            { title: '实验二：信号量与进程同步互斥', time: '第 6 周 周三 5-6 节', teacher: '李明', room: '实训楼 5-404' },
+            { title: '实验三：虚拟内存分页与置换', time: '第 8 周 周三 5-6 节', teacher: '王强', room: '实训楼 5-402' }
+          ]
+        },
+        {
+          id: 'g2', name: '第 2 组（周四 7-8 节）', cap: '30 / 30', pct: 100, full: true,
+          window: '2026-09-10 09:00 至 2026-09-25 22:00',
+          items: [
+            { title: '实验一：进程控制与调度模拟', time: '第 4 周 周四 7-8 节', teacher: '赵敏', room: '实训楼 5-401' },
+            { title: '实验二：信号量与进程同步互斥', time: '第 6 周 周四 7-8 节', teacher: '赵敏', room: '实训楼 5-401' },
+            { title: '实验三：虚拟内存分页与置换', time: '第 8 周 周四 7-8 节', teacher: '陈涛', room: '实训楼 5-405' }
+          ]
+        },
+        {
+          id: 'g3', name: '第 3 组（周五 3-4 节）', cap: '17 / 30', pct: 57, full: false,
+          window: '2026-09-10 09:00 至 2026-09-25 22:00',
+          items: [
+            { title: '实验一：进程控制与调度模拟', time: '第 5 周 周五 3-4 节', teacher: '周琳', room: '实训楼 5-402' },
+            { title: '实验二：信号量与进程同步互斥', time: '第 7 周 周五 3-4 节', teacher: '李明', room: '实训楼 5-404' },
+            { title: '实验三：虚拟内存分页与置换', time: '第 9 周 周五 3-4 节', teacher: '周琳', room: '实训楼 5-402' }
+          ]
+        }
+      ]
+    },
+    lab2: {
+      name: '计算机网络实验',
+      meta: 'LAB308 · 按组选课 · 共 2 个可选分组',
+      groups: [
+        {
+          id: 'g2_1', name: 'A 组（周二 5-6 节）', cap: '24 / 28', pct: 86, full: false,
+          window: '2026-09-12 09:00 至 2026-09-28 22:00',
+          items: [
+            { title: '实验一：Wireshark 抓包与协议分析', time: '第 5 周 周二 5-6 节', teacher: '刘洋', room: '网络室 3-206' },
+            { title: '实验二：VLAN 与静态路由配置', time: '第 7 周 周二 5-6 节', teacher: '黄磊', room: '网络室 3-208' },
+            { title: '实验三：OSPF 动态路由综合实验', time: '第 9 周 周二 5-6 节', teacher: '刘洋', room: '网络室 3-208' }
+          ]
+        },
+        {
+          id: 'g2_2', name: 'B 组（周四 3-4 节）', cap: '28 / 28', pct: 100, full: true,
+          window: '2026-09-12 09:00 至 2026-09-28 22:00',
+          items: [
+            { title: '实验一：Wireshark 抓包与协议分析', time: '第 5 周 周四 3-4 节', teacher: '孙静', room: '网络室 3-206' },
+            { title: '实验二：VLAN 与静态路由配置', time: '第 7 周 周四 3-4 节', teacher: '黄磊', room: '网络室 3-208' },
+            { title: '实验三：OSPF 动态路由综合实验', time: '第 9 周 周四 3-4 节', teacher: '孙静', room: '网络室 3-208' }
+          ]
+        }
+      ]
+    },
+    lab3: {
+      name: '微机原理实验',
+      meta: 'LAB116 · 按组选课 · 共 2 个可选分组',
+      groups: [
+        {
+          id: 'g3_1', name: '第 1 组（周一 7-8 节）', cap: '22 / 24', pct: 92, full: false,
+          window: '2026-09-15 09:00 至 2026-09-30 22:00',
+          items: [
+            { title: '实验一：汇编语言调试与寻址', time: '第 6 周 周一 7-8 节', teacher: '徐帆', room: '硬件室 2-301' },
+            { title: '实验二：8255 并行接口控制', time: '第 8 周 周一 7-8 节', teacher: '吴迪', room: '硬件室 2-305' }
+          ]
+        },
+        {
+          id: 'g3_2', name: '第 2 组（周三 3-4 节）', cap: '24 / 24', pct: 100, full: true,
+          window: '2026-09-15 09:00 至 2026-09-30 22:00',
+          items: [
+            { title: '实验一：汇编语言调试与寻址', time: '第 6 周 周三 3-4 节', teacher: '徐帆', room: '硬件室 2-301' },
+            { title: '实验二：8255 并行接口控制', time: '第 8 周 周三 3-4 节', teacher: '徐帆', room: '硬件室 2-305' }
+          ]
+        }
+      ]
+    }
+  };
+
+  // All 8 Plugin Page Definitions with Draggable Modules
+  const PLUGINS = [
+    {
+      id: 'classroom',
+      name: '课程与文件管理',
+      defaultConfig: { layout: '2col', tag: 'dot', surface: 'group', density: 'normal' },
+      modules: [
+        {
+          id: 'cr-files', title: '本地文件管理（支持右键打开资源管理器）', full: true,
+          render: () => {
+            const cats = [
+              { id: 'all', label: '全部' },
+              { id: 'video', label: '视频' },
+              { id: 'audio', label: '音频' },
+              { id: 'document', label: '课件/字幕' }
+            ];
+            const rows = runtimeState.crFiles.filter(f => runtimeState.crCategory === 'all' || f.cat === runtimeState.crCategory);
+            return `
+              <div class="toolbar-line">
+                <div class="filter-bar">
+                  ${cats.map(c => `<button class="filter-btn${runtimeState.crCategory === c.id ? ' filter-btn--active' : ''}" data-cr-cat="${c.id}">${c.label}</button>`).join('')}
+                </div>
+                <span class="ctrl-label">右键任意文件行可直接在本地资源管理器中定位</span>
+              </div>
+              <table class="list-table">
+                <thead>
+                  <tr><th>文件名</th><th>课程 / 课次</th><th>类型</th><th style="text-align:right">大小</th><th style="text-align:right">操作</th></tr>
+                </thead>
+                <tbody>
+                  ${rows.map(f => `
+                    <tr data-file-id="${f.id}">
+                      <td>
+                        <div class="row-title">${f.name}</div>
+                        <div class="row-sub mono">${f.path}</div>
+                      </td>
+                      <td>
+                        <div>${f.course}</div>
+                        <div class="row-sub">${f.lesson}</div>
+                      </td>
+                      <td>${tag(f.catLabel, f.tone)}</td>
+                      <td style="text-align:right">${f.size}</td>
+                      <td style="text-align:right">
+                        <button class="btn btn--ghost" data-reveal-id="${f.id}">在文件夹中打开</button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            `;
+          }
+        },
+        {
+          id: 'cr-live', title: '正在直播', full: false,
+          render: () => `
+            <div class="row-stack">
+              <div class="row-item">
+                <div class="row-main">
+                  <div class="row-title">操作系统 A · 第 5 讲</div>
+                  <div class="row-sub">花江 16204 · 10:05 – 11:45</div>
+                </div>
+                <div class="row-right">
+                  ${tag('直播中', 'success', true)}
+                  <button class="btn btn--primary" data-toast="已进入直播课堂">进入</button>
+                </div>
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'cr-stats', title: '学期概览', full: false,
+          render: () => `
+            <div class="kpi-strip">
+              <div class="kpi-cell"><span class="kpi-label">本学期课程</span><span class="kpi-val kpi-val--primary">8</span></div>
+              <div class="kpi-cell"><span class="kpi-label">已下载文件</span><span class="kpi-val">${runtimeState.crFiles.length}</span></div>
+              <div class="kpi-cell"><span class="kpi-label">本地占用</span><span class="kpi-val">880 MB</span></div>
+            </div>
+          `
+        },
+        {
+          id: 'cr-courses', title: '我的课程', full: true,
+          render: () => `
+            <div class="course-grid">
+              ${[
+                { name: '操作系统 A', teacher: '王老师', count: '16 课次', state: '直播中', tone: 'success', dot: true },
+                { name: '计算机网络', teacher: '李老师', count: '14 课次', state: '已同步', tone: 'neutral', dot: false },
+                { name: '编译原理', teacher: '张老师', count: '12 课次', state: '已同步', tone: 'neutral', dot: false },
+                { name: '数据库系统', teacher: '陈老师', count: '10 课次', state: '有新录像', tone: 'primary', dot: true }
+              ].map(c => `
+                <div class="course-tile" data-toast="打开课程：${c.name}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                    ${tag(c.state, c.tone, c.dot)}
+                    <span class="row-sub">${c.count}</span>
+                  </div>
+                  <div class="course-tile__title">${c.name}</div>
+                  <div class="row-sub">${c.teacher}</div>
+                </div>
+              `).join('')}
+            </div>
+          `
+        }
+      ]
+    },
+    {
+      id: 'processing',
+      name: '课次文字提取',
+      defaultConfig: { layout: '1col', tag: 'line', surface: 'flat', density: 'normal' },
+      modules: [
+        {
+          id: 'proc-progress', title: '当前批量任务', full: true,
+          render: () => `
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <div class="tag-row">
+                  ${tag('进行中', 'primary', true)}
+                  <strong>操作系统 A · 批量提取</strong>
+                  <span class="row-sub">已完成 2 / 5</span>
+                </div>
+                <span class="mono">64%</span>
+              </div>
+              <div class="prog-track"><div class="prog-fill" style="width:64%"></div></div>
+              <div class="row-sub">正在处理：09-21 第3讲 · 处理机调度 — 语音转写中（64%）</div>
+            </div>
+          `
+        },
+        {
+          id: 'proc-batch', title: '课次多选列表', full: false,
+          render: () => {
+            const selectable = runtimeState.procLessons.filter(l => !l.done && l.status !== 'running');
+            const selectedCount = selectable.filter(l => runtimeState.procSelected.has(l.id)).length;
+            return `
+              <div class="toolbar-line">
+                <div class="control-group">
+                  <button class="btn" data-proc-action="all">全选未处理</button>
+                  <button class="btn btn--ghost" data-proc-action="none">全不选</button>
+                  <span class="row-sub">已选 ${selectedCount} 节</span>
+                </div>
+                <button class="btn btn--primary" data-toast="已提交 ${selectedCount} 节课次的提取任务" ${selectedCount === 0 ? 'disabled' : ''}>开始提取 (${selectedCount})</button>
+              </div>
+              <div class="row-stack">
+                ${runtimeState.procLessons.map(l => {
+                  const checked = runtimeState.procSelected.has(l.id);
+                  const cls = l.status === 'running' ? 'row-item row-item--running' : 'row-item';
+                  const checkHtml = l.done
+                    ? `<button class="f-check f-check--done" title="已处理，不参与全选" disabled>✓</button>`
+                    : l.status === 'running'
+                      ? `<button class="f-check" disabled>·</button>`
+                      : `<button class="f-check${checked ? ' f-check--on' : ''}" data-proc-toggle="${l.id}">${checked ? '✓' : ''}</button>`;
+                  const statusBadge = l.done
+                    ? tag('已提取', 'success')
+                    : l.status === 'running'
+                      ? tag(l.msg, 'primary', true)
+                      : tag('待处理', 'neutral');
+                  return `
+                    <div class="${cls}">
+                      ${checkHtml}
+                      <div class="row-main">
+                        <div class="row-title" style="${l.done ? 'color:var(--text-soft)' : ''}">${l.title}</div>
+                        <div class="row-sub">${l.meta}</div>
+                      </div>
+                      <div class="row-right">${statusBadge}</div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `;
+          }
+        },
+        {
+          id: 'proc-recent', title: '最近打开与单课输出', full: false,
+          render: () => `
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <div class="tag-row">
+                <span class="row-sub">最近：</span>
+                <button class="shortcut-btn" data-toast="切换到 第1讲 输出">操作系统 · 第1讲</button>
+                <button class="shortcut-btn" data-toast="切换到 第2讲 输出">操作系统 · 第2讲</button>
+                <button class="shortcut-btn" data-toast="切换到 第3讲 输出">计网 · 第3讲</button>
+              </div>
+              <div class="reader-box">
+                <h4>combined.md · 09-16 第2讲</h4>
+                <p>线程是 CPU 调度的基本单位，进程是资源分配的基本单位。用户级线程切换无需陷入内核态。</p>
+                <div class="tag-row">
+                  ${tag('transcript.md', 'primary')}
+                  ${tag('slides_ocr.md', 'neutral')}
+                  ${tag('14.2 KB', 'neutral')}
+                </div>
+              </div>
+            </div>
+          `
+        }
+      ]
+    },
+    {
+      id: 'transcription',
+      name: '语音转写',
+      defaultConfig: { layout: 'sidebar-left', tag: 'bar', surface: 'stroke', density: 'compact' },
+      modules: [
+        {
+          id: 'asr-env', title: '推理环境诊断', full: false,
+          render: () => `
+            <div class="kpi-strip">
+              <div class="kpi-cell"><span class="kpi-label">加速设备</span><span class="kpi-val kpi-val--green">CUDA</span></div>
+              <div class="kpi-cell"><span class="kpi-label">当前模型</span><span class="kpi-val">small</span></div>
+              <div class="kpi-cell"><span class="kpi-label">计算精度</span><span class="kpi-val kpi-val--primary">float16</span></div>
+            </div>
+          `
+        },
+        {
+          id: 'asr-compute', title: '支持精度与运行库', full: false,
+          render: () => `
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <strong>NVIDIA CUDA</strong>
+                ${tag('可用 (1 卡)', 'success', true)}
+              </div>
+              <div class="tag-row">
+                ${tag('float16', 'primary')}
+                ${tag('int8_float16', 'neutral')}
+                ${tag('int8', 'neutral')}
+                ${tag('float32', 'neutral')}
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;padding-top:6px;border-top:1px solid var(--border)">
+                <strong>CPU 兜底</strong>
+                ${tag('可用', 'success', true)}
+              </div>
+              <div class="tag-row">
+                ${tag('int8', 'neutral')}
+                ${tag('float32', 'neutral')}
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'asr-models', title: '本地语音模型列表', full: true,
+          render: () => `
+            <table class="list-table">
+              <thead><tr><th>模型</th><th>状态</th><th style="text-align:right">大小</th><th style="text-align:right">操作</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><span class="mono">small</span> ${tag('当前配置', 'primary')}</td>
+                  <td>${tag('已安装', 'success', true)}</td>
+                  <td style="text-align:right">484 MB</td>
+                  <td style="text-align:right"><button class="btn btn--ghost" data-toast="校验 small 模型">校验</button> <button class="btn btn--danger" data-toast="删除模型确认">删除</button></td>
+                </tr>
+                <tr>
+                  <td><span class="mono">large-v3-turbo</span></td>
+                  <td>${tag('下载中 42%', 'primary', true)}</td>
+                  <td style="text-align:right">1.6 GB</td>
+                  <td style="text-align:right"><div class="prog-track" style="width:110px;display:inline-block"><div class="prog-fill" style="width:42%"></div></div></td>
+                </tr>
+                <tr>
+                  <td><span class="mono">medium</span></td>
+                  <td>${tag('未安装', 'neutral', true)}</td>
+                  <td style="text-align:right">1.5 GB</td>
+                  <td style="text-align:right"><button class="btn btn--primary" data-toast="开始下载 medium">下载模型</button></td>
+                </tr>
+              </tbody>
+            </table>
+          `
+        }
+      ]
+    },
+    {
+      id: 'ocr',
+      name: '课件文字识别',
+      defaultConfig: { layout: '1col', tag: 'dot', surface: 'flat', density: 'normal' },
+      modules: [
+        {
+          id: 'ocr-engines', title: '识别引擎状态', full: true,
+          render: () => `
+            <div class="course-grid">
+              ${[
+                { name: 'RapidOCR (ONNX)', badges: [['可用', 'success', true], ['当前生效', 'primary', false]], desc: '本地离线识别中英文课件' },
+                { name: 'Tesseract OCR', badges: [['未就绪', 'neutral', true]], desc: '系统命令行兜底引擎' },
+                { name: 'AI 视觉识别', badges: [['可用', 'success', true]], desc: '复杂公式与手写板书识别' }
+              ].map(e => `
+                <div class="course-tile">
+                  <div class="course-tile__title">${e.name}</div>
+                  <div class="tag-row">${e.badges.map(b => tag(b[0], b[1], b[2])).join('')}</div>
+                  <div class="row-sub">${e.desc}</div>
+                </div>
+              `).join('')}
+            </div>
+          `
+        },
+        {
+          id: 'ocr-params', title: '运行参数', full: false,
+          render: () => `
+            <div class="kpi-strip">
+              <div class="kpi-cell"><span class="kpi-label">引擎策略</span><span class="kpi-val mono">auto</span></div>
+              <div class="kpi-cell"><span class="kpi-label">并发 / 线程</span><span class="kpi-val">2 × 4</span></div>
+              <div class="kpi-cell"><span class="kpi-label">最大边长</span><span class="kpi-val">1600 px</span></div>
+              <div class="kpi-cell"><span class="kpi-label">方向分类</span><span class="kpi-val">已开启</span></div>
+            </div>
+          `
+        },
+        {
+          id: 'ocr-cache', title: '识别结果缓存', full: false,
+          render: () => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+              <div class="tag-row">
+                ${tag('持久缓存已开启', 'success', true)}
+                ${tag(runtimeState.ocrCacheCleared ? '0 条' : '318 条', 'primary')}
+                ${tag(runtimeState.ocrCacheCleared ? '0 B' : '12.4 MB', 'neutral')}
+              </div>
+              <button class="btn btn--danger" data-ocr-clear="1" ${runtimeState.ocrCacheCleared ? 'disabled' : ''}>清空 OCR 缓存</button>
+            </div>
+          `
+        }
+      ]
+    },
+    {
+      id: 'ai_summary',
+      name: 'AI 课程总结',
+      defaultConfig: { layout: '1col', tag: 'dot', surface: 'flat', density: 'normal' },
+      modules: [
+        {
+          id: 'ai-status', title: '服务配置', full: true,
+          render: () => `
+            <div class="kpi-strip">
+              <div class="kpi-cell"><span class="kpi-label">服务状态</span><div style="margin-top:2px">${tag('已就绪', 'success', true)}</div></div>
+              <div class="kpi-cell"><span class="kpi-label">模型</span><span class="kpi-val mono" style="font-size:15px">gpt-4.1-mini</span></div>
+              <div class="kpi-cell"><span class="kpi-label">密钥状态</span><div style="margin-top:2px">${tag('已保存', 'success')}</div></div>
+            </div>
+          `
+        },
+        {
+          id: 'ai-picker', title: '选择课次', full: false,
+          render: () => `
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <input class="input" value="164663" aria-label="课程编号" />
+              <input class="input" value="lesson_02" aria-label="课次编号" />
+              <div class="control-group">
+                <button class="btn" data-toast="已加载已有总结">加载总结</button>
+                <button class="btn btn--primary" data-toast="已提交 AI 总结任务">生成总结</button>
+              </div>
+              <div class="tag-row" style="padding-top:6px;border-top:1px solid var(--border)">
+                <span class="row-sub">最近：</span>
+                <button class="shortcut-btn" data-toast="加载 操作系统 · 第1讲">操作系统 · 第1讲</button>
+                <button class="shortcut-btn" data-toast="加载 操作系统 · 第2讲">操作系统 · 第2讲</button>
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'ai-reader', title: '总结阅读器', full: false,
+          render: () => `
+            <div class="toolbar-line">
+              <div class="tag-row">
+                ${tag('summary.md', 'primary')}
+                ${tag('3.8 KB', 'neutral')}
+                ${tag('1,920 字', 'neutral')}
+              </div>
+              <div class="control-group">
+                <button class="btn btn--ghost" data-summary-toggle="1">${runtimeState.summaryRaw ? '阅读视图' : '查看源码'}</button>
+                <button class="btn" data-toast="已复制总结内容">复制</button>
+              </div>
+            </div>
+            <div class="reader-box">
+              ${runtimeState.summaryRaw
+                ? `<pre class="mono" style="margin:0;white-space:pre-wrap">## 核心知识点\n- 进程控制块（PCB）保存现场与调度信息\n- 就绪 / 运行 / 阻塞三态转换条件</pre>`
+                : `<h4>操作系统 A · 第 2 讲核心脉络</h4><ul><li>进程控制块（PCB）是进程存在的唯一标识</li><li>就绪态与运行态由调度器切换，I/O 请求触发阻塞</li><li>用户态线程与内核态线程的开销对比</li></ul>`
+              }
+            </div>
+          `
+        }
+      ]
+    },
+    {
+      id: 'attendance',
+      name: '课程签到',
+      defaultConfig: { layout: '2col', tag: 'rect', surface: 'group', density: 'normal' },
+      modules: [
+        {
+          id: 'att-session', title: '课堂派账号状态', full: true,
+          render: () => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+              <div class="tag-row">
+                <strong class="mono">138****6021</strong>
+                ${tag('会话有效', 'success', true)}
+                ${tag('短信验证码登录', 'primary')}
+                <span class="row-sub">最近检查 09:12</span>
+              </div>
+              <div class="control-group">
+                <button class="btn" data-toast="会话验证通过">检查登录状态</button>
+                <button class="btn btn--danger" data-toast="退出确认">退出登录</button>
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'att-login', title: '账号登录', full: false,
+          render: () => `
+            <div class="sub-tabs">
+              <button class="sub-tab${runtimeState.attTab === 'pwd' ? ' sub-tab--active' : ''}" data-att-tab="pwd">密码登录</button>
+              <button class="sub-tab${runtimeState.attTab === 'sms' ? ' sub-tab--active' : ''}" data-att-tab="sms">短信验证码登录</button>
+            </div>
+            ${runtimeState.attTab === 'pwd'
+              ? `<div style="display:flex;flex-direction:column;gap:8px"><input class="input" placeholder="手机号或邮箱" /><input class="input" type="password" placeholder="密码" /><div><button class="btn btn--primary" data-toast="提交登录">登录课堂派</button></div></div>`
+              : `
+                <div class="step-row">
+                  ${[1, 2, 3].map(n => `
+                    <div class="step-box${runtimeState.attSmsStep === n ? ' step-box--active' : runtimeState.attSmsStep > n ? ' step-box--done' : ''}" data-att-step="${n}">
+                      <span class="step-num">${n}</span>
+                      <span>${n === 1 ? '手机号' : n === 2 ? '图形码' : '短信登录'}</span>
+                    </div>
+                  `).join('')}
+                </div>
+                <div style="display:flex;gap:8px">
+                  <input class="input" style="flex:1" placeholder="${runtimeState.attSmsStep === 1 ? '11 位手机号' : runtimeState.attSmsStep === 2 ? '输入图形验证码' : '输入短信验证码'}" />
+                  <button class="btn btn--primary" data-att-next="1">下一步</button>
+                </div>
+              `
+            }
+          `
+        },
+        {
+          id: 'att-qr', title: '直播二维码识别', full: false,
+          render: () => `
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <div class="kpi-strip">
+                <div class="kpi-cell"><span class="kpi-label">识别引擎</span><div style="margin-top:2px">${tag('已就绪', 'success', true)}</div></div>
+                <div class="kpi-cell"><span class="kpi-label">当前后端</span><span class="kpi-val mono" style="font-size:14px">zxing-cpp</span></div>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+                <input class="input mono" placeholder="课程 ID" value="164663" />
+                <input class="input mono" placeholder="课堂 ID" value="98211" />
+                <input class="input mono" placeholder="PPT 页" value="18" />
+              </div>
+              <div><button class="btn btn--primary" data-toast="扫描完成：识别到 1 个课堂派签到码">立即识别并签到</button></div>
+            </div>
+          `
+        }
+      ]
+    },
+    {
+      id: 'course_selection',
+      name: '本科选课',
+      defaultConfig: { layout: '1col', tag: 'dot', surface: 'flat', density: 'normal' },
+      modules: [
+        {
+          id: 'cs-status', title: '教务会话与批次', full: true,
+          render: () => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div class="tag-row">
+                ${tag('教务会话有效', 'success', true)}
+                <span class="row-sub">2026-2027 第一学期 · 正选阶段（开放中）</span>
+              </div>
+              <div class="control-group">
+                <button class="btn btn--primary" data-toast="正在刷新选课信息">刷新选课信息</button>
+                <button class="btn" data-toast="会话有效">验证</button>
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'cs-table', title: '可选课程列表', full: false,
+          render: () => `
+            <div class="toolbar-line">
+              <input class="input" style="width:220px" placeholder="筛选课程或教师" />
+              <div class="control-group">
+                <button class="btn${runtimeState.csFilterOpen ? ' btn--primary' : ''}" data-cs-filter="1">${runtimeState.csFilterOpen ? '收起筛选' : '筛选'}</button>
+              </div>
+            </div>
+            ${runtimeState.csFilterOpen ? `<div class="toolbar-line" style="padding:8px 10px;border:1px solid var(--border);border-radius:4px;background:var(--surface-subtle)"><label><input type="checkbox" checked /> 仅看未满课程</label><label><input type="checkbox" /> 自动刷新人数</label></div>` : ''}
+            <table class="list-table">
+              <thead><tr><th>课程 / 教学班</th><th>时间地点</th><th style="text-align:right">余量</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><div class="row-title">人工智能导论</div><div class="row-sub mono">CS3021 · 01班 · 2.5学分</div></td>
+                  <td>周二 3-4节 · 花江 11302</td>
+                  <td style="text-align:right">78 / 90</td>
+                  <td>${tag('可选', 'success', true)}</td>
+                  <td style="text-align:right"><button class="btn btn--primary" data-toast="已提交选课：人工智能导论">选课</button></td>
+                </tr>
+                <tr>
+                  <td><div class="row-title">网络安全实战</div><div class="row-sub mono">CS4108 · 02班 · 2.0学分</div></td>
+                  <td>周四 5-6节 · 实训楼 401</td>
+                  <td style="text-align:right">60 / 60</td>
+                  <td>${tag('已满', 'danger', true)}</td>
+                  <td style="text-align:right"><button class="btn" data-toast="已加入候补队列">候补</button></td>
+                </tr>
+                <tr>
+                  <td><div class="row-title">Linux 内核分析</div><div class="row-sub mono">CS3882 · 01班 · 2.0学分</div></td>
+                  <td>周一 7-8节 · 花江 16205</td>
+                  <td style="text-align:right">42 / 50</td>
+                  <td>${tag('已选', 'primary', true)}</td>
+                  <td style="text-align:right"><button class="btn btn--danger" data-toast="3 秒内可撤销退课">退课</button></td>
+                </tr>
+              </tbody>
+            </table>
+          `
+        },
+        {
+          id: 'cs-queue', title: '定时 / 候补队列', full: false,
+          render: () => `
+            <div class="row-stack">
+              <div class="row-item">
+                <div class="row-main">
+                  <div class="row-title">网络安全实战 · 02班</div>
+                  <div class="row-sub">每 15 秒检查余量 · 已检查 24 次</div>
+                </div>
+                <div class="row-right">
+                  ${tag('监控中', 'primary', true)}
+                  <button class="btn btn--ghost" data-toast="已暂停候补">暂停</button>
+                </div>
+              </div>
+              <div class="row-item">
+                <div class="row-main">
+                  <div class="row-title">现代密码学 · 01班</div>
+                  <div class="row-sub">等待开放批次自动提交</div>
+                </div>
+                <div class="row-right">
+                  ${tag('待开放', 'warning', true)}
+                  <button class="btn btn--ghost" data-toast="已移除任务">移除</button>
+                </div>
+              </div>
+            </div>
+          `
+        }
+      ]
+    },
+    {
+      id: 'lab_selection',
+      name: '实验选课',
+      defaultConfig: { layout: 'sidebar-left', tag: 'bar', surface: 'stroke', density: 'compact' },
+      modules: [
+        {
+          id: 'lab-step1', title: '实验课程', full: false,
+          render: () => `
+            <div class="row-stack">
+              ${Object.entries(LAB_COURSES_DATA).map(([id, c]) => {
+                const picked = runtimeState.labSelectedGroup[id];
+                const pickedGrp = c.groups.find(g => g.id === picked);
+                return `
+                  <div class="row-item${runtimeState.labCourse === id ? ' row-item--active' : ''}" style="cursor:pointer" data-lab-course="${id}">
+                    <div class="row-main">
+                      <div class="row-title">${c.name}</div>
+                      <div class="row-sub">${pickedGrp ? '已选：' + pickedGrp.name : c.meta}</div>
+                    </div>
+                    ${pickedGrp ? tag('已选组', 'success') : tag('待选组', 'warning')}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `
+        },
+        {
+          id: 'lab-step2', title: '按组选课与包含实验明细', full: false,
+          render: () => {
+            const cid = runtimeState.labCourse;
+            const course = LAB_COURSES_DATA[cid];
+            const selectedGid = runtimeState.labSelectedGroup[cid];
+            return `
+              <div style="display:flex;flex-direction:column;gap:10px">
+                ${course.groups.map(g => {
+                  const isSel = selectedGid === g.id;
+                  const teachers = [...new Set(g.items.map(i => i.teacher))].join('、');
+                  return `
+                    <div style="border:1px solid ${isSel ? 'var(--green)' : 'var(--border-strong)'};border-radius:6px;overflow:hidden;background:var(--surface-solid)">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;background:var(--surface-subtle);border-bottom:1px solid var(--border);flex-wrap:wrap">
+                        <div style="display:flex;flex-direction:column;gap:2px">
+                          <div class="tag-row">
+                            <strong>${g.name}</strong>
+                            ${isSel ? tag('已选该组', 'success') : g.full ? tag('已满', 'danger') : tag('可选', 'primary')}
+                            <span class="row-sub">打包含 ${g.items.length} 次实验 · 教师：${teachers}</span>
+                          </div>
+                          <div class="row-sub">选课窗口：${g.window}</div>
+                        </div>
+                        <div class="control-group">
+                          <span class="mono" style="font-size:11.5px;color:var(--text-soft)">${g.cap}</span>
+                          <div class="prog-track" style="width:52px"><div class="prog-fill${g.full ? ' prog-fill--red' : ''}" style="width:${g.pct}%"></div></div>
+                          ${isSel
+                            ? `<button class="btn btn--danger" data-lab-drop="${cid}">退选该组</button>`
+                            : g.full
+                              ? `<button class="btn" data-toast="已加入候补：${course.name} · ${g.name}">候补该组</button>`
+                              : `<button class="btn btn--primary" data-lab-pick="${cid}:${g.id}">选此分组</button>`
+                          }
+                        </div>
+                      </div>
+                      <table class="list-table">
+                        <thead><tr><th>包含实验</th><th>上课时间</th><th>授课教师</th><th>实验地点</th></tr></thead>
+                        <tbody>
+                          ${g.items.map(it => `
+                            <tr>
+                              <td><strong>${it.title}</strong></td>
+                              <td>${it.time}</td>
+                              <td>${it.teacher}</td>
+                              <td>${it.room}</td>
+                            </tr>
+                          `).join('')}
+                        </tbody>
+                      </table>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `;
+          }
+        },
+        {
+          id: 'lab-waitlist', title: '实验分组候补监控', full: true,
+          render: () => `
+            <div class="row-stack">
+              <div class="row-item">
+                <div class="row-main">
+                  <div class="row-title">操作系统实验 · 第 2 组（周四 7-8 节 · 含实验一~三）</div>
+                  <div class="row-sub">每 30 秒自动检测该组空位 · 教师：赵敏、陈涛</div>
+                </div>
+                <div class="row-right">
+                  ${tag('候补运行中', 'primary')}
+                  <button class="btn btn--ghost" data-toast="已取消该组候补">取消</button>
+                </div>
+              </div>
+            </div>
+          `
+        }
+      ]
+    }
+  ];
+
+  // Saved layout & option state per plugin
+  function createDefaultPageState(plugin) {
+    return {
+      layout: plugin.defaultConfig.layout,
+      tag: plugin.defaultConfig.tag,
+      surface: plugin.defaultConfig.surface,
+      density: plugin.defaultConfig.density,
+      order: plugin.modules.map(m => m.id),
+      fullIds: plugin.modules.filter(m => m.full).map(m => m.id),
+      hiddenIds: []
+    };
+  }
+
+  let savedAll = {};
+  try {
+    savedAll = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {};
+  } catch { savedAll = {}; }
+
+  const pageStates = {};
+  for (const p of PLUGINS) {
+    const def = createDefaultPageState(p);
+    const prev = savedAll[p.id];
+    if (prev && Array.isArray(prev.order)) {
+      const validIds = p.modules.map(m => m.id);
+      const mergedOrder = prev.order.filter(id => validIds.includes(id));
+      for (const id of validIds) if (!mergedOrder.includes(id)) mergedOrder.push(id);
+      pageStates[p.id] = {
+        layout: prev.layout || def.layout,
+        tag: prev.tag || def.tag,
+        surface: prev.surface || def.surface,
+        density: prev.density || def.density,
+        order: mergedOrder,
+        fullIds: Array.isArray(prev.fullIds) ? prev.fullIds.filter(id => validIds.includes(id)) : def.fullIds,
+        hiddenIds: Array.isArray(prev.hiddenIds) ? prev.hiddenIds.filter(id => validIds.includes(id)) : []
+      };
+    } else {
+      pageStates[p.id] = def;
+    }
+  }
+
+  let activePluginId = 'classroom';
+  let draggingId = null;
+  let ctxFileId = null;
+  let toastTimer = null;
+
+  function persist() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(pageStates)); } catch {}
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('is-show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('is-show'), 2800);
+  }
+
+  function currentPlugin() { return PLUGINS.find(p => p.id === activePluginId); }
+  function currentState() { return pageStates[activePluginId]; }
+
+  function syncRootAttrs() {
+    const st = currentState();
+    document.documentElement.dataset.tag = st.tag;
+    document.documentElement.dataset.surface = st.surface;
+    document.documentElement.dataset.density = st.density;
+
+    document.querySelectorAll('#tagSeg .seg-btn').forEach(b => b.classList.toggle('seg-btn--active', b.dataset.tag === st.tag));
+    document.querySelectorAll('#layoutSeg .seg-btn').forEach(b => b.classList.toggle('seg-btn--active', b.dataset.layout === st.layout));
+    document.querySelectorAll('#surfaceSeg .seg-btn').forEach(b => b.classList.toggle('seg-btn--active', b.dataset.surface === st.surface));
+    document.querySelectorAll('#densitySeg .seg-btn').forEach(b => b.classList.toggle('seg-btn--active', b.dataset.density === st.density));
+  }
+
+  function renderNav() {
+    const nav = document.getElementById('pluginNav');
+    nav.innerHTML = PLUGINS.map(p => `
+      <button class="nav-item${p.id === activePluginId ? ' nav-item--active' : ''}" data-plugin="${p.id}">
+        <span>${p.name}</span>
+        <span class="nav-count">${p.modules.length}</span>
+      </button>
+    `).join('');
+  }
+
+  function renderPage() {
+    const plugin = currentPlugin();
+    const st = currentState();
+    syncRootAttrs();
+
+    document.getElementById('pageTitle').textContent = plugin.name;
+
+    // Hidden modules restore tray
+    const tray = document.getElementById('hiddenTray');
+    if (st.hiddenIds.length > 0) {
+      tray.style.display = 'flex';
+      tray.innerHTML = `<span>已隐藏模块：</span>` + st.hiddenIds.map(id => {
+        const mod = plugin.modules.find(m => m.id === id);
+        return `<button class="shortcut-btn" data-restore-mod="${id}">+ ${mod ? mod.title : id}</button>`;
+      }).join('');
+    } else {
+      tray.style.display = 'none';
+      tray.innerHTML = '';
+    }
+
+    const grid = document.getElementById('moduleGrid');
+    grid.className = `module-grid module-grid--${st.layout}`;
+
+    const visibleIds = st.order.filter(id => !st.hiddenIds.includes(id));
+    grid.innerHTML = visibleIds.map(id => {
+      const mod = plugin.modules.find(m => m.id === id);
+      if (!mod) return '';
+      const isFull = st.fullIds.includes(id);
+      const showSpanBtn = st.layout !== '1col';
+      return `
+        <section class="mod-block${isFull && st.layout !== '1col' ? ' mod-block--full' : ''}" draggable="true" data-mod-id="${id}">
+          <div class="mod-head" title="按住鼠标拖动调整顺序">
+            <div class="mod-head-left">
+              <span class="drag-grip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+              <h2 class="mod-title">${mod.title}</h2>
+            </div>
+            <div class="mod-controls">
+              ${showSpanBtn ? `<button class="mod-ctrl-btn" data-toggle-span="${id}">${isFull ? '单栏宽' : '通栏'}</button>` : ''}
+              <button class="mod-ctrl-btn" data-hide-mod="${id}">隐藏</button>
+            </div>
+          </div>
+          <div class="mod-body">${mod.render()}</div>
+        </section>
+      `;
+    }).join('');
+
+    bindDragAndDrop();
+  }
+
+  function bindDragAndDrop() {
+    const blocks = document.querySelectorAll('#moduleGrid .mod-block');
+    blocks.forEach(el => {
+      el.addEventListener('dragstart', (e) => {
+        draggingId = el.dataset.modId;
+        el.classList.add('is-dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', draggingId);
+      });
+
+      el.addEventListener('dragend', () => {
+        draggingId = null;
+        document.querySelectorAll('#moduleGrid .mod-block').forEach(b => {
+          b.classList.remove('is-dragging', 'is-drop-before', 'is-drop-after');
+        });
+      });
+
+      el.addEventListener('dragover', (e) => {
+        if (!draggingId || draggingId === el.dataset.modId) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = el.getBoundingClientRect();
+        const before = (e.clientY - rect.top) < rect.height / 2;
+        el.classList.toggle('is-drop-before', before);
+        el.classList.toggle('is-drop-after', !before);
+      });
+
+      el.addEventListener('dragleave', () => {
+        el.classList.remove('is-drop-before', 'is-drop-after');
+      });
+
+      el.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const targetId = el.dataset.modId;
+        if (!draggingId || draggingId === targetId) return;
+        const rect = el.getBoundingClientRect();
+        const before = (e.clientY - rect.top) < rect.height / 2;
+        const st = currentState();
+        const fromIdx = st.order.indexOf(draggingId);
+        if (fromIdx === -1) return;
+        st.order.splice(fromIdx, 1);
+        let toIdx = st.order.indexOf(targetId);
+        if (!before) toIdx += 1;
+        st.order.splice(toIdx, 0, draggingId);
+        persist();
+        renderPage();
+        showToast('已更新模块排列顺序');
+      });
+    });
+  }
+
+  // Context Menu for Classroom Files
+  const ctxMenu = document.getElementById('ctxMenu');
+  function closeCtx() {
+    ctxMenu.classList.remove('is-open');
+    ctxFileId = null;
+    document.querySelectorAll('tr.is-ctx').forEach(r => r.classList.remove('is-ctx'));
+  }
+
+  function openCtx(fileId, x, y, rowEl) {
+    closeCtx();
+    ctxFileId = fileId;
+    if (rowEl) rowEl.classList.add('is-ctx');
+    const pad = 8;
+    const w = 230, h = 230;
+    const clampedX = Math.min(Math.max(pad, x), Math.max(pad, window.innerWidth - w - pad));
+    const clampedY = Math.min(Math.max(pad, y), Math.max(pad, window.innerHeight - h - pad));
+    ctxMenu.style.left = clampedX + 'px';
+    ctxMenu.style.top = clampedY + 'px';
+    ctxMenu.classList.add('is-open');
+  }
+
+  document.addEventListener('contextmenu', (e) => {
+    const tr = e.target.closest('tr[data-file-id]');
+    if (!tr) { closeCtx(); return; }
+    e.preventDefault();
+    openCtx(tr.dataset.fileId, e.clientX, e.clientY, tr);
+  });
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('#ctxMenu')) closeCtx();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCtx(); });
+
+  ctxMenu.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ctx]');
+    if (!btn || !ctxFileId) return;
+    const file = runtimeState.crFiles.find(f => f.id === ctxFileId);
+    const action = btn.dataset.ctx;
+    closeCtx();
+    if (!file) return;
+    if (action === 'reveal') {
+      showToast(`资源管理器已定位：downloads/${file.path}`);
+    } else if (action === 'open') {
+      showToast(`使用系统默认应用打开：${file.name}`);
+    } else if (action === 'preview') {
+      showToast(`打开内联预览：${file.name}`);
+    } else if (action === 'copy-name') {
+      navigator.clipboard?.writeText(file.name).catch(() => {});
+      showToast(`已复制文件名：${file.name}`);
+    } else if (action === 'copy-path') {
+      navigator.clipboard?.writeText(file.path).catch(() => {});
+      showToast(`已复制相对路径：${file.path}`);
+    } else if (action === 'delete') {
+      runtimeState.crFiles = runtimeState.crFiles.filter(f => f.id !== file.id);
+      renderPage();
+      showToast(`已删除：${file.name}`);
+    }
+  });
+
+  // Global delegated clicks
+  document.addEventListener('click', (e) => {
+    const navBtn = e.target.closest('[data-plugin]');
+    if (navBtn) {
+      activePluginId = navBtn.dataset.plugin;
+      renderNav();
+      renderPage();
+      return;
+    }
+
+    const presetBtn = e.target.closest('[data-preset]');
+    if (presetBtn) {
+      const st = currentState();
+      const k = presetBtn.dataset.preset;
+      if (k === 'a') { st.layout = '1col'; st.tag = 'dot'; st.surface = 'flat'; st.density = 'normal'; }
+      if (k === 'b') { st.layout = '2col'; st.tag = 'rect'; st.surface = 'group'; st.density = 'normal'; }
+      if (k === 'c') { st.layout = 'sidebar-left'; st.tag = 'bar'; st.surface = 'stroke'; st.density = 'compact'; }
+      persist();
+      renderPage();
+      showToast(`已应用${presetBtn.textContent}`);
+      return;
+    }
+
+    const tagBtn = e.target.closest('[data-tag]');
+    if (tagBtn) { currentState().tag = tagBtn.dataset.tag; persist(); syncRootAttrs(); return; }
+
+    const layoutBtn = e.target.closest('[data-layout]');
+    if (layoutBtn) { currentState().layout = layoutBtn.dataset.layout; persist(); renderPage(); return; }
+
+    const surfBtn = e.target.closest('[data-surface]');
+    if (surfBtn) { currentState().surface = surfBtn.dataset.surface; persist(); syncRootAttrs(); return; }
+
+    const densBtn = e.target.closest('[data-density]');
+    if (densBtn) { currentState().density = densBtn.dataset.density; persist(); syncRootAttrs(); return; }
+
+    const accBtn = e.target.closest('[data-accent]');
+    if (accBtn) {
+      document.documentElement.dataset.accent = accBtn.dataset.accent;
+      document.querySelectorAll('#accentDots .accent-btn').forEach(b => b.classList.toggle('accent-btn--active', b === accBtn));
+      return;
+    }
+
+    const spanBtn = e.target.closest('[data-toggle-span]');
+    if (spanBtn) {
+      const id = spanBtn.dataset.toggleSpan;
+      const st = currentState();
+      if (st.fullIds.includes(id)) st.fullIds = st.fullIds.filter(x => x !== id);
+      else st.fullIds.push(id);
+      persist();
+      renderPage();
+      return;
+    }
+
+    const hideBtn = e.target.closest('[data-hide-mod]');
+    if (hideBtn) {
+      const id = hideBtn.dataset.hideMod;
+      const st = currentState();
+      if (!st.hiddenIds.includes(id)) st.hiddenIds.push(id);
+      persist();
+      renderPage();
+      return;
+    }
+
+    const restoreBtn = e.target.closest('[data-restore-mod]');
+    if (restoreBtn) {
+      const id = restoreBtn.dataset.restoreMod;
+      const st = currentState();
+      st.hiddenIds = st.hiddenIds.filter(x => x !== id);
+      persist();
+      renderPage();
+      return;
+    }
+
+    // Domain interactions
+    const crCat = e.target.closest('[data-cr-cat]');
+    if (crCat) { runtimeState.crCategory = crCat.dataset.crCat; renderPage(); return; }
+
+    const revealBtn = e.target.closest('[data-reveal-id]');
+    if (revealBtn) {
+      const file = runtimeState.crFiles.find(f => f.id === revealBtn.dataset.revealId);
+      if (file) showToast(`资源管理器已定位：downloads/${file.path}`);
+      return;
+    }
+
+    const procToggle = e.target.closest('[data-proc-toggle]');
+    if (procToggle) {
+      const id = procToggle.dataset.procToggle;
+      if (runtimeState.procSelected.has(id)) runtimeState.procSelected.delete(id);
+      else runtimeState.procSelected.add(id);
+      renderPage();
+      return;
+    }
+
+    const procAct = e.target.closest('[data-proc-action]');
+    if (procAct) {
+      if (procAct.dataset.procAction === 'all') {
+        runtimeState.procLessons.filter(l => !l.done && l.status !== 'running').forEach(l => runtimeState.procSelected.add(l.id));
+      } else {
+        runtimeState.procSelected.clear();
+      }
+      renderPage();
+      return;
+    }
+
+    const attTab = e.target.closest('[data-att-tab]');
+    if (attTab) { runtimeState.attTab = attTab.dataset.attTab; renderPage(); return; }
+
+    const attStep = e.target.closest('[data-att-step]');
+    if (attStep) { runtimeState.attSmsStep = Number(attStep.dataset.attStep); renderPage(); return; }
+
+    const attNext = e.target.closest('[data-att-next]');
+    if (attNext) {
+      runtimeState.attSmsStep = runtimeState.attSmsStep >= 3 ? 1 : runtimeState.attSmsStep + 1;
+      renderPage();
+      return;
+    }
+
+    if (e.target.closest('[data-summary-toggle]')) {
+      runtimeState.summaryRaw = !runtimeState.summaryRaw;
+      renderPage();
+      return;
+    }
+
+    const labC = e.target.closest('[data-lab-course]');
+    if (labC) { runtimeState.labCourse = labC.dataset.labCourse; renderPage(); return; }
+
+    const labPick = e.target.closest('[data-lab-pick]');
+    if (labPick) {
+      const [cid, gid] = labPick.dataset.labPick.split(':');
+      runtimeState.labSelectedGroup[cid] = gid;
+      renderPage();
+      const grp = LAB_COURSES_DATA[cid]?.groups.find(g => g.id === gid);
+      showToast(`已整组选课：${LAB_COURSES_DATA[cid]?.name} · ${grp?.name || gid}`);
+      return;
+    }
+
+    const labDrop = e.target.closest('[data-lab-drop]');
+    if (labDrop) {
+      const cid = labDrop.dataset.labDrop;
+      runtimeState.labSelectedGroup[cid] = '';
+      renderPage();
+      showToast(`已退选整组：${LAB_COURSES_DATA[cid]?.name}`);
+      return;
+    }
+
+    if (e.target.closest('[data-cs-filter]')) {
+      runtimeState.csFilterOpen = !runtimeState.csFilterOpen;
+      renderPage();
+      return;
+    }
+
+    if (e.target.closest('[data-ocr-clear]')) {
+      runtimeState.ocrCacheCleared = true;
+      renderPage();
+      showToast('已清空 318 条 OCR 持久缓存');
+      return;
+    }
+
+    const toastBtn = e.target.closest('[data-toast]');
+    if (toastBtn) { showToast(toastBtn.dataset.toast); return; }
+  });
+
+  document.getElementById('btnTheme').addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    document.getElementById('btnTheme').textContent = next === 'dark' ? '切换浅色' : '切换深色';
+  });
+
+  document.getElementById('btnReset').addEventListener('click', () => {
+    pageStates[activePluginId] = createDefaultPageState(currentPlugin());
+    persist();
+    renderPage();
+    showToast('已恢复当前页面默认布局');
+  });
+
+  document.getElementById('btnExport').addEventListener('click', () => {
+    const summary = {};
+    for (const p of PLUGINS) {
+      const st = pageStates[p.id];
+      summary[p.id] = {
+        页面: p.name,
+        排布: st.layout,
+        标签样式: st.tag,
+        容器: st.surface,
+        密度: st.density,
+        模块顺序: st.order,
+        通栏模块: st.fullIds,
+        隐藏模块: st.hiddenIds
+      };
+    }
+    const text = JSON.stringify(summary, null, 2);
+    navigator.clipboard?.writeText(text).then(
+      () => showToast('已复制全部 8 个页面的组合配置（JSON），可直接发给我按此落地'),
+      () => showToast('当前页方案：' + JSON.stringify(summary[activePluginId]))
+    );
+  });
+
+  renderNav();
+  renderPage();
+})();
+</script>
+</body>
+</html>

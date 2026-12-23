@@ -1,0 +1,18 @@
+[package]
+name = "fc-mock-academic-server"
+version = "0.1.0"
+edition = "2021"
+description = "High-performance Rust mock academic backend for FuckClassroom development (course selection & lab selection)."
+
+[[bin]]
+name = "fc-mock-academic-server"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.23"
+chrono = { version = "0.4", features = ["clock"] }
+http = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+url = "2"

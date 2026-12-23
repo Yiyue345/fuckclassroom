@@ -86,40 +86,6 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
 
 <template>
   <div class="cr-stack">
-    <!-- Top KPI Strip -->
-    <section class="cr-stats-grid" aria-label="课程录播概览指标">
-      <FcStatCard
-        label="当前学期课程"
-        :value="courses.length"
-        :hint="selectedTerm ? selectedTerm.name : '全部已同步课程'"
-        tone="primary"
-      />
-      <FcStatCard
-        label="正在直播"
-        :value="liveLessons.length"
-        :hint="liveLessons.length > 0 ? '点击下方卡片一键进入直播间' : '当前时段暂无直播课次'"
-        :tone="liveLessons.length > 0 ? 'success' : 'neutral'"
-      >
-        <template v-if="liveLessons.length > 0" #badge>
-          <FcBadge tone="success" dot pulse size="sm">LIVE</FcBadge>
-        </template>
-      </FcStatCard>
-      <FcStatCard
-        label="本地已下载文件"
-        :value="fileSummary.count"
-        :hint="`累计占用 ${formatFileSize(fileSummary.size_bytes)}`"
-        tone="neutral"
-        clickable
-        @click="emit('open-downloads')"
-      />
-      <FcStatCard
-        label="后台任务"
-        :value="runningTaskCount"
-        :hint="`已完成 ${completedTaskCount} 项`"
-        :tone="runningTaskCount > 0 ? 'warning' : 'neutral'"
-      />
-    </section>
-
     <!-- Error Notices -->
     <FcBanner v-if="courseError" tone="warning" title="课程列表同步异常">
       {{ courseError }}
@@ -128,54 +94,88 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
       {{ liveError }}
     </FcBanner>
 
-    <!-- Live Lessons Spotlight Strip -->
-    <section v-if="liveLessons.length > 0" class="cr-live-strip" aria-label="正在直播的课次">
-      <div class="cr-live-strip__head">
-        <div class="cr-live-strip__title-group">
-          <FcBadge tone="success" dot pulse size="sm">正在直播</FcBadge>
-          <h2 class="cr-section-title">实时课堂直通车</h2>
-          <span class="cr-muted-count fc-tabular">{{ liveLessons.length }} 场</span>
+    <!-- 2-Column Top Grid: Live Spotlight + Semester KPI Overview -->
+    <div class="cr-overview-top" :class="{ 'cr-overview-top--split': liveLessons.length > 0 }">
+      <section v-if="liveLessons.length > 0" class="cr-live-strip" aria-label="正在直播的课次">
+        <div class="cr-live-strip__head">
+          <div class="cr-live-strip__title-group">
+            <h2 class="cr-section-title">正在直播</h2>
+            <FcBadge tone="success" dot pulse size="sm">{{ liveLessons.length }} 场</FcBadge>
+          </div>
         </div>
-        <span class="cr-muted-hint">HLS 低延迟拉流 + 实时课件自动同步</span>
-      </div>
 
-      <div class="cr-live-grid">
-        <article
-          v-for="item in liveLessons"
-          :key="`${item.course_id}:${item.lesson_id}`"
-          class="cr-live-card"
-        >
-          <div class="cr-live-card__body">
-            <div class="cr-live-card__meta">
-              <span class="cr-live-card__course">{{ item.course_title }}</span>
-              <span v-if="item.room_name" class="cr-live-card__room">{{ item.room_name }}</span>
+        <div class="cr-live-grid">
+          <article
+            v-for="item in liveLessons"
+            :key="`${item.course_id}:${item.lesson_id}`"
+            class="cr-live-card"
+          >
+            <div class="cr-live-card__body">
+              <div class="cr-live-card__meta">
+                <span class="cr-live-card__course">{{ item.course_title }}</span>
+                <span v-if="item.room_name" class="cr-live-card__room">{{ item.room_name }}</span>
+              </div>
+              <h3 class="cr-live-card__lesson">{{ item.lesson_title }}</h3>
+              <div class="cr-live-card__foot">
+                <span v-if="item.lecturer">主讲：{{ item.lecturer }}</span>
+                <span class="fc-tabular">{{ formatTimeRange(item.start_at, item.end_at) }}</span>
+              </div>
             </div>
-            <h3 class="cr-live-card__lesson">{{ item.lesson_title }}</h3>
-            <div class="cr-live-card__foot">
-              <span v-if="item.lecturer">主讲：{{ item.lecturer }}</span>
-              <span class="fc-tabular">{{ formatTimeRange(item.start_at, item.end_at) }}</span>
+            <div class="cr-live-card__action">
+              <FcButton variant="primary" size="sm" @click="emit('enter-live', item)">
+                进入直播
+              </FcButton>
             </div>
-          </div>
-          <div class="cr-live-card__action">
-            <FcButton variant="primary" size="sm" @click="emit('enter-live', item)">
-              <template #icon>
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
-                  <path d="M4.2 3.1a.8.8 0 0 1 1.2-.68l8.1 4.9a.8.8 0 0 1 0 1.36l-8.1 4.9A.8.8 0 0 1 4.2 12.9V3.1Z" />
-                </svg>
-              </template>
-              进入直播
-            </FcButton>
-          </div>
-        </article>
-      </div>
-    </section>
+          </article>
+        </div>
+      </section>
+
+      <section class="cr-stats-group" aria-label="学期概览指标">
+        <div class="cr-stats-group__head">
+          <h2 class="cr-section-title">学期概览</h2>
+          <span v-if="selectedTerm" class="cr-term-label">{{ selectedTerm.name }}</span>
+        </div>
+        <div class="cr-stats-grid" :class="{ 'cr-stats-grid--compact': liveLessons.length > 0 }">
+          <FcStatCard
+            label="当前学期课程"
+            :value="courses.length"
+            :hint="selectedTerm ? selectedTerm.name : '全部已同步课程'"
+            tone="primary"
+          />
+          <FcStatCard
+            label="正在直播"
+            :value="liveLessons.length"
+            :hint="liveLessons.length > 0 ? '点击左侧卡片进入直播' : '当前无直播课次'"
+            :tone="liveLessons.length > 0 ? 'success' : 'neutral'"
+          >
+            <template v-if="liveLessons.length > 0" #badge>
+              <FcBadge tone="success" dot pulse size="sm">直播中</FcBadge>
+            </template>
+          </FcStatCard>
+          <FcStatCard
+            label="已下载文件"
+            :value="fileSummary.count"
+            :hint="`占用 ${formatFileSize(fileSummary.size_bytes)}`"
+            tone="neutral"
+            clickable
+            @click="emit('open-downloads')"
+          />
+          <FcStatCard
+            label="后台任务"
+            :value="runningTaskCount"
+            :hint="`已完成 ${completedTaskCount} 项`"
+            :tone="runningTaskCount > 0 ? 'warning' : 'neutral'"
+          />
+        </div>
+      </section>
+    </div>
 
     <!-- Main Courses Section -->
     <FcCard>
       <template #header>
         <div class="cr-card-head-inline">
           <h2 class="cr-section-title">课程目录</h2>
-          <span v-if="selectedTerm" class="cr-term-pill">{{ selectedTerm.name }}</span>
+          <span v-if="selectedTerm" class="cr-term-label">{{ selectedTerm.name }}</span>
           <span class="cr-muted-count fc-tabular">
             显示 {{ filteredCourses.length }} / {{ courses.length }} 门
           </span>
@@ -192,11 +192,13 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
           />
           <button
             type="button"
-            class="cr-filter-pill"
-            :class="{ 'cr-filter-pill--active': liveOnly }"
+            class="cr-filter-toggle"
+            :class="{ 'cr-filter-toggle--active': liveOnly }"
+            :aria-pressed="liveOnly"
             :disabled="liveLessons.length === 0 && !liveOnly"
             @click="liveOnly = !liveOnly"
           >
+            <span class="cr-filter-toggle__dot" aria-hidden="true" />
             仅看直播中
           </button>
         </div>

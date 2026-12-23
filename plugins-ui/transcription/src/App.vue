@@ -10,7 +10,6 @@ import {
   FcModal,
   FcProgressBar,
   FcSearchInput,
-  FcStatCard,
   FcTabs,
   type FcTabItem,
   type FcTableColumn,
@@ -231,7 +230,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="plugin-page">
+  <main class="plugin-page transcription-page" data-fc-tag="bar">
     <header class="plugin-header">
       <div class="plugin-header__titles">
         <h1 class="plugin-header__title">语音转写</h1>
@@ -297,151 +296,138 @@ onBeforeUnmount(() => {
       {{ successNotice }}
     </FcBanner>
 
-    <details class="fc-expander"><summary>查看状态</summary>
-    <section class="stat-grid" aria-label="语音转写运行诊断">
-      <FcStatCard
-        label="推理加速环境"
-        :value="
-          statusData
-            ? statusData.cuda_available
-              ? `CUDA (${statusData.cuda_device_count} GPU)`
-              : statusData.cpu_available
-                ? 'CPU 推理'
-                : '运行库未就绪'
-            : '—'
-        "
-        :tone="
-          statusData
-            ? statusData.cuda_available
-              ? 'success'
-              : statusData.cpu_available
-                ? 'primary'
-                : 'danger'
-            : 'neutral'
-        "
-        :hint="
-          statusData
-            ? statusData.cuda_available
-              ? `CTranslate2 ${statusData.ctranslate2_version || '可用'}`
-              : statusData.cuda_reason || `CTranslate2 ${statusData.ctranslate2_version || '未知'}`
-            : '等待连接'
-        "
-      >
-        <template v-if="statusData" #badge>
-          <FcBadge :tone="statusData.cuda_available ? 'success' : 'neutral'" size="sm" dot>
+    <!-- Sidebar-Left (320px + 1fr): Runtime Env + Device/Compute Precision -->
+    <div class="asr-top-grid">
+      <section class="asr-panel" aria-label="推理环境诊断">
+        <div class="asr-panel__head">
+          <h2 class="asr-panel__title">推理环境诊断</h2>
+          <FcBadge v-if="statusData" :tone="statusData.cuda_available ? 'success' : 'neutral'" size="sm">
             {{ statusData.cuda_available ? 'GPU 加速' : 'CPU 模式' }}
           </FcBadge>
-        </template>
-      </FcStatCard>
-
-      <FcStatCard
-        label="当前配置模型"
-        :value="statusData?.model ?? '—'"
-        :tone="statusData ? (configuredModelInstalled ? 'success' : 'warning') : 'neutral'"
-        :hint="
-          statusData
-            ? `已缓存 ${statusData.installed_models.length} / ${statusData.models.length} 个模型 · 共 ${formatBytes(totalInstalledBytes)}`
-            : '等待读取配置'
-        "
-      >
-        <template v-if="statusData" #badge>
-          <FcBadge :tone="configuredModelInstalled ? 'success' : 'warning'" size="sm">
-            {{ configuredModelInstalled ? '已缓存' : '待下载' }}
-          </FcBadge>
-        </template>
-      </FcStatCard>
-
-      <FcStatCard
-        label="设备与计算精度"
-        :value="statusData ? `${statusData.device.toUpperCase()} / ${statusData.compute_type}` : '—'"
-        tone="primary"
-        :hint="
-          statusData
-            ? `auto 设备当前解析为 ${statusData.auto_device.toUpperCase()}`
-            : '等待读取推理配置'
-        "
-      />
-
-      <FcStatCard
-        label="活动下载任务"
-        :value="statusData ? statusData.active_download_tasks.length : 0"
-        :tone="(statusData?.active_download_tasks.length ?? 0) > 0 ? 'primary' : 'neutral'"
-        :hint="
-          (statusData?.active_download_tasks.length ?? 0) > 0
-            ? '正在自动每 2.5 秒刷新下载进度'
-            : '当前无进行中的模型下载'
-        "
-      >
-        <template v-if="statusData" #badge>
-          <FcBadge
-            :tone="statusData.active_download_tasks.length > 0 ? 'primary' : 'neutral'"
-            size="sm"
-            dot
-            :pulse="statusData.active_download_tasks.length > 0"
-          >
-            {{ statusData.active_download_tasks.length > 0 ? '下载中' : '空闲' }}
-          </FcBadge>
-        </template>
-      </FcStatCard>
-    </section>
-    </details>
-
-    <details v-if="statusData" class="fc-expander"><summary>设备与精度</summary>
-      <div class="fc-expander__body">
-      <div class="runtime-grid">
-        <div class="runtime-box">
-          <div class="runtime-box__head">
-            <span class="runtime-box__title">CPU 推理引擎</span>
-            <FcBadge :tone="statusData.cpu_available ? 'success' : 'danger'" size="sm" dot>
-              {{ statusData.cpu_available ? '可用' : '不可用' }}
-            </FcBadge>
+        </div>
+        <div class="asr-kv-list">
+          <div class="asr-kv-row">
+            <span class="asr-kv-label">加速环境</span>
+            <span class="asr-kv-val">
+              {{
+                statusData
+                  ? statusData.cuda_available
+                    ? `CUDA (${statusData.cuda_device_count} GPU)`
+                    : statusData.cpu_available
+                      ? 'CPU 推理'
+                      : '未就绪'
+                  : '—'
+              }}
+            </span>
           </div>
-          <p class="runtime-box__desc">
-            CTranslate2 版本：{{ statusData.ctranslate2_version || '未安装' }}
-          </p>
-          <div class="pill-list">
-            <FcBadge
-              v-for="ct in statusData.compute_types.cpu"
-              :key="`cpu-${ct}`"
-              :tone="statusData.compute_type === ct ? 'primary' : 'neutral'"
-              size="sm"
-            >
-              {{ ct }}
-            </FcBadge>
+          <div class="asr-kv-row">
+            <span class="asr-kv-label">当前模型</span>
+            <span class="asr-kv-val asr-kv-val--row">
+              <span class="model-name">{{ statusData?.model ?? '—' }}</span>
+              <FcBadge v-if="statusData" :tone="configuredModelInstalled ? 'success' : 'warning'" size="sm">
+                {{ configuredModelInstalled ? '已缓存' : '待下载' }}
+              </FcBadge>
+            </span>
+          </div>
+          <div class="asr-kv-row">
+            <span class="asr-kv-label">设备 / 精度</span>
+            <span class="asr-kv-val mono">
+              {{ statusData ? `${statusData.device.toUpperCase()} / ${statusData.compute_type}` : '—' }}
+            </span>
+          </div>
+          <div class="asr-kv-row">
+            <span class="asr-kv-label">已缓存占用</span>
+            <span class="asr-kv-val fc-tabular">
+              {{
+                statusData
+                  ? `${statusData.installed_models.length}/${statusData.models.length} 个 · ${formatBytes(totalInstalledBytes)}`
+                  : '—'
+              }}
+            </span>
+          </div>
+          <div class="asr-kv-row">
+            <span class="asr-kv-label">活动下载</span>
+            <span class="asr-kv-val">
+              <FcBadge
+                v-if="statusData"
+                :tone="statusData.active_download_tasks.length > 0 ? 'primary' : 'neutral'"
+                size="sm"
+              >
+                {{ statusData.active_download_tasks.length > 0 ? `${statusData.active_download_tasks.length} 个下载中` : '空闲' }}
+              </FcBadge>
+              <span v-else>—</span>
+            </span>
           </div>
         </div>
+      </section>
 
-        <div class="runtime-box">
-          <div class="runtime-box__head">
-            <span class="runtime-box__title">NVIDIA CUDA 加速</span>
-            <FcBadge :tone="statusData.cuda_available ? 'success' : 'warning'" size="sm" dot>
-              {{ statusData.cuda_available ? `可用 (${statusData.cuda_device_count} 卡)` : '未就绪' }}
-            </FcBadge>
+      <section class="asr-panel" aria-label="支持精度与运行库">
+        <div class="asr-panel__head">
+          <h2 class="asr-panel__title">设备与支持精度</h2>
+          <span v-if="statusData" class="asr-panel__meta mono">
+            CTranslate2 {{ statusData.ctranslate2_version || '未安装' }}
+          </span>
+        </div>
+
+        <div v-if="statusData" class="runtime-grid">
+          <div class="runtime-box">
+            <div class="runtime-box__head">
+              <span class="runtime-box__title">NVIDIA CUDA 加速</span>
+              <FcBadge :tone="statusData.cuda_available ? 'success' : 'warning'" size="sm">
+                {{ statusData.cuda_available ? `可用 (${statusData.cuda_device_count} 卡)` : '未就绪' }}
+              </FcBadge>
+            </div>
+            <p class="runtime-box__desc">
+              {{
+                statusData.cuda_available
+                  ? '已检测到可用的 CUDA 12 / cuDNN 9 推理环境。'
+                  : statusData.cuda_reason || '未检测到可用的 CUDA 加速环境。'
+              }}
+            </p>
+            <div class="tag-list">
+              <FcBadge
+                v-for="ct in statusData.compute_types.cuda"
+                :key="`cuda-${ct}`"
+                :tone="statusData.compute_type === ct ? 'primary' : 'neutral'"
+                size="sm"
+              >
+                {{ ct }}
+              </FcBadge>
+              <FcBadge v-if="statusData.compute_types.cuda.length === 0" tone="neutral" size="sm">
+                无可用 CUDA 精度
+              </FcBadge>
+            </div>
           </div>
-          <p class="runtime-box__desc">
-            {{
-              statusData.cuda_available
-                ? '已检测到可用的 CUDA 12 / cuDNN 9 推理环境。'
-                : statusData.cuda_reason || '未检测到可用的 CUDA 加速环境。'
-            }}
-          </p>
-          <div class="pill-list">
-            <FcBadge
-              v-for="ct in statusData.compute_types.cuda"
-              :key="`cuda-${ct}`"
-              :tone="statusData.compute_type === ct ? 'primary' : 'neutral'"
-              size="sm"
-            >
-              {{ ct }}
-            </FcBadge>
-            <FcBadge v-if="statusData.compute_types.cuda.length === 0" tone="neutral" size="sm">
-              无可用 CUDA 精度
-            </FcBadge>
+
+          <div class="runtime-box">
+            <div class="runtime-box__head">
+              <span class="runtime-box__title">CPU 推理引擎</span>
+              <FcBadge :tone="statusData.cpu_available ? 'success' : 'danger'" size="sm">
+                {{ statusData.cpu_available ? '可用' : '不可用' }}
+              </FcBadge>
+            </div>
+            <p class="runtime-box__desc">
+              自动设备解析为 {{ statusData.auto_device.toUpperCase() }}
+            </p>
+            <div class="tag-list">
+              <FcBadge
+                v-for="ct in statusData.compute_types.cpu"
+                :key="`cpu-${ct}`"
+                :tone="statusData.compute_type === ct ? 'primary' : 'neutral'"
+                size="sm"
+              >
+                {{ ct }}
+              </FcBadge>
+            </div>
           </div>
         </div>
-      </div>
+        <FcEmptyState
+          v-else
+          :title="loadingStatus ? '正在检测运行库…' : '等待连接'"
+          compact
+        />
+      </section>
     </div>
-    </details>
 
     <FcCard
       v-if="statusData && statusData.active_download_tasks.length > 0"
@@ -498,7 +484,7 @@ onBeforeUnmount(() => {
           :columns="columns"
           :rows="filteredRows"
           row-key="model"
-          :row-height="54"
+          :row-height="42"
           :virtual="false"
           :loading="loadingStatus"
           empty-text="没有匹配的语音模型"

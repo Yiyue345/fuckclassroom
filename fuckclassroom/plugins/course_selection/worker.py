@@ -57,7 +57,7 @@ class _WorkerSelectionAssistant(CourseSelectionAssistant):
         if not isinstance(payload, dict):
             return "webvpn"
         mode = str(payload.get("mode") or "webvpn")
-        return mode if mode in {"campus", "public", "hy2", "webvpn"} else "webvpn"
+        return mode if mode in {"campus", "public", "hy2", "webvpn", "mock"} else "webvpn"
 
 
 _assistant: _WorkerSelectionAssistant | None = None
@@ -72,7 +72,7 @@ def _state(context):
         settings = AppConfig(data_dir=context.data_dir)._settings()
         _auto = AutoSelectionService(
             _assistant,
-            Path(context.data_dir) / "webvpn" / "auto_selection_jobs.json",
+            _assistant.session_dir / "auto_selection_jobs.json",
             retry_seconds=settings.auto_selection_retry_seconds,
             session_retry_seconds=settings.auto_selection_session_retry_seconds,
             capacity_retry_seconds=settings.auto_selection_capacity_retry_seconds,

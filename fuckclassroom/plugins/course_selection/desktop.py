@@ -221,7 +221,7 @@ def build_desktop_router(context):
     tasks = services.get("task_manager")
     proxy = services.get("hy2_proxy")
     settings = services.get("settings_store")
-    catalog = CatalogSnapshot(context.config.data_dir / "webvpn" / "catalog_desktop.json")
+    catalog = CatalogSnapshot(selection.session_dir / "catalog_desktop.json")
     router = APIRouter(prefix=API_PREFIX, route_class=SelectionRoute)
 
     @router.get("/overview")

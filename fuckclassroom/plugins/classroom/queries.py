@@ -34,7 +34,7 @@ def _reconcile_live_status(detail: CourseDetail, live_ids: set[str]) -> CourseDe
         if status_label == "直播中":
             status_label = "录播已生成" if has_recording else ""
         lessons.append(replace(lesson, is_live=False, status_label=status_label))
-    return CourseDetail(course=detail.course, lessons=lessons)
+    return replace(detail, lessons=lessons)
 
 
 @dataclass

@@ -92,6 +92,7 @@ const batchExtracting = ref(false)
 const courseId = ref('')
 const lessonId = ref('')
 const runOcr = ref(true)
+const startPaused = ref(false)
 const recentLessons = ref<RecentLessonEntry[]>([])
 
 const loadingOutputs = ref(false)
@@ -345,6 +346,24 @@ function stopTaskPolling(): void {
   }
 }
 
+const changingPause = ref(false)
+
+async function togglePause(): Promise<void> {
+  const task = submittedTask.value
+  if (!client || !task || changingPause.value) return
+  changingPause.value = true
+  try {
+    const response = await client.apiFetch<TaskStatusResponse>(
+      `tasks/${encodeURIComponent(task.id)}/pause?paused=${!task.paused}`, { method: 'POST' },
+    )
+    if (submittedTask.value?.id === task.id) submittedTask.value = response.task
+  } catch (error) {
+    errorNotice.value = extractErrorMessage(error, '无法更改暂停状态')
+  } finally {
+    changingPause.value = false
+  }
+}
+
 function startTaskPolling(taskId: string): void {
   stopTaskPolling()
   if (!client || !taskId) return
@@ -505,11 +524,13 @@ async function startBatchExtraction(): Promise<void> {
           lesson_id: item.lessonId,
         })),
         run_ocr: runOcr.value,
+        ...(startPaused.value ? { start_paused: true } : {}),
       }),
     })
     submittedTask.value = response.task
     batchSnapshot.value = response.batch ?? null
-    successNotice.value = `已开始批量提取（${response.count} 课次）`
+    successNotice.value = startPaused.value ? `已暂停排队（${response.count} 课次）` : `已开始批量提取（${response.count} 课次）`
+    startPaused.value = false
     selectedMap.value = {}
     startTaskPolling(response.task.id)
   } catch (error) {
@@ -795,7 +816,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="plugin-page">
+  <main class="plugin-page" data-fc-tag="line">
     <header class="plugin-header">
       <div class="plugin-header__titles">
         <h1 class="plugin-header__title">文字提取</h1>
@@ -863,7 +884,7 @@ onBeforeUnmount(() => {
             dot
             :pulse="submittedTask.status === 'running'"
           >
-            {{ taskStatusLabel(submittedTask.status) }}
+            {{ submittedTask.paused && submittedTask.status === 'running' ? '暂停中' : taskStatusLabel(submittedTask.status) }}
           </FcBadge>
           <strong>{{ submittedTask.title || '提取文字' }}</strong>
           <span v-if="batchSnapshot" class="task-strip__detail">
@@ -877,6 +898,14 @@ onBeforeUnmount(() => {
           </span>
         </div>
 
+        <FcButton
+          v-if="submittedTask.paused !== undefined && submittedTask.status === 'running'"
+          size="sm"
+          :loading="changingPause"
+          @click="togglePause"
+        >
+          {{ submittedTask.paused ? '继续转写' : '暂停转写' }}
+        </FcButton>
         <FcButton
           v-if="workspaceTab === 'batch' && selectedCourseId"
           size="sm"
@@ -917,7 +946,7 @@ onBeforeUnmount(() => {
             当前课次：{{ batchSnapshot.current.label }}
           </span>
           <span class="task-strip__current-msg">
-            {{ batchSnapshot.current.message }}
+            {{ submittedTask.paused ? '已请求暂停' : batchSnapshot.current.message }}
           </span>
         </div>
         <FcProgressBar
@@ -1091,6 +1120,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="batch-commandbar__right">
+              <FcSwitch v-model="startPaused" label="暂停排队" :disabled="batchExtracting || !isConnected" />
               <FcSwitch
                 v-model="runOcr"
                 label="识别课件文字"
@@ -1198,7 +1228,7 @@ onBeforeUnmount(() => {
                   </FcBadge>
                 </div>
                 <span
-                  v-if="lessonBatchState(lesson)?.status === 'running' && lessonBatchState(lesson)?.message"
+                  v-if="isLessonBusy(lesson) && lessonBatchState(lesson)?.message && lessonBatchState(lesson)?.message !== '等待处理'"
                   class="batch-row__live-msg"
                 >
                   {{ lessonBatchState(lesson)?.message }}

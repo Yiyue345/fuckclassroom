@@ -158,24 +158,25 @@ body {
   cursor: not-allowed;
 }
 
-/* Unified Fluent List Surface + Attached Command Bar */
+/* Flat Hairline List + Attached Command Bar (1col + flat + line) */
 .batch-surface {
-  background: var(--surface);
-  border: 1px solid var(--stroke-hairline, var(--border));
-  border-radius: var(--radius-md);
-  overflow: hidden;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  overflow: visible;
 }
 
 .batch-commandbar {
-  min-height: 48px;
-  padding: 8px 16px;
+  min-height: 44px;
+  padding: 8px 2px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  background: var(--surface-subtle);
-  border-bottom: 1px solid var(--stroke-hairline, var(--border));
+  background: transparent;
+  border-bottom: 1px solid var(--border);
 }
 
 .batch-commandbar__left,
@@ -292,7 +293,7 @@ body {
   top: 10px;
   bottom: 10px;
   width: 3px;
-  border-radius: 999px;
+  border-radius: 2px;
   background: var(--primary);
 }
 
@@ -411,12 +412,13 @@ body {
   border-top: 1px solid var(--stroke-hairline, var(--border));
 }
 
-/* Task progress strip (flat Fluent list row, no card-in-card) */
+/* Task progress strip (flat hairline) */
 .task-strip {
-  background: var(--surface);
-  border: 1px solid var(--stroke-hairline, var(--border));
-  border-radius: var(--radius-md);
-  padding: 14px 16px;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding: 14px 2px 6px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -480,10 +482,11 @@ body {
 }
 
 .lesson-lookup {
-  background: var(--surface);
-  border: 1px solid var(--stroke-hairline, var(--border));
-  border-radius: var(--radius-md);
-  padding: 14px 16px;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding: 14px 2px 6px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -527,8 +530,8 @@ body {
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--text-soft);
-  border-radius: var(--radius-pill);
-  padding: 2px 10px;
+  border-radius: var(--radius-xs);
+  padding: 3px 9px;
   font-size: 12px;
   cursor: pointer;
   transition:
@@ -591,10 +594,11 @@ body {
 }
 
 .reader-content {
-  border: 1px solid var(--stroke-hairline, var(--border));
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  padding: 22px 26px;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  padding: 18px 2px;
   max-height: 68vh;
   overflow: auto;
 }

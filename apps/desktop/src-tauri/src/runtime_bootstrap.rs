@@ -198,6 +198,15 @@ impl RuntimePlan {
                 io::Error::new(io::ErrorKind::NotFound, "Bundled runtime manifest.json was not found")
             })?;
             let (python, uv) = provision(manifest, &self.paths, &mut progress, &running)?;
+            let runtime = manifest.parent().ok_or_else(|| io::Error::other("Invalid runtime path"))?;
+            if runtime.join("official/pending.txt").is_file() {
+                progress(80, "正在离线安装所选插件及依赖…")?;
+                let args = [
+                    "-I".into(), "-m".into(), "fuckclassroom.bundled_plugins".into(),
+                    runtime.as_os_str().into(), self.paths.app_root.as_os_str().into(),
+                ];
+                run_bootstrap_command(&python, &args, &self.paths.app_root, &[("PYTHONUTF8", "1")], &running)?;
+            }
             (python, Some(uv), self.paths.app_root.clone())
         } else {
             let python = env_path("FC_PYTHON_EXE")
@@ -234,6 +243,10 @@ impl RuntimePlan {
             ("FC_INSTALLER_MODE", if uv_path.is_some() { "uv" } else { "pip" }.into()),
             ("PYTHONUTF8", "1".into()),
         ]);
+        #[cfg(debug_assertions)]
+        if !bundled {
+            env_vars.push(("FC_DEV_MODE", "1".into()));
+        }
 
         Ok(LaunchSpec {
             runtime_mode: self.runtime_mode,

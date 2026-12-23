@@ -16,78 +16,164 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.plugin-page {
-  max-width: 1120px;
+.plugin-page.transcription-page {
+  max-width: 1180px;
   margin: 0 auto;
-  padding: var(--space-5) var(--space-5) var(--space-6);
+  padding: 18px 26px 32px;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: 12px;
 }
 
 .plugin-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: 10px;
 }
 
 .plugin-header__titles {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-
-.plugin-header__eyebrow {
-  font-size: var(--font-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--primary);
+  gap: 2px;
 }
 
 .plugin-header__title {
   margin: 0;
-  font-size: var(--font-xl);
-  font-weight: 700;
+  font-size: 24px;
+  font-weight: 600;
   color: var(--text);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
 }
 
 .plugin-header__subtitle {
   margin: 0;
-  font-size: var(--font-sm);
+  font-size: var(--font-xs);
   color: var(--text-soft);
 }
 
 .plugin-header__actions {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.stat-grid {
+/* Sidebar-Left (320px + 1fr) + Stroke + Compact */
+.asr-top-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+.asr-panel {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-solid, var(--surface));
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.asr-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.asr-panel__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.asr-panel__meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.asr-kv-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.asr-kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.asr-kv-row:last-child {
+  border-bottom: none;
+}
+
+.asr-kv-label {
+  color: var(--text-muted);
+}
+
+.asr-kv-val {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.asr-kv-val--row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+#app .transcription-page .fc-card {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-solid, var(--surface));
+}
+
+#app .transcription-page .fc-card__header {
+  padding: 11px 14px 10px;
+}
+
+#app .transcription-page .fc-card__body {
+  padding: 12px 14px 14px;
 }
 
 .runtime-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: 10px;
+  flex: 1;
 }
 
 .runtime-box {
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+}
+
+@media (max-width: 860px) {
+  .asr-top-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .runtime-box__head {
@@ -109,7 +195,7 @@ body {
   color: var(--text-soft);
 }
 
-.pill-list {
+.tag-list {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;

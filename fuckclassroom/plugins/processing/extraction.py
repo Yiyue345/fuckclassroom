@@ -144,6 +144,19 @@ class LessonExtractionService:
             return False
         return False
 
+    def prefetch_audio(self, course_id, lesson_id, path, check, report):
+        service = self._transcription_service()
+        if not hasattr(service, "prefetch_audio"):
+            return None
+        detail, lesson = self.get_lesson(course_id, lesson_id)
+        video = _find_resource(lesson, "video")
+        cache = self._lesson_dir(self.config.outputs_dir, detail, lesson) / "local_transcript.txt"
+        if not video or not video.url.startswith(("https://", "http://")) or cache.is_file():
+            return None
+        check()
+        service.prefetch_audio(video.url, path, lesson.duration_seconds, check, report)
+        return path
+
     def extract_lesson(
         self,
         course_id: str,
@@ -152,6 +165,8 @@ class LessonExtractionService:
         progress: ProgressCallback | None = None,
         *,
         validate_paths: bool = False,
+        prepared_audio: Path | None = None,
+        on_asr_ready=None,
     ) -> ExtractionResult:
         _report(progress, 5, "正在读取课次信息")
         detail, lesson = self.get_lesson(course_id, lesson_id)
@@ -176,13 +191,27 @@ class LessonExtractionService:
             "info",
         )
         try:
-            def asr_progress(value: int, message: str) -> None:
-                _report(progress, 10 + int(value * 0.42), message)
+            class AsrProgress:
+                def __call__(self, value: int, message: str) -> None:
+                    _report(progress, 10 + int(value * 0.42), message)
+                    # Staged audio occupies progress 1–3 before model preparation.
+                    if on_asr_ready and value >= 4:
+                        on_asr_ready()
+
+                @property
+                def cancel_requested(self):
+                    return bool(getattr(progress, "cancel_requested", False))
+
+                def raise_if_cancelled(self):
+                    check = getattr(progress, "raise_if_cancelled", None)
+                    if check:
+                        check()
 
             transcript_path = self._transcribe_lesson(
                 detail,
                 lesson,
-                progress=asr_progress,
+                progress=AsrProgress(),
+                prepared_audio=prepared_audio,
                 course_id=course_id,
             )
             transcript_text = transcript_path.read_text(encoding="utf-8")
@@ -423,6 +452,7 @@ class LessonExtractionService:
         *,
         force: bool = False,
         course_id: str | None = None,
+        prepared_audio: Path | None = None,
     ) -> Path:
         video_resource = _find_resource(lesson, "video")
         if video_resource is None or not video_resource.url:
@@ -436,7 +466,7 @@ class LessonExtractionService:
             raise PluginServiceError("本地语音转写插件未启用")
         try:
             result = transcription.transcribe_url(
-                video_resource.url,
+                str(prepared_audio) if prepared_audio else video_resource.url,
                 cache_path,
                 progress=progress,
                 force=force,

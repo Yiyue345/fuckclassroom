@@ -21,15 +21,23 @@ class JsonCache:
         self.root = root
 
     def get(self, name: str) -> dict[str, Any] | None:
+        return self.get_with_age(name)[0]
+
+    def get_with_age(self, name: str) -> tuple[dict[str, Any] | None, float]:
+        """Treat legacy, invalid and future timestamps as stale but keep readable data."""
         path = self._path(name)
-        if not path.exists():
-            return None
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-        data = payload.get("data")
-        return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None, float("inf")
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
+            return None, float("inf")
+        try:
+            updated = datetime.fromisoformat(payload["updated_at"])
+            age = (datetime.now(updated.tzinfo) - updated).total_seconds()
+        except (KeyError, TypeError, ValueError):
+            age = float("inf")
+        return payload["data"], age if age >= 0 else float("inf")
 
     def set(self, name: str, data: dict[str, Any]) -> None:
         self.root.mkdir(parents=True, exist_ok=True)

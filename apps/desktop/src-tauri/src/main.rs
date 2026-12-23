@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+#[cfg(debug_assertions)]
+mod dev_mock;
 mod event_hub;
 mod host_bridge;
 mod plugin_views;
@@ -34,6 +36,10 @@ impl Default for AppBehavior {
 }
 
 fn stop_host(app: &AppHandle) {
+    #[cfg(debug_assertions)]
+    if let Some(mock) = app.try_state::<dev_mock::DevMockManager>() {
+        mock.shutdown();
+    }
     if let Some(sidecar) = app.try_state::<Arc<SidecarManager>>() {
         sidecar.shutdown();
     }
@@ -77,6 +83,8 @@ fn main() {
                 updater_settings,
             ));
             app.manage(AppBehavior::default());
+            #[cfg(debug_assertions)]
+            app.manage(dev_mock::DevMockManager::default());
             app.manage(Mutex::new(plugin_views::PluginViewPool::<tauri::Webview>::default()));
             tray::install(app.handle())?;
             let hub = Arc::new(event_hub::EventHub::default());
@@ -107,38 +115,81 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
-            sync_mica,
-            commands::get_sidecar_config,
-            commands::privileged_host_probe,
-            commands::subscribe_event_channel,
-            commands::get_event_snapshot,
-            commands::mount_plugin_child_webview,
-            commands::resize_plugin_child_webview,
-            commands::set_plugin_child_webview_visible,
-            commands::unmount_plugin_child_webview,
-            commands::mount_or_activate_plugin_webview,
-            commands::resize_active_plugin_webview,
-            commands::set_plugin_webview_keep_alive,
-            commands::set_all_plugin_webviews_visible,
-            commands::close_plugin_webview,
-            commands::list_plugin_webviews,
-            commands::set_plugin_view_cache_limit,
-            commands::show_native_popup_menu,
-            commands::get_updater_status,
-            commands::check_app_update,
-            commands::download_app_update,
-            commands::install_app_update,
-            commands::close_all_plugin_webviews,
-            commands::open_external_url,
-            commands::get_bootstrap_status,
-            commands::restart_sidecar,
-            commands::get_tray_behavior,
-            commands::set_tray_behavior,
-            commands::send_test_notification,
-            commands::open_managed_dir,
-            commands::quit_app,
-        ])
+        .invoke_handler({
+            #[cfg(debug_assertions)]
+            {
+                tauri::generate_handler![
+                    sync_mica,
+                    commands::get_sidecar_config,
+                    commands::privileged_host_probe,
+                    commands::subscribe_event_channel,
+                    commands::get_event_snapshot,
+                    commands::mount_plugin_child_webview,
+                    commands::resize_plugin_child_webview,
+                    commands::set_plugin_child_webview_visible,
+                    commands::unmount_plugin_child_webview,
+                    commands::mount_or_activate_plugin_webview,
+                    commands::resize_active_plugin_webview,
+                    commands::set_plugin_webview_keep_alive,
+                    commands::set_all_plugin_webviews_visible,
+                    commands::close_plugin_webview,
+                    commands::list_plugin_webviews,
+                    commands::set_plugin_view_cache_limit,
+                    commands::show_native_popup_menu,
+                    commands::get_updater_status,
+                    commands::check_app_update,
+                    commands::download_app_update,
+                    commands::install_app_update,
+                    commands::close_all_plugin_webviews,
+                    commands::open_external_url,
+                    commands::get_bootstrap_status,
+                    commands::restart_sidecar,
+                    commands::get_tray_behavior,
+                    commands::set_tray_behavior,
+                    commands::send_test_notification,
+                    commands::open_managed_dir,
+                    commands::quit_app,
+                    dev_mock::get_dev_mock_server_status,
+                    dev_mock::start_dev_mock_server,
+                    dev_mock::stop_dev_mock_server,
+                ]
+            }
+            #[cfg(not(debug_assertions))]
+            {
+                tauri::generate_handler![
+                    sync_mica,
+                    commands::get_sidecar_config,
+                    commands::privileged_host_probe,
+                    commands::subscribe_event_channel,
+                    commands::get_event_snapshot,
+                    commands::mount_plugin_child_webview,
+                    commands::resize_plugin_child_webview,
+                    commands::set_plugin_child_webview_visible,
+                    commands::unmount_plugin_child_webview,
+                    commands::mount_or_activate_plugin_webview,
+                    commands::resize_active_plugin_webview,
+                    commands::set_plugin_webview_keep_alive,
+                    commands::set_all_plugin_webviews_visible,
+                    commands::close_plugin_webview,
+                    commands::list_plugin_webviews,
+                    commands::set_plugin_view_cache_limit,
+                    commands::show_native_popup_menu,
+                    commands::get_updater_status,
+                    commands::check_app_update,
+                    commands::download_app_update,
+                    commands::install_app_update,
+                    commands::close_all_plugin_webviews,
+                    commands::open_external_url,
+                    commands::get_bootstrap_status,
+                    commands::restart_sidecar,
+                    commands::get_tray_behavior,
+                    commands::set_tray_behavior,
+                    commands::send_test_notification,
+                    commands::open_managed_dir,
+                    commands::quit_app,
+                ]
+            }
+        })
         .build(tauri::generate_context!())
         .expect("could not start the FuckClassroom desktop host")
         .run(|app, event| {

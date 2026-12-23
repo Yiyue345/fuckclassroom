@@ -8,7 +8,6 @@ import {
   FcCard,
   FcEmptyState,
   FcModal,
-  FcProgressBar,
   FcSearchInput,
   FcStatCard,
   FcTabs,
@@ -33,6 +32,7 @@ import {
 } from './api'
 import type {
   LabCourseItem,
+  LabGroupScheduleItem,
   LabSemesterOption,
   LabSessionStatus,
   LabSlotItem,
@@ -220,6 +220,48 @@ function formatSlotTeachers(slot: LabSlotItem): string {
   return names.length > 0 ? names.join('、') : '教师未公布'
 }
 
+function formatGroupItemTime(item: LabGroupScheduleItem): string {
+  const direct = firstText(item as Record<string, unknown>, ['time', 'schedule'])
+  if (direct) return direct
+  const week = item.weekNum ? `第${item.weekNum}周` : ''
+  const date = item.weekAndDate || ''
+  const period =
+    item.lessonBegin || item.lessonEnd
+      ? `${item.lessonBegin ?? '—'}~${item.lessonEnd ?? '—'}节`
+      : ''
+  const composed = [week, date, period].filter(Boolean).join(' ')
+  return composed || '时间未公布'
+}
+
+function formatGroupItemTeacher(item: LabGroupScheduleItem): string {
+  return firstText(item as Record<string, unknown>, ['tecName', 'teacherName', 'teacher', 'teachers'])
+}
+
+function formatGroupItemRoom(item: LabGroupScheduleItem): string {
+  return firstText(item as Record<string, unknown>, ['roomName', 'room', 'labName', 'place'])
+}
+
+function groupHasTeachers(group: LabSubjectGroup): boolean {
+  return (group.itemList ?? []).some((item) => Boolean(formatGroupItemTeacher(item)))
+}
+
+function groupHasRooms(group: LabSubjectGroup): boolean {
+  return (group.itemList ?? []).some((item) => Boolean(formatGroupItemRoom(item)))
+}
+
+function groupSummaryTeachers(group: LabSubjectGroup): string {
+  const set = new Set<string>()
+  for (const item of group.itemList ?? []) {
+    const t = formatGroupItemTeacher(item)
+    if (t) set.add(t)
+  }
+  return Array.from(set).join('、')
+}
+
+const isGroupedCourse = computed(() =>
+  subjectGroups.value.length > 0 && subjectGroups.value.every((g) => Boolean(g.groupInfo)),
+)
+
 function canWaitlistReason(reason: string | undefined): boolean {
   if (!reason) return true
   return ['已满', '尚未开始', '实验时间冲突', '理论课时间冲突'].includes(reason)
@@ -379,6 +421,11 @@ async function selectSubject(subject: LabSubjectItem): Promise<void> {
   const client = clientRef.value
   const course = selectedCourse.value
   if (!client || !course) return
+  if (selectedSubject.value && String(selectedSubject.value.id) === String(subject.id)) {
+    selectedSubject.value = null
+    slots.value = []
+    return
+  }
   selectedSubject.value = subject
   slotsLoading.value = true
   try {
@@ -570,7 +617,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="page-shell">
+  <main class="page-shell lab-shell" data-fc-tag="bar">
     <!-- Page Header -->
     <header class="top-strip">
       <div class="page-title-group">
@@ -660,20 +707,18 @@ onBeforeUnmount(() => {
       aria-label="实验课工作区切换"
     />
 
-    <!-- TAB 1: 3-Step Guided Selection Explorer (browse) -->
+    <!-- TAB 1: Sidebar-Left Grouped Lab Explorer (browse) -->
     <section v-if="activeTab === 'browse'" class="explorer-grid">
-      <!-- STEP 1: Courses List -->
-      <FcCard>
-        <template #header>
-          <h3 class="fc-card__title">
-            <span class="step-badge">1</span>实验课程列表
-          </h3>
-          <p class="fc-card__subtitle">
-            共 {{ coursesTotal }} 门课程
-          </p>
-        </template>
+      <!-- LEFT SIDEBAR (320px): Courses List -->
+      <section class="lab-pane lab-pane--sidebar" aria-label="实验课程列表">
+        <div class="lab-pane__head">
+          <div class="lab-pane__title-wrap">
+            <h3 class="lab-pane__title">实验课程</h3>
+            <span class="muted fc-tabular">{{ coursesTotal }} 门</span>
+          </div>
+        </div>
 
-        <div style="margin-bottom: 10px">
+        <div class="lab-pane__search">
           <FcSearchInput
             v-model="coursesSearch"
             placeholder="过滤当前页实验课程…"
@@ -684,7 +729,7 @@ onBeforeUnmount(() => {
         <FcEmptyState
           v-if="!coursesLoading && filteredCourses.length === 0"
           title="暂无实验课程"
-          description="请点击上方「查询实验课程」从本科教务加载本学期实验课列表。"
+          description="点击上方「查询实验课程」加载列表。"
           compact
         />
 
@@ -727,19 +772,19 @@ onBeforeUnmount(() => {
             </FcButton>
           </div>
         </div>
-      </FcCard>
+      </section>
 
-      <!-- STEP 2: Subjects / Groups for selected task_id -->
-      <FcCard>
-        <template #header>
-          <h3 class="fc-card__title">
-            <span class="step-badge">2</span>实验项目 / 分组
-          </h3>
-          <p class="fc-card__subtitle">
-            {{ selectedCourse ? courseTitle(selectedCourse) : '请选择课程' }}
-          </p>
-        </template>
-        <template #actions>
+      <!-- RIGHT MAIN PANE (1fr): Grouped Selection (Bundled Experiments) or Inline Subject Slots -->
+      <section class="lab-pane lab-pane--main" aria-label="实验分组与排课明细">
+        <div class="lab-pane__head">
+          <div class="lab-pane__title-wrap">
+            <h3 class="lab-pane__title">
+              {{ selectedCourse ? courseTitle(selectedCourse) : '实验分组与安排' }}
+            </h3>
+            <FcBadge v-if="selectedCourse && subjectGroups.length > 0" tone="neutral" size="sm">
+              {{ isGroupedCourse ? `按组选课 · 共 ${subjectGroups.length} 组` : `共 ${subjectGroups.length} 类` }}
+            </FcBadge>
+          </div>
           <FcButton
             v-if="selectedCourse"
             variant="ghost"
@@ -750,273 +795,298 @@ onBeforeUnmount(() => {
           >
             刷新
           </FcButton>
-        </template>
+        </div>
 
         <FcEmptyState
           v-if="!selectedCourse"
           title="尚未选择实验课程"
-          description="从步骤 1 选择一门课程后，将在此展示实验分组或各实验项目的已选状态。"
+          description="从左侧选择一门实验课程查看可选分组与包含的各次实验安排。"
           compact
         />
         <FcEmptyState
           v-else-if="!subjectsLoading && subjectGroups.length === 0"
           title="暂无实验安排"
-          description="该课程尚未发布实验项目或分组选课安排。"
+          description="该课程尚未发布实验分组或项目安排。"
           compact
         />
 
-        <div v-else class="column-list">
-          <section v-for="(group, gIdx) in subjectGroups" :key="gIdx" class="group-block">
-            <!-- Mode A: Group-based selection (groupInfo present) -->
+        <div v-else class="group-list">
+          <article
+            v-for="(group, gIdx) in subjectGroups"
+            :key="group.groupInfo ? String(group.groupInfo.id) : gIdx"
+            class="group-block"
+            :class="{ 'group-block--selected': isTruthyFlag(group.hasSelect) }"
+          >
+            <!-- Mode A: Bundled Group Selection (1 Group = Multiple Experiments with separate times/teachers) -->
             <template v-if="group.groupInfo">
               <div class="group-head">
-                <div>
-                  <h4 class="group-title">{{ groupName(group) }}</h4>
-                  <div class="muted">
-                    {{ group.groupInfo.selectBeginTime || '开始未公布' }} 至
-                    {{ group.groupInfo.selectEndTime || '结束未公布' }}
+                <div class="group-head__info">
+                  <div class="group-head__title-row">
+                    <h4 class="group-title">{{ groupName(group) }}</h4>
+                    <FcBadge
+                      :tone="
+                        isTruthyFlag(group.hasSelect)
+                          ? 'success'
+                          : group.unavailable_reason
+                            ? 'danger'
+                            : 'primary'
+                      "
+                      size="sm"
+                    >
+                      {{ isTruthyFlag(group.hasSelect) ? '已选该组' : group.unavailable_reason || '可选' }}
+                    </FcBadge>
+                    <span v-if="group.itemList?.length" class="muted fc-tabular">
+                      含 {{ group.itemList.length }} 次实验
+                    </span>
+                    <span v-if="groupSummaryTeachers(group)" class="muted">
+                      · 教师：{{ groupSummaryTeachers(group) }}
+                    </span>
+                  </div>
+                  <div class="group-head__window muted fc-tabular">
+                    选课窗口：{{ group.groupInfo.selectBeginTime || '未公布' }} 至
+                    {{ group.groupInfo.selectEndTime || '未公布' }}
                   </div>
                 </div>
-                <FcBadge
-                  :tone="
-                    isTruthyFlag(group.hasSelect)
-                      ? 'success'
-                      : group.unavailable_reason
-                        ? 'danger'
-                        : 'primary'
-                  "
-                  size="sm"
-                  dot
-                >
-                  {{ isTruthyFlag(group.hasSelect) ? '已选' : group.unavailable_reason || '可选' }}
-                </FcBadge>
-              </div>
 
-              <FcProgressBar
-                :value="groupCapacityPercent(group)"
-                :label="`名额 ${group.selectCount ?? '—'} / ${group.maxCount ?? '—'}`"
-                :tone="groupCapacityPercent(group) >= 100 ? 'danger' : 'primary'"
-                size="sm"
-                show-percent
-              />
+                <div class="group-head__right">
+                  <div class="group-cap">
+                    <span class="group-cap__text fc-tabular">
+                      {{ group.selectCount ?? '—' }} / {{ group.maxCount ?? '—' }}
+                    </span>
+                    <span class="group-cap__track" aria-hidden="true">
+                      <span
+                        class="group-cap__fill"
+                        :class="{ 'group-cap__fill--full': groupCapacityPercent(group) >= 100 }"
+                        :style="{ width: `${groupCapacityPercent(group)}%` }"
+                      />
+                    </span>
+                  </div>
 
-              <div v-if="group.itemList && group.itemList.length > 0" class="item-mini-list">
-                <div v-for="(item, iIdx) in group.itemList" :key="iIdx" class="item-mini-row">
-                  <strong>{{ item.subjectName || item.name || '实验项目' }}</strong>
-                  <span class="muted">{{ item.time || item.schedule || '时间未公布' }}</span>
+                  <div class="actions-row">
+                    <FcButton
+                      v-if="isTruthyFlag(group.hasSelect)"
+                      variant="danger"
+                      size="sm"
+                      :disabled="standalone"
+                      @click="
+                        pendingDrop = {
+                          taskId: String(selectedCourse.id),
+                          groupId: String(group.groupInfo.id),
+                          description: `${courseTitle(selectedCourse)} · ${groupName(group)}`,
+                        }
+                      "
+                    >
+                      退选该组
+                    </FcButton>
+                    <template v-else>
+                      <FcButton
+                        variant="primary"
+                        size="sm"
+                        :disabled="standalone || Boolean(group.unavailable_reason)"
+                        @click="
+                          pendingSelect = {
+                            taskId: String(selectedCourse.id),
+                            groupId: String(group.groupInfo.id),
+                            description: `${courseTitle(selectedCourse)} · ${groupName(group)}`,
+                          }
+                        "
+                      >
+                        {{ group.unavailable_reason || '选此分组' }}
+                      </FcButton>
+                      <FcButton
+                        v-if="canWaitlistReason(group.unavailable_reason)"
+                        variant="secondary"
+                        size="sm"
+                        :disabled="standalone"
+                        @click="
+                          openWaitlistModal({
+                            taskId: String(selectedCourse.id),
+                            groupId: String(group.groupInfo.id),
+                            defaultLabel: `${courseTitle(selectedCourse)} · ${groupName(group)}`,
+                          })
+                        "
+                      >
+                        候补
+                      </FcButton>
+                    </template>
+                  </div>
                 </div>
               </div>
 
-              <div class="actions-row">
-                <FcButton
-                  v-if="isTruthyFlag(group.hasSelect)"
-                  variant="danger"
-                  size="sm"
-                  :disabled="standalone"
-                  @click="
-                    pendingDrop = {
-                      taskId: String(selectedCourse.id),
-                      groupId: String(group.groupInfo.id),
-                      description: `${courseTitle(selectedCourse)} · ${groupName(group)}`,
-                    }
-                  "
-                >
-                  退课
-                </FcButton>
-                <template v-else>
-                  <FcButton
-                    variant="primary"
-                    size="sm"
-                    :disabled="standalone || Boolean(group.unavailable_reason)"
-                    @click="
-                      pendingSelect = {
-                        taskId: String(selectedCourse.id),
-                        groupId: String(group.groupInfo.id),
-                        description: `${courseTitle(selectedCourse)} · ${groupName(group)}`,
-                      }
-                    "
-                  >
-                    {{ group.unavailable_reason || '立即选课' }}
-                  </FcButton>
-                  <FcButton
-                    v-if="canWaitlistReason(group.unavailable_reason)"
-                    variant="secondary"
-                    size="sm"
-                    :disabled="standalone"
-                    @click="
-                      openWaitlistModal({
-                        taskId: String(selectedCourse.id),
-                        groupId: String(group.groupInfo.id),
-                        defaultLabel: `${courseTitle(selectedCourse)} · ${groupName(group)}`,
-                      })
-                    "
-                  >
-                    加入满员候补
-                  </FcButton>
-                </template>
+              <!-- Bundled Experiments Schedule Table inside the Group -->
+              <div v-if="group.itemList && group.itemList.length > 0" class="group-schedule-wrap">
+                <table class="group-schedule-table">
+                  <thead>
+                    <tr>
+                      <th>实验项目</th>
+                      <th>上课时间</th>
+                      <th v-if="groupHasTeachers(group)">授课教师</th>
+                      <th v-if="groupHasRooms(group)">实验地点</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(item, iIdx) in group.itemList" :key="iIdx">
+                      <td class="group-schedule__name">{{ item.subjectName || item.name || `实验 ${iIdx + 1}` }}</td>
+                      <td class="fc-tabular">{{ formatGroupItemTime(item) }}</td>
+                      <td v-if="groupHasTeachers(group)">{{ formatGroupItemTeacher(item) || '—' }}</td>
+                      <td v-if="groupHasRooms(group)">{{ formatGroupItemRoom(item) || '—' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </template>
 
-            <!-- Mode B: Subject-based selection (list present) -->
+            <!-- Mode B: Subject-based selection with inline expandable slots -->
             <template v-else>
               <div class="group-head">
-                <div>
-                  <h4 class="group-title">{{ groupName(group) }}</h4>
+                <div class="group-head__info">
+                  <div class="group-head__title-row">
+                    <h4 class="group-title">{{ groupName(group) }}</h4>
+                    <FcBadge tone="neutral" size="sm">{{ (group.list ?? []).length }} 项</FcBadge>
+                  </div>
                   <div class="muted fc-tabular">
                     需完成 {{ group.needComplete ?? '—' }} 项 · 已完成 {{ group.selectCount ?? '—' }} 项
                   </div>
                 </div>
-                <FcBadge tone="neutral" size="sm">{{ (group.list ?? []).length }} 项</FcBadge>
               </div>
 
-              <div
-                v-for="subject in group.list ?? []"
-                :key="String(subject.id)"
-                class="subject-item"
-                :class="{
-                  'subject-item--active':
-                    selectedSubject && String(selectedSubject.id) === String(subject.id),
-                }"
-              >
-                <div class="subject-head">
-                  <span class="subject-name">{{ subjectName(subject) }}</span>
-                  <FcBadge
-                    :tone="
-                      subject.selectItemString
-                        ? 'success'
-                        : isSubjectGroupEligible(group)
-                          ? 'primary'
-                          : 'neutral'
-                    "
-                    size="sm"
-                  >
-                    {{
-                      subject.selectItemString
-                        ? '已选'
-                        : isSubjectGroupEligible(group)
-                          ? '待选'
-                          : '已满足要求'
-                    }}
-                  </FcBadge>
-                </div>
+              <div class="subject-list">
+                <div
+                  v-for="subject in group.list ?? []"
+                  :key="String(subject.id)"
+                  class="subject-item"
+                  :class="{
+                    'subject-item--active':
+                      selectedSubject && String(selectedSubject.id) === String(subject.id),
+                  }"
+                >
+                  <div class="subject-head">
+                    <div class="subject-head__left">
+                      <span class="subject-name">{{ subjectName(subject) }}</span>
+                      <span class="muted">
+                        {{ subject.selectItemString || '尚未选择时间' }}
+                      </span>
+                    </div>
+                    <div class="actions-row">
+                      <FcBadge
+                        :tone="
+                          subject.selectItemString
+                            ? 'success'
+                            : isSubjectGroupEligible(group)
+                              ? 'primary'
+                              : 'neutral'
+                        "
+                        size="sm"
+                      >
+                        {{
+                          subject.selectItemString
+                            ? '已选'
+                            : isSubjectGroupEligible(group)
+                              ? '待选'
+                              : '已满足'
+                        }}
+                      </FcBadge>
+                      <FcButton
+                        v-if="subject.selectItemString"
+                        variant="danger"
+                        size="sm"
+                        :disabled="standalone"
+                        @click="
+                          pendingDrop = {
+                            taskId: String(selectedCourse.id),
+                            subjectId: String(subject.id),
+                            description: `${courseTitle(selectedCourse)} · ${subjectName(subject)}`,
+                          }
+                        "
+                      >
+                        退课
+                      </FcButton>
+                      <FcButton
+                        v-else
+                        variant="secondary"
+                        size="sm"
+                        :disabled="standalone || !isSubjectGroupEligible(group)"
+                        @click="selectSubject(subject)"
+                      >
+                        {{
+                          selectedSubject && String(selectedSubject.id) === String(subject.id)
+                            ? '收起时间'
+                            : '选择时间'
+                        }}
+                      </FcButton>
+                    </div>
+                  </div>
 
-                <div class="muted">
-                  {{ subject.selectItemString || '尚未选择实验时间' }}
-                </div>
-
-                <div class="actions-row">
-                  <FcButton
-                    v-if="subject.selectItemString"
-                    variant="danger"
-                    size="sm"
-                    :disabled="standalone"
-                    @click="
-                      pendingDrop = {
-                        taskId: String(selectedCourse.id),
-                        subjectId: String(subject.id),
-                        description: `${courseTitle(selectedCourse)} · ${subjectName(subject)}`,
-                      }
-                    "
+                  <!-- Inline Time Slots Drawer -->
+                  <div
+                    v-if="selectedSubject && String(selectedSubject.id) === String(subject.id)"
+                    class="inline-slots"
                   >
-                    退课
-                  </FcButton>
-                  <FcButton
-                    v-else
-                    variant="secondary"
-                    size="sm"
-                    :disabled="standalone || !isSubjectGroupEligible(group)"
-                    @click="selectSubject(subject)"
-                  >
-                    查看可选时间
-                  </FcButton>
+                    <div v-if="slotsLoading" class="muted">正在加载可选时间…</div>
+                    <div v-else-if="slots.length === 0" class="muted">暂无可选实验时间段</div>
+                    <table v-else class="group-schedule-table">
+                      <thead>
+                        <tr>
+                          <th>实验时间</th>
+                          <th>授课教师</th>
+                          <th>状态</th>
+                          <th style="text-align: right">操作</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="(slot, idx) in slots" :key="slot.item_ids || idx">
+                          <td class="fc-tabular">{{ formatSlotTimes(slot) }}</td>
+                          <td>{{ formatSlotTeachers(slot) }}</td>
+                          <td>
+                            <FcBadge :tone="slot.unavailable_reason ? 'danger' : 'primary'" size="sm">
+                              {{ slot.unavailable_reason || '可选' }}
+                            </FcBadge>
+                          </td>
+                          <td style="text-align: right">
+                            <div class="actions-row" style="justify-content: flex-end">
+                              <FcButton
+                                variant="primary"
+                                size="sm"
+                                :disabled="standalone || Boolean(slot.unavailable_reason)"
+                                @click="
+                                  pendingSelect = {
+                                    taskId: String(selectedCourse!.id),
+                                    subjectId: String(selectedSubject!.id),
+                                    itemIds: slot.item_ids,
+                                    description: `${courseTitle(selectedCourse!)} · ${subjectName(selectedSubject!)} · ${formatSlotTimes(slot)}`,
+                                  }
+                                "
+                              >
+                                {{ slot.unavailable_reason || '选课' }}
+                              </FcButton>
+                              <FcButton
+                                v-if="canWaitlistReason(slot.unavailable_reason)"
+                                variant="secondary"
+                                size="sm"
+                                :disabled="standalone"
+                                @click="
+                                  openWaitlistModal({
+                                    taskId: String(selectedCourse!.id),
+                                    subjectId: String(selectedSubject!.id),
+                                    itemIds: slot.item_ids,
+                                    defaultLabel: `${courseTitle(selectedCourse!)} · ${subjectName(selectedSubject!)} · ${formatSlotTimes(slot)}`,
+                                  })
+                                "
+                              >
+                                候补
+                              </FcButton>
+                            </div>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
             </template>
-          </section>
-        </div>
-      </FcCard>
-
-      <!-- STEP 3: Available Time Slots for selected subject_id -->
-      <FcCard>
-        <template #header>
-          <h3 class="fc-card__title">
-            <span class="step-badge">3</span>可选实验时间段
-          </h3>
-          <p class="fc-card__subtitle">
-            {{ selectedSubject ? subjectName(selectedSubject) : '请选择实验项目' }}
-          </p>
-        </template>
-        <template #actions>
-          <FcButton
-            v-if="selectedSubject"
-            variant="ghost"
-            size="sm"
-            :loading="slotsLoading"
-            :disabled="standalone"
-            @click="selectSubject(selectedSubject)"
-          >
-            刷新时段
-          </FcButton>
-        </template>
-
-        <FcEmptyState
-          v-if="!selectedSubject"
-          title="尚未选择实验项目"
-          description="对于分项目实验课，在步骤 2 点击具体项目的「查看可选时间」，即可在此选择时段或加入满员候补。"
-          compact
-        />
-        <FcEmptyState
-          v-else-if="!slotsLoading && slots.length === 0"
-          title="暂无可选实验时间"
-          description="教务系统暂未发布该实验项目的可选时间段。"
-          compact
-        />
-
-        <div v-else class="column-list">
-          <article v-for="(slot, idx) in slots" :key="slot.item_ids || idx" class="slot-card">
-            <div class="slot-schedule">{{ formatSlotTimes(slot) }}</div>
-            <div class="slot-meta">
-              <span>教师：{{ formatSlotTeachers(slot) }}</span>
-              <FcBadge :tone="slot.unavailable_reason ? 'danger' : 'primary'" size="sm" dot>
-                {{ slot.unavailable_reason || '可选' }}
-              </FcBadge>
-            </div>
-            <div class="actions-row">
-              <FcButton
-                variant="primary"
-                size="sm"
-                :disabled="standalone || Boolean(slot.unavailable_reason)"
-                @click="
-                  pendingSelect = {
-                    taskId: String(selectedCourse!.id),
-                    subjectId: String(selectedSubject!.id),
-                    itemIds: slot.item_ids,
-                    description: `${courseTitle(selectedCourse!)} · ${subjectName(selectedSubject!)} · ${formatSlotTimes(slot)}`,
-                  }
-                "
-              >
-                {{ slot.unavailable_reason || '立即选课' }}
-              </FcButton>
-              <FcButton
-                v-if="canWaitlistReason(slot.unavailable_reason)"
-                variant="secondary"
-                size="sm"
-                :disabled="standalone"
-                @click="
-                  openWaitlistModal({
-                    taskId: String(selectedCourse!.id),
-                    subjectId: String(selectedSubject!.id),
-                    itemIds: slot.item_ids,
-                    defaultLabel: `${courseTitle(selectedCourse!)} · ${subjectName(selectedSubject!)} · ${formatSlotTimes(slot)}`,
-                  })
-                "
-              >
-                加入满员候补
-              </FcButton>
-            </div>
           </article>
         </div>
-      </FcCard>
+      </section>
     </section>
 
     <!-- TAB 2: Waitlist Monitoring (waitlist) -->

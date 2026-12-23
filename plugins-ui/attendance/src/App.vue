@@ -395,7 +395,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="page-shell">
+  <main class="page-shell att-shell" data-fc-tag="rect">
     <header class="page-header">
       <div class="page-title-group">
         <h1 class="page-title">签到</h1>

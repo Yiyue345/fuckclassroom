@@ -126,6 +126,7 @@ export interface LessonItem {
 }
 
 export interface CourseDetailResponse {
+  needs_refresh?: boolean
   course: CourseItem
   lessons: LessonItem[]
 }

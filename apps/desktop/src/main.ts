@@ -27,6 +27,9 @@ const router = createRouter({
     { path: '/events', component: EventMonitor },
     { path: '/isolation', component: IsolationLab },
     { path: '/media', component: () => import('./views/MediaLab.vue') },
+    ...(import.meta.env.DEV
+      ? [{ path: '/dev-source', component: () => import('./views/DevSourceView.vue') }]
+      : []),
   ],
 })
 

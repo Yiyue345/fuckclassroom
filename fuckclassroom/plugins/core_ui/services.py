@@ -229,9 +229,19 @@ def _session_summary(service: object | None, fields: tuple[str, ...]) -> dict[st
 
 
 def _webvpn_snapshot(services: ServiceContainer) -> dict[str, object]:
+    from ...core.dev_source import is_mock_academic_active
+
+    data_dir = services.get("plugin_manager").config.data_dir
+    if is_mock_academic_active(data_dir):
+        return {
+            "state": "authenticated",
+            "reason": "开发模拟源已启用（本地 Rust 模拟后端，无需 WebVPN）",
+            "checked_at": None,
+            "retry_after": 0,
+        }
     service = services.initialized("webvpn_session")
     if service is None:
-        webvpn_dir = services.get("plugin_manager").config.data_dir / "webvpn"
+        webvpn_dir = data_dir / "webvpn"
         # With no service or saved state, there is no session to probe.
         # Check the directory on each request so external writes are visible.
         if not webvpn_dir.exists():

@@ -1,4 +1,5 @@
 export interface TaskSnapshot {
+  paused?: boolean
   id: string
   title: string
   status: string

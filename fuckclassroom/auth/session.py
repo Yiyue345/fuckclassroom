@@ -205,7 +205,7 @@ class LoginSessionService:
     ) -> SessionStatus:
         with self._login_lock:
             status = self._verify_saved_session_once()
-            if status.is_logged_in or not auto_relogin:
+            if status.is_logged_in or not auto_relogin or "HTTP 403" in status.message:
                 return status
             try:
                 credentials = self._load_credentials()
@@ -244,6 +244,11 @@ class LoginSessionService:
                 page.goto(self.config.site_url, wait_until="domcontentloaded", timeout=30_000)
                 page.wait_for_timeout(3_000)
                 final_url = page.url
+                body_text = ""
+                try:
+                    body_text = page.inner_text("body")
+                except Exception:
+                    pass
                 authenticated = self._is_authenticated_classroom(page)
                 browser.close()
         except PlaywrightTimeoutError:
@@ -253,6 +258,15 @@ class LoginSessionService:
         except Exception as exc:  # noqa: BLE001 - surfaced to the local user.
             status = SessionStatus(False, f"会话验证失败：{exc}")
             self._write_login_status("failed", status.message)
+            return status
+
+        if "访问策略禁止您访问该网站" in body_text or "没有权限访问相应的资源" in body_text:
+            status = SessionStatus(
+                False,
+                "当前网络或 IP 被课程平台策略拦截（HTTP 403），请切换网络或稍后再试",
+                final_url=final_url,
+            )
+            self._write_login_status("failed", status.message, final_url)
             return status
 
         host = urlparse(final_url).hostname or ""

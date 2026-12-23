@@ -2,10 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   usePendingSubmit,
-  FcBadge,
   FcBanner,
   FcButton,
-  FcCard,
   FcDataTable,
   FcEmptyState,
   FcModal,
@@ -127,8 +125,18 @@ const infoLoading = ref(false)
 const infoRefreshing = ref(false)
 const infoSections = ref<SelectionCourseSection[]>([])
 const infoSearch = ref('')
+const infoFilterOpen = ref(false)
+const infoOnlyOpen = ref(false)
 const autoLessonIds = ref<number[]>([])
 const queuingLessonId = ref<number | null>(null)
+
+const infoViewTabs = computed<FcTabItem[]>(() =>
+  infoViews.value.map((view) => ({
+    id: view.key,
+    label: view.label,
+    badge: view.count,
+  })),
+)
 
 // Catalog Tab State (Virtual-Scroll Showcase)
 const catalogFilters = reactive({
@@ -208,12 +216,13 @@ const catalogColumns: readonly FcTableColumn<Record<string, unknown>>[] = [
 ]
 
 const infoColumns: readonly FcTableColumn<Record<string, unknown>>[] = [
-  { key: 'course_name', label: '课程 / 教学班', minWidth: 220 },
-  { key: 'teachers', label: '教师', width: 120 },
-  { key: 'time', label: '时间地点', minWidth: 210 },
-  { key: 'credits', label: '学分', width: 68, align: 'right', numeric: true },
-  { key: 'capacity', label: '已选 / 上限', width: 108, align: 'right', numeric: true },
-  { key: 'actions', label: '状态 / 操作', width: 208, align: 'right' },
+  { key: 'course_name', label: '课程', minWidth: 210 },
+  { key: 'teachers', label: '教师', width: 108 },
+  { key: 'time', label: '时间地点', minWidth: 190 },
+  { key: 'credits', label: '学分', width: 58, align: 'right', numeric: true },
+  { key: 'capacity', label: '人数', width: 118, align: 'right', numeric: true },
+  { key: 'status', label: '状态', width: 82 },
+  { key: 'actions', label: '操作', width: 132, align: 'right' },
 ]
 
 function setNotice(tone: FcBannerTone, title: string, text: string): void {
@@ -271,19 +280,40 @@ const hy2BadgeText = computed(() => {
 
 const filteredInfoSections = computed(() => {
   const term = infoSearch.value.trim().toLowerCase()
-  if (!term) return infoSections.value
+  const onlyOpen = infoOnlyOpen.value
+  if (!term && !onlyOpen) return infoSections.value
   return infoSections.value
     .map((sec) => ({
       label: sec.label,
-      courses: sec.courses.filter((c) =>
-        [c.course_name, c.course_code, c.lesson_name, c.lesson_code, c.teachers, c.department, c.time]
+      courses: sec.courses.filter((c) => {
+        if (onlyOpen && !isEnrolled(c) && isFull(c)) return false
+        if (!term) return true
+        return [c.course_name, c.course_code, c.lesson_name, c.lesson_code, c.teachers, c.department, c.time]
           .join(' ')
           .toLowerCase()
-          .includes(term),
-      ),
+          .includes(term)
+      }),
     }))
     .filter((sec) => sec.courses.length > 0)
 })
+
+const filteredInfoCount = computed(() =>
+  filteredInfoSections.value.reduce((sum, sec) => sum + sec.courses.length, 0),
+)
+
+function capacityPercent(row: SelectionCourseRow): number {
+  if (!row.max_count || row.max_count <= 0) return 0
+  return Math.min(100, Math.round(((row.selected_count ?? 0) / row.max_count) * 100))
+}
+
+function infoStatusMeta(row: SelectionCourseRow): { tone: FcTone; label: string } {
+  if (isEnrolled(row)) return { tone: 'success', label: '已选' }
+  if (row.lesson_id && autoLessonIds.value.includes(row.lesson_id)) {
+    return { tone: 'primary', label: '队列中' }
+  }
+  if (isFull(row)) return { tone: 'danger', label: '已满' }
+  return { tone: 'neutral', label: '可选' }
+}
 
 const catalogPages = computed(() =>
   Math.max(1, Math.ceil(catalogTotal.value / catalogFilters.page_size)),
@@ -890,7 +920,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="page-shell">
+  <main class="page-shell cs-shell" data-fc-tag="dot">
     <!-- Header -->
     <header class="top-strip">
       <div class="page-title-group">
@@ -934,9 +964,10 @@ onBeforeUnmount(() => {
     <!-- Top Academic Session + Hy2 Proxy Strip -->
     <section class="status-bar" aria-label="教务会话与代理状态">
       <div class="status-group">
-        <FcBadge :tone="sessionTone" dot>
+        <span class="dot-status dot-status--strong">
+          <span class="status-dot" :class="`status-dot--${sessionTone}`" aria-hidden="true" />
           {{ sessionBadgeLabel }}
-        </FcBadge>
+        </span>
         <span class="status-text">
           {{ session.message || '尚未登录本科教务' }}
           <template v-if="session.checked_at"> · 校验于 {{ formatTime(session.checked_at) }}</template>
@@ -971,12 +1002,17 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Compact Hy2 Proxy Status Chip (ADR-07) -->
-      <div v-if="diagnostics" class="hy2-chip" :title="hy2.message">
-        <FcBadge :tone="hy2Tone" size="sm" dot :pulse="hy2.building">
+      <!-- Compact Hy2 Proxy Status (diagnostics only) -->
+      <div v-if="diagnostics" class="hy2-status" :title="hy2.message">
+        <span class="dot-status">
+          <span
+            class="status-dot"
+            :class="[`status-dot--${hy2Tone}`, { 'status-dot--pulse': hy2.building }]"
+            aria-hidden="true"
+          />
           {{ hy2BadgeText }}
-        </FcBadge>
-        <span>{{ hy2.message }}</span>
+        </span>
+        <span class="status-text">{{ hy2.message }}</span>
         <FcButton
           variant="ghost"
           size="sm"
@@ -999,8 +1035,14 @@ onBeforeUnmount(() => {
 
     <!-- TAB 1: 选课信息 (info) -->
     <section v-if="activeTab === 'info'" class="section-stack">
-      <FcCard title="选课信息" :subtitle="infoUpdatedAt ? `缓存更新于 ${formatTime(infoUpdatedAt)}` : '尚无选课信息缓存，可先登录并点击刷新选课信息'">
-        <template #actions>
+      <div class="panel-head">
+        <div class="panel-head__title-group">
+          <h2 class="panel-title">选课信息</h2>
+          <span class="muted">
+            {{ infoUpdatedAt ? `更新于 ${formatTime(infoUpdatedAt)}` : '暂无数据，请先登录并刷新' }}
+          </span>
+        </div>
+        <div class="toolbar-group">
           <select
             v-model="selectedBatchKey"
             class="fc-select"
@@ -1030,144 +1072,197 @@ onBeforeUnmount(() => {
           >
             重新加载
           </FcButton>
-        </template>
+        </div>
+      </div>
 
-        <div class="toolbar" style="margin-bottom: 14px">
-          <div class="view-pills" role="tablist" aria-label="选课信息分类">
-            <button
-              v-for="view in infoViews"
-              :key="view.key"
-              type="button"
-              role="tab"
-              :aria-selected="activeViewKey === view.key ? 'true' : 'false'"
-              class="view-pill"
-              :class="{ 'view-pill--active': activeViewKey === view.key }"
-              @click="activeViewKey = view.key"
-            >
-              <span>{{ view.label }}</span>
-              <span class="view-pill-count fc-tabular">{{ view.count }}</span>
-            </button>
-          </div>
-
-          <label><input type="checkbox" v-model="autoCounts" /> 自动刷新人数</label>
-          <FcButton size="sm" :loading="counting" :disabled="standalone" @click="refreshCounts">刷新人数</FcButton>
-          <div style="min-width: 240px; flex: 0 1 300px">
+      <div class="info-toolbar">
+        <FcTabs
+          v-model="activeViewKey"
+          :items="infoViewTabs"
+          variant="underline"
+          aria-label="选课信息分类"
+        />
+        <div class="info-toolbar__controls">
+          <div class="info-search-wrap">
             <FcSearchInput
               v-model="infoSearch"
-              placeholder="筛选当前视图课程 / 教师 / 代码…"
+              placeholder="筛选课程或教师"
               :debounce="150"
             />
           </div>
+          <FcButton
+            variant="secondary"
+            size="sm"
+            :class="{ 'filter-toggle--active': infoFilterOpen || infoOnlyOpen || autoCounts }"
+            :aria-expanded="infoFilterOpen"
+            @click="infoFilterOpen = !infoFilterOpen"
+          >
+            {{ infoFilterOpen ? '收起筛选' : '筛选' }}
+          </FcButton>
         </div>
+      </div>
 
-        <FcEmptyState
-          v-if="!infoLoading && filteredInfoSections.length === 0"
-          title="当前视图暂无课程"
-          description="请先登录本科教务并点击「刷新选课信息」，或尝试切换其他视图与关键词。"
-        />
+      <div v-if="infoFilterOpen" class="filter-drawer">
+        <label class="drawer-check">
+          <input v-model="infoOnlyOpen" type="checkbox" />
+          <span>仅看未满课程</span>
+        </label>
+        <label class="drawer-check">
+          <input v-model="autoCounts" type="checkbox" />
+          <span>自动刷新人数</span>
+        </label>
+        <FcButton
+          variant="secondary"
+          size="sm"
+          :loading="counting"
+          :disabled="standalone"
+          @click="refreshCounts"
+        >
+          刷新人数
+        </FcButton>
+        <span class="muted fc-tabular drawer-count">共 {{ filteredInfoCount }} 门</span>
+      </div>
 
-        <div v-else class="section-stack">
-          <div v-for="(sec, sIdx) in filteredInfoSections" :key="sec.label || sIdx">
-            <div
-              v-if="sec.label"
-              class="toolbar"
-              style="margin-bottom: 8px; padding: 0 2px"
-            >
-              <strong style="font-size: 14px">{{ sec.label }}</strong>
-              <FcBadge tone="neutral" size="sm">{{ sec.courses.length }} 门</FcBadge>
-            </div>
+      <FcEmptyState
+        v-if="!infoLoading && filteredInfoSections.length === 0"
+        title="当前视图暂无课程"
+        description="请先登录本科教务并点击「刷新选课信息」，或切换其他视图与关键词。"
+      />
 
-            <FcDataTable
-              :columns="infoColumns"
-              :rows="sec.courses as InfoTableRow[]"
-              row-key="lesson_id"
-              :virtual="sec.courses.length > 40"
-              :row-height="54"
-              :max-height="460"
-              :loading="infoLoading"
-              empty-text="暂无课程"
-            >
-              <template #cell-course_name="{ row }">
-                <div class="course-cell-title">
-                  <span>{{ asInfoRow(row).course_name || asInfoRow(row).lesson_name || '未命名课程' }}</span>
-                  <FcBadge v-if="asInfoRow(row).course_property" tone="neutral" size="sm">
-                    {{ asInfoRow(row).course_property }}
-                  </FcBadge>
-                </div>
-                <div class="course-cell-sub mono">
-                  {{ asInfoRow(row).course_code || '—' }} · 班号 {{ asInfoRow(row).lesson_code || asInfoRow(row).lesson_id || '—' }}
-                </div>
-              </template>
+      <div v-else class="section-stack">
+        <div v-for="(sec, sIdx) in filteredInfoSections" :key="sec.label || sIdx" class="course-section">
+          <div v-if="sec.label" class="section-head">
+            <strong class="section-head__title">{{ sec.label }}</strong>
+            <span class="section-head__count fc-tabular">{{ sec.courses.length }} 门</span>
+          </div>
 
-              <template #cell-time="{ row }">
-                <div class="schedule-text" :title="asInfoRow(row).time">
-                  {{ asInfoRow(row).time || '未公布' }}
-                </div>
-                <div v-if="asInfoRow(row).campus" class="muted">{{ asInfoRow(row).campus }}</div>
-              </template>
+          <FcDataTable
+            :columns="infoColumns"
+            :rows="sec.courses as InfoTableRow[]"
+            row-key="lesson_id"
+            :virtual="sec.courses.length > 40"
+            :row-height="54"
+            :max-height="460"
+            :loading="infoLoading"
+            empty-text="暂无课程"
+          >
+            <template #cell-course_name="{ row }">
+              <div class="course-cell-title">
+                <span>{{ asInfoRow(row).course_name || asInfoRow(row).lesson_name || '未命名课程' }}</span>
+              </div>
+              <div class="course-cell-sub">
+                <span class="mono">{{ asInfoRow(row).course_code || '—' }}</span>
+                <span> · 班号 </span>
+                <span class="mono">{{ asInfoRow(row).lesson_code || asInfoRow(row).lesson_id || '—' }}</span>
+                <template v-if="asInfoRow(row).course_property"> · {{ asInfoRow(row).course_property }}</template>
+              </div>
+            </template>
 
-              <template #cell-credits="{ row }">
-                <span class="fc-tabular">{{ asInfoRow(row).credits ?? '—' }}</span>
-              </template>
+            <template #cell-time="{ row }">
+              <div class="schedule-text" :title="asInfoRow(row).time">
+                {{ asInfoRow(row).time || '未公布' }}
+              </div>
+              <div v-if="asInfoRow(row).campus" class="muted">{{ asInfoRow(row).campus }}</div>
+            </template>
 
-              <template #cell-capacity="{ row }">
-                <progress v-if="asInfoRow(row).max_count" style="width:100%;height:5px;display:block"
-                  :value="asInfoRow(row).selected_count || 0" :max="asInfoRow(row).max_count || 1" />
+            <template #cell-credits="{ row }">
+              <span class="fc-tabular">{{ asInfoRow(row).credits ?? '—' }}</span>
+            </template>
+
+            <template #cell-capacity="{ row }">
+              <div class="cap-cell">
+                <span v-if="asInfoRow(row).max_count" class="cap-bar" aria-hidden="true">
+                  <span
+                    class="cap-fill"
+                    :class="{ 'cap-fill--full': isFull(asInfoRow(row)) }"
+                    :style="{ width: `${capacityPercent(asInfoRow(row))}%` }"
+                  />
+                </span>
                 <span class="fc-tabular">
                   {{
                     asInfoRow(row).max_count !== null && asInfoRow(row).selected_count !== null
-                      ? `${asInfoRow(row).selected_count} / ${asInfoRow(row).max_count}`
+                      ? `${asInfoRow(row).selected_count}/${asInfoRow(row).max_count}`
                       : '—'
                   }}
                 </span>
-              </template>
+              </div>
+            </template>
 
-              <template #cell-actions="{ row }">
-                <FcButton v-if="asInfoRow(row).lesson_id" size="sm"
-                  :variant="isEnrolled(asInfoRow(row)) ? 'danger' : 'primary'"
-                  :disabled="standalone || submitting || (!isEnrolled(asInfoRow(row)) && isFull(asInfoRow(row)))"
-                  @click="submitLesson(asInfoRow(row))">
-                  {{ isEnrolled(asInfoRow(row)) ? '退课' : isFull(asInfoRow(row)) ? '已满' : '选课' }}
-                </FcButton>
-                <FcBadge v-if="isEnrolled(asInfoRow(row))" tone="success" size="sm" dot>
-                  已选上
-                </FcBadge>
-                <FcBadge
-                  v-else-if="asInfoRow(row).lesson_id && autoLessonIds.includes(asInfoRow(row).lesson_id!)"
-                  tone="primary"
-                  size="sm"
-                >
-                  已在队列
-                </FcBadge>
+            <template #cell-status="{ row }">
+              <span class="dot-status">
+                <span
+                  class="status-dot"
+                  :class="`status-dot--${infoStatusMeta(asInfoRow(row)).tone}`"
+                  aria-hidden="true"
+                />
+                {{ infoStatusMeta(asInfoRow(row)).label }}
+              </span>
+            </template>
+
+            <template #cell-actions="{ row }">
+              <div v-if="asInfoRow(row).lesson_id" class="row-actions">
                 <FcButton
-                  v-else-if="asInfoRow(row).lesson_id"
-                  variant="secondary"
+                  v-if="isEnrolled(asInfoRow(row))"
                   size="sm"
+                  variant="danger"
+                  :disabled="standalone || submitting"
+                  @click="submitLesson(asInfoRow(row))"
+                >
+                  退课
+                </FcButton>
+                <template v-else-if="!isFull(asInfoRow(row))">
+                  <FcButton
+                    size="sm"
+                    variant="primary"
+                    :disabled="standalone || submitting"
+                    @click="submitLesson(asInfoRow(row))"
+                  >
+                    选课
+                  </FcButton>
+                  <FcButton
+                    v-if="!autoLessonIds.includes(asInfoRow(row).lesson_id!)"
+                    size="sm"
+                    variant="ghost"
+                    :loading="queuingLessonId === asInfoRow(row).lesson_id"
+                    :disabled="standalone"
+                    @click="handleQueueFromInfo(asInfoRow(row))"
+                  >
+                    定时
+                  </FcButton>
+                </template>
+                <FcButton
+                  v-else-if="!autoLessonIds.includes(asInfoRow(row).lesson_id!)"
+                  size="sm"
+                  variant="secondary"
                   :loading="queuingLessonId === asInfoRow(row).lesson_id"
                   :disabled="standalone"
                   @click="handleQueueFromInfo(asInfoRow(row))"
                 >
-                  {{ isFull(asInfoRow(row)) ? '候补' : '定时' }}
+                  候补
                 </FcButton>
                 <span v-else class="muted">—</span>
-              </template>
-            </FcDataTable>
-          </div>
+              </div>
+              <span v-else class="muted">—</span>
+            </template>
+          </FcDataTable>
         </div>
-      </FcCard>
+      </div>
     </section>
 
-    <!-- TAB 2: 全校开课目录 (catalog) — Virtual-Scroll Showcase -->
+    <!-- TAB 2: 全校开课目录 (catalog) -->
     <section v-else-if="activeTab === 'catalog'" class="section-stack">
-      <FcCard
-        title="全校开课目录"
-        :subtitle="
-          catalogUpdatedAt
-            ? `快照更新于 ${formatTime(catalogUpdatedAt)} · 当前匹配 ${catalogTotal} 门课程（虚拟滚动表格）`
-            : '点击「刷新开课目录」抓取当前学期全校课程快照'
-        "
-      >
-        <template #actions>
+      <div class="panel-head">
+        <div class="panel-head__title-group">
+          <h2 class="panel-title">全校开课目录</h2>
+          <span class="muted fc-tabular">
+            {{
+              catalogUpdatedAt
+                ? `更新于 ${formatTime(catalogUpdatedAt)} · 共 ${catalogTotal} 门`
+                : '点击「刷新开课目录」拉取本学期课程'
+            }}
+          </span>
+        </div>
+        <div class="toolbar-group">
           <select
             v-if="catalogFacets.semesters.length > 0"
             v-model="catalogRefreshSemester"
@@ -1198,41 +1293,63 @@ onBeforeUnmount(() => {
           >
             重新查询
           </FcButton>
-        </template>
+        </div>
+      </div>
 
+      <div class="toolbar">
         <FcButton size="sm" variant="secondary" :disabled="catalogLoading" @click="advanced = !advanced; loadCatalog(true)">
           {{ advanced ? '返回常用筛选' : '在线筛选' }}
         </FcButton>
-        <div v-if="advanced" class="filter-grid" style="margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
-          <input v-for="(label,key) in fields" :key="key" class="fc-input" v-model="filters[key]" :aria-label="label" :placeholder="label" maxlength="100" />
-          <select v-for="(spec,key) in facets" :key="key" v-model="filters[key]" class="fc-select" :aria-label="spec[1]">
-            <option :value="undefined">{{ spec[1] }}</option>
-            <option v-for="o in options[spec[0]]" :key="o.value" :value="o.value">{{ o.label }}</option>
+        <div class="toolbar-group">
+          <span class="muted">一键加入队列批次：</span>
+          <select
+            v-model="catalogQueueBatchKey"
+            class="fc-select"
+            style="height: 30px; font-size: 12px"
+            aria-label="目录一键加入定时选课批次"
+            :disabled="standalone"
+          >
+            <option value="pending">等待正式选课批次</option>
+            <option v-for="batch in batches" :key="batchKeyOf(batch)" :value="batchKeyOf(batch)">
+              {{ batch.label }}
+            </option>
           </select>
-          <select v-model="filters.compulsory" class="fc-select" aria-label="修读类型">
-            <option :value="undefined">修读类型</option><option value="COMPULSORY">必修</option><option value="ELECTIVE">选修</option>
-          </select>
-          <label>节次 <select multiple v-model="periods" class="fc-select"><option v-for="o in options.periods" :key="o.value" :value="o.value">{{ o.label }}</option></select></label>
-          <input class="fc-input" v-model="teacherTerm" placeholder="教师姓名或工号" maxlength="80" @keyup.enter="findTeachers" />
-          <FcButton size="sm" @click="findTeachers">查询教师</FcButton>
-          <select class="fc-select" v-model="filters.teacher_id" aria-label="教师">
-            <option value="">全部教师</option>
-            <option v-for="t in teachers" :key="t.id" :value="t.id">{{ t.name }} · {{ t.code }} · {{ t.department }}</option>
-          </select>
-          <label><input type="checkbox" v-model="targetsOnly" /> 仅匹配目标教学班</label>
-          <FcButton size="sm" :loading="catalogLoading" @click="loadCatalog(true)">查询</FcButton>
+          <FcButton variant="ghost" size="sm" :disabled="standalone" @click="resetCatalogFilters">
+            清空筛选条件
+          </FcButton>
         </div>
-        <div v-else class="filter-grid" style="margin-bottom: 12px">
-          <FcSearchInput
-            v-model="catalogFilters.q"
-            placeholder="搜索课程名、代码、教师、教学班、时间地点…"
-            :debounce="260"
-            :loading="catalogLoading"
-            @search="loadCatalog(true)"
-          />
+      </div>
 
-          <details class="more-filters">
-            <summary>更多筛选</summary>
+      <div v-if="advanced" class="filter-grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
+        <input v-for="(label,key) in fields" :key="key" class="fc-input" v-model="filters[key]" :aria-label="label" :placeholder="label" maxlength="100" />
+        <select v-for="(spec,key) in facets" :key="key" v-model="filters[key]" class="fc-select" :aria-label="spec[1]">
+          <option :value="undefined">{{ spec[1] }}</option>
+          <option v-for="o in options[spec[0]]" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select>
+        <select v-model="filters.compulsory" class="fc-select" aria-label="修读类型">
+          <option :value="undefined">修读类型</option><option value="COMPULSORY">必修</option><option value="ELECTIVE">选修</option>
+        </select>
+        <label>节次 <select multiple v-model="periods" class="fc-select"><option v-for="o in options.periods" :key="o.value" :value="o.value">{{ o.label }}</option></select></label>
+        <input class="fc-input" v-model="teacherTerm" placeholder="教师姓名或工号" maxlength="80" @keyup.enter="findTeachers" />
+        <FcButton size="sm" @click="findTeachers">查询教师</FcButton>
+        <select class="fc-select" v-model="filters.teacher_id" aria-label="教师">
+          <option value="">全部教师</option>
+          <option v-for="t in teachers" :key="t.id" :value="t.id">{{ t.name }} · {{ t.code }} · {{ t.department }}</option>
+        </select>
+        <label><input type="checkbox" v-model="targetsOnly" /> 仅匹配目标教学班</label>
+        <FcButton size="sm" :loading="catalogLoading" @click="loadCatalog(true)">查询</FcButton>
+      </div>
+      <div v-else class="filter-grid">
+        <FcSearchInput
+          v-model="catalogFilters.q"
+          placeholder="搜索课程名、代码、教师、教学班、时间地点…"
+          :debounce="260"
+          :loading="catalogLoading"
+          @search="loadCatalog(true)"
+        />
+
+        <details class="more-filters">
+          <summary>更多筛选</summary>
           <select
             v-model="catalogFilters.department"
             class="fc-select"
@@ -1274,154 +1391,131 @@ onBeforeUnmount(() => {
               {{ w.label }}
             </option>
           </select>
+        </details>
+        <FcSwitch
+          v-model="catalogFilters.only_available"
+          label="仅看有余量"
+          :disabled="standalone"
+          @change="loadCatalog(true)"
+        />
+      </div>
 
-          </details>
-          <FcSwitch
-            v-model="catalogFilters.only_available"
-            label="仅看有余量"
-            :disabled="standalone"
-            @change="loadCatalog(true)"
-          />
-        </div>
-
-        <div class="toolbar" style="margin-bottom: 12px">
-          <div class="toolbar-group">
-            <span class="muted">一键加入队列批次：</span>
-            <select
-              v-model="catalogQueueBatchKey"
-              class="fc-select"
-              style="height: 30px; font-size: 12px"
-              aria-label="目录一键加入定时选课批次"
-              :disabled="standalone"
-            >
-              <option value="pending">等待正式选课批次</option>
-              <option v-for="batch in batches" :key="batchKeyOf(batch)" :value="batchKeyOf(batch)">
-                {{ batch.label }}
-              </option>
-            </select>
+      <!-- Virtual-Scroll FcDataTable -->
+      <FcDataTable
+        :columns="catalogColumns"
+        :rows="catalogItems"
+        row-key="lesson_id"
+        :virtual="true"
+        :row-height="58"
+        :max-height="520"
+        :sort-key="catalogFilters.sort_by"
+        :sort-dir="catalogFilters.sort_dir as FcSortDirection"
+        :loading="catalogLoading"
+        striped
+        empty-text="未找到匹配的开课记录，可清空筛选条件或先刷新全校开课目录"
+        @sort-change="handleCatalogSortChange"
+      >
+        <template #cell-course_name="{ row }">
+          <div class="course-cell-title">
+            <span>{{ asCatalogRow(row).course_name || asCatalogRow(row).lesson_name || '未命名课程' }}</span>
+            <span v-if="asCatalogRow(row).is_selected" class="dot-status dot-status--inline">
+              <span class="status-dot status-dot--success" aria-hidden="true" />
+              已选
+            </span>
+            <span v-if="(asCatalogRow(row).matched_targets?.length ?? 0) > 0" class="dot-status dot-status--inline">
+              <span class="status-dot status-dot--warning" aria-hidden="true" />
+              命中关注
+            </span>
           </div>
-          <FcButton variant="ghost" size="sm" :disabled="standalone" @click="resetCatalogFilters">
-            清空筛选条件
+          <div class="course-cell-sub mono">
+            #{{ asCatalogRow(row).lesson_id }} · {{ asCatalogRow(row).course_code || '—' }} · {{ asCatalogRow(row).lesson_code || '—' }}
+          </div>
+        </template>
+
+        <template #cell-teachers="{ row }">
+          <span>{{ asCatalogRow(row).teachers || '未公布' }}</span>
+        </template>
+
+        <template #cell-department="{ row }">
+          <span>{{ asCatalogRow(row).department || '—' }}</span>
+        </template>
+
+        <template #cell-time="{ row }">
+          <div class="schedule-text" :title="asCatalogRow(row).time">
+            {{ asCatalogRow(row).time || '未公布' }}
+          </div>
+          <div v-if="asCatalogRow(row).campus" class="muted">{{ asCatalogRow(row).campus }}</div>
+        </template>
+
+        <template #cell-credits="{ row }">
+          <span class="fc-tabular">{{ asCatalogRow(row).credits ?? '—' }}</span>
+        </template>
+
+        <template #cell-available_count="{ row }">
+          <div class="avail-cell">
+            <span
+              class="avail-count fc-tabular"
+              :class="
+                (asCatalogRow(row).available_count ?? 0) > 0
+                  ? 'avail-count--open'
+                  : asCatalogRow(row).is_full
+                    ? 'avail-count--full'
+                    : ''
+              "
+            >
+              余 {{ asCatalogRow(row).available_count ?? '—' }}
+            </span>
+            <span class="muted fc-tabular">
+              {{ asCatalogRow(row).selected_count ?? '—' }}/{{ asCatalogRow(row).max_count ?? '—' }}
+            </span>
+          </div>
+        </template>
+
+        <template #cell-actions="{ row }">
+          <span
+            v-if="autoLessonIds.includes(asCatalogRow(row).lesson_id)"
+            class="dot-status"
+          >
+            <span class="status-dot status-dot--primary" aria-hidden="true" />
+            队列中
+          </span>
+          <FcButton
+            v-else
+            variant="secondary"
+            size="sm"
+            :loading="queuingLessonId === asCatalogRow(row).lesson_id"
+            :disabled="standalone || Boolean(asCatalogRow(row).is_selected)"
+            @click="handleQueueFromCatalog(asCatalogRow(row))"
+          >
+            加入定时选课
+          </FcButton>
+        </template>
+      </FcDataTable>
+
+      <!-- Server-Side Pagination Controls -->
+      <div class="pagination-bar">
+        <span class="fc-tabular">
+          共 {{ catalogTotal }} 门课程 · 第 {{ catalogFilters.page }} / {{ catalogPages }} 页（每页 {{ catalogFilters.page_size }} 条）
+        </span>
+        <div class="toolbar-group">
+          <FcButton
+            variant="secondary"
+            size="sm"
+            :disabled="standalone || catalogLoading || catalogFilters.page <= 1"
+            @click="catalogFilters.page -= 1; loadCatalog(false)"
+          >
+            上一页
+          </FcButton>
+          <FcButton
+            variant="secondary"
+            size="sm"
+            :disabled="standalone || catalogLoading || catalogFilters.page >= catalogPages"
+            @click="catalogFilters.page += 1; loadCatalog(false)"
+          >
+            下一页
           </FcButton>
         </div>
-
-        <!-- Virtual-Scroll FcDataTable -->
-        <FcDataTable
-          :columns="catalogColumns"
-          :rows="catalogItems"
-          row-key="lesson_id"
-          :virtual="true"
-          :row-height="58"
-          :max-height="520"
-          :sort-key="catalogFilters.sort_by"
-          :sort-dir="catalogFilters.sort_dir as FcSortDirection"
-          :loading="catalogLoading"
-          striped
-          empty-text="未找到匹配的开课记录，可清空筛选条件或先刷新全校开课目录"
-          @sort-change="handleCatalogSortChange"
-        >
-          <template #cell-course_name="{ row }">
-            <div class="course-cell-title">
-              <span>{{ asCatalogRow(row).course_name || asCatalogRow(row).lesson_name || '未命名课程' }}</span>
-              <FcBadge v-if="asCatalogRow(row).is_selected" tone="success" size="sm">已选</FcBadge>
-              <FcBadge
-                v-if="(asCatalogRow(row).matched_targets?.length ?? 0) > 0"
-                tone="warning"
-                size="sm"
-              >
-                命中关注
-              </FcBadge>
-            </div>
-            <div class="course-cell-sub mono">
-              #{{ asCatalogRow(row).lesson_id }} · {{ asCatalogRow(row).course_code || '—' }} · {{ asCatalogRow(row).lesson_code || '—' }}
-            </div>
-          </template>
-
-          <template #cell-teachers="{ row }">
-            <span>{{ asCatalogRow(row).teachers || '未公布' }}</span>
-          </template>
-
-          <template #cell-department="{ row }">
-            <span>{{ asCatalogRow(row).department || '—' }}</span>
-          </template>
-
-          <template #cell-time="{ row }">
-            <div class="schedule-text" :title="asCatalogRow(row).time">
-              {{ asCatalogRow(row).time || '未公布' }}
-            </div>
-            <div v-if="asCatalogRow(row).campus" class="muted">{{ asCatalogRow(row).campus }}</div>
-          </template>
-
-          <template #cell-credits="{ row }">
-            <span class="fc-tabular">{{ asCatalogRow(row).credits ?? '—' }}</span>
-          </template>
-
-          <template #cell-available_count="{ row }">
-            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 2px">
-              <FcBadge
-                :tone="
-                  (asCatalogRow(row).available_count ?? 0) > 0
-                    ? 'success'
-                    : asCatalogRow(row).is_full
-                      ? 'danger'
-                      : 'neutral'
-                "
-                size="sm"
-              >
-                余 {{ asCatalogRow(row).available_count ?? '—' }}
-              </FcBadge>
-              <span class="muted fc-tabular">
-                {{ asCatalogRow(row).selected_count ?? '—' }}/{{ asCatalogRow(row).max_count ?? '—' }}
-              </span>
-            </div>
-          </template>
-
-          <template #cell-actions="{ row }">
-            <FcBadge
-              v-if="autoLessonIds.includes(asCatalogRow(row).lesson_id)"
-              tone="primary"
-              size="sm"
-            >
-              已在队列
-            </FcBadge>
-            <FcButton
-              v-else
-              variant="secondary"
-              size="sm"
-              :loading="queuingLessonId === asCatalogRow(row).lesson_id"
-              :disabled="standalone || Boolean(asCatalogRow(row).is_selected)"
-              @click="handleQueueFromCatalog(asCatalogRow(row))"
-            >
-              加入定时选课
-            </FcButton>
-          </template>
-        </FcDataTable>
-
-        <!-- Server-Side Pagination Controls -->
-        <div class="pagination-bar">
-          <span class="fc-tabular">
-            共 {{ catalogTotal }} 门课程 · 第 {{ catalogFilters.page }} / {{ catalogPages }} 页（每页 {{ catalogFilters.page_size }} 条）
-          </span>
-          <div class="toolbar-group">
-            <FcButton
-              variant="secondary"
-              size="sm"
-              :disabled="standalone || catalogLoading || catalogFilters.page <= 1"
-              @click="catalogFilters.page -= 1; loadCatalog(false)"
-            >
-              上一页
-            </FcButton>
-            <FcButton
-              variant="secondary"
-              size="sm"
-              :disabled="standalone || catalogLoading || catalogFilters.page >= catalogPages"
-              @click="catalogFilters.page += 1; loadCatalog(false)"
-            >
-              下一页
-            </FcButton>
-          </div>
-        </div>
-      </FcCard>
+      </div>
     </section>
 
     <!-- TAB 3: 定时选课队列 (auto) -->
@@ -1430,7 +1524,7 @@ onBeforeUnmount(() => {
         <FcStatCard
           label="调度器状态"
           :value="scheduler.running ? '运行中' : '未运行'"
-          :hint="scheduler.running ? '后台自动轮询待选任务' : '等待桌面端调度线程'"
+          :hint="scheduler.running ? '自动轮询待选任务' : '未启动'"
           :tone="scheduler.running ? 'success' : 'neutral'"
         />
         <FcStatCard
@@ -1447,7 +1541,10 @@ onBeforeUnmount(() => {
         />
       </section>
 
-      <FcCard title="添加定时选课任务">
+      <div class="panel-section">
+        <div class="panel-head">
+          <h2 class="panel-title">添加定时选课任务</h2>
+        </div>
         <form class="enqueue-form" @submit.prevent="handleManualEnqueue">
           <div class="field">
             <label class="field-label" for="auto-batch">目标选课批次</label>
@@ -1489,10 +1586,11 @@ onBeforeUnmount(() => {
             加入定时队列
           </FcButton>
         </form>
-      </FcCard>
+      </div>
 
-      <FcCard title="任务队列列表">
-        <template #actions>
+      <div class="panel-section">
+        <div class="panel-head">
+          <h2 class="panel-title">任务队列列表</h2>
           <FcButton
             variant="secondary"
             size="sm"
@@ -1502,12 +1600,12 @@ onBeforeUnmount(() => {
           >
             刷新队列
           </FcButton>
-        </template>
+        </div>
 
         <FcEmptyState
           v-if="!autoLoading && autoJobs.length === 0"
           title="暂无定时选课任务"
-          description="可在「选课信息」或「全校开课目录」中点击「加入定时选课」，或使用上方表单手动添加。"
+          description="可在「选课信息」或「全校开课目录」中点击「定时」/「候补」，或使用上方表单手动添加。"
         />
 
         <div v-else class="job-list">
@@ -1522,9 +1620,14 @@ onBeforeUnmount(() => {
                   <template v-if="job.course?.lesson_code"> · {{ job.course.lesson_code }}</template>
                 </div>
               </div>
-              <FcBadge :tone="jobStatusTone(job.status)" dot :pulse="Boolean(job.is_active)">
+              <span class="dot-status">
+                <span
+                  class="status-dot"
+                  :class="[`status-dot--${jobStatusTone(job.status)}`, { 'status-dot--pulse': Boolean(job.is_active) }]"
+                  aria-hidden="true"
+                />
                 {{ job.status_label || job.status }}
-              </FcBadge>
+              </span>
             </div>
 
             <div class="job-meta">
@@ -1583,7 +1686,7 @@ onBeforeUnmount(() => {
             </div>
           </article>
         </div>
-      </FcCard>
+      </div>
     </section>
 
     <!-- TAB 4: 已选课表 (timetable) -->
@@ -1592,7 +1695,7 @@ onBeforeUnmount(() => {
         <FcStatCard
           label="已选课程数"
           :value="selectedCourses.length"
-          hint="来自当前缓存的「已选课程」视图"
+          hint="来自「已选课程」视图"
           tone="success"
         />
         <FcStatCard
@@ -1609,27 +1712,30 @@ onBeforeUnmount(() => {
         />
       </section>
 
-      <FcCard title="已选课程时间安排">
-        <template #actions>
-          <select
-            v-model="timetableWeekday"
-            class="fc-select"
-            aria-label="按星期筛选课表"
-          >
-            <option v-for="w in WEEKDAY_OPTIONS" :key="w.value" :value="w.value">
-              {{ w.label }}
-            </option>
-          </select>
-          <FcButton
-            variant="secondary"
-            size="sm"
-            :loading="timetableLoading"
-            :disabled="standalone"
-            @click="loadTimetable"
-          >
-            刷新课表
-          </FcButton>
-        </template>
+      <div class="panel-section">
+        <div class="panel-head">
+          <h2 class="panel-title">已选课程时间安排</h2>
+          <div class="toolbar-group">
+            <select
+              v-model="timetableWeekday"
+              class="fc-select"
+              aria-label="按星期筛选课表"
+            >
+              <option v-for="w in WEEKDAY_OPTIONS" :key="w.value" :value="w.value">
+                {{ w.label }}
+              </option>
+            </select>
+            <FcButton
+              variant="secondary"
+              size="sm"
+              :loading="timetableLoading"
+              :disabled="standalone"
+              @click="loadTimetable"
+            >
+              刷新课表
+            </FcButton>
+          </div>
+        </div>
 
         <FcEmptyState
           v-if="!timetableLoading && filteredTimetable.length === 0"
@@ -1645,16 +1751,22 @@ onBeforeUnmount(() => {
           >
             <div class="course-cell-title">
               <span>{{ item.course_name || `教学班 #${item.lesson_id}` }}</span>
-              <FcBadge v-if="item.campus" tone="primary" size="sm">{{ item.campus }}</FcBadge>
             </div>
             <div class="schedule-text">{{ item.time }}</div>
-            <div v-if="item.lesson_id" class="muted mono">lesson_id: {{ item.lesson_id }}</div>
+            <div v-if="item.campus || item.lesson_id" class="muted">
+              <template v-if="item.campus">{{ item.campus }}</template>
+              <template v-if="item.campus && item.lesson_id"> · </template>
+              <span v-if="item.lesson_id" class="mono">lesson_id: {{ item.lesson_id }}</span>
+            </div>
           </article>
         </div>
-      </FcCard>
+      </div>
     </section>
 
-    <FcCard v-if="activeTab === 'captures'" title="接口记录">
+    <section v-if="activeTab === 'captures'" class="panel-section">
+      <div class="panel-head">
+        <h2 class="panel-title">接口记录</h2>
+      </div>
       <div class="toolbar">
         <label>抓取时长（秒） <input class="fc-input" type="number" v-model.number="duration" min="30" max="900" /></label>
         <FcButton :disabled="standalone || captureBusy" @click="captureAction('start')">开始抓取</FcButton>
@@ -1665,7 +1777,7 @@ onBeforeUnmount(() => {
         {{ item.request_count }} 条 · {{ item.updated_at }}
       </p>
       <pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ captureText }}</pre>
-    </FcCard>
+    </section>
 
     <!-- Logout Confirm Modal -->
     <FcModal

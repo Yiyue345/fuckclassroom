@@ -74,6 +74,19 @@ export interface LabGroupScheduleItem {
   name?: string
   time?: string
   schedule?: string
+  weekNum?: string | number
+  weekAndDate?: string
+  lessonBegin?: string | number
+  lessonEnd?: string | number
+  tecName?: string
+  teacherName?: string
+  teacher?: string
+  teachers?: string
+  roomName?: string
+  room?: string
+  labName?: string
+  place?: string
+  [key: string]: unknown
 }
 
 export interface LabSubjectItem {
