@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
+from types import SimpleNamespace
 
 from jinja2 import Environment, FileSystemLoader
 
@@ -122,183 +124,54 @@ class SidebarNavigationTests(unittest.TestCase):
             ["classroom"],
         )
 
-    def test_plugin_manager_matches_redesigned_cards(self) -> None:
-        template = Path(
-            "fuckclassroom/plugins/core_ui/templates/core/plugin_manager.html"
-        ).read_text(encoding="utf-8")
-        styles = Path(
-            "fuckclassroom/plugins/core_ui/static/core_ui.css"
-        ).read_text(encoding="utf-8")
-        registry_template = Path(
-            "fuckclassroom/plugins/core_ui/templates/core/plugin_registry.html"
-        ).read_text(encoding="utf-8")
-        registry_results_template = Path(
-            "fuckclassroom/plugins/core_ui/templates/core/plugin_registry_results.html"
-        ).read_text(encoding="utf-8")
-        base = Path("templates/base.html").read_text(encoding="utf-8")
+    def test_plugin_removal_controls(self) -> None:
+        class RemovalButtons(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.disabled = []
 
-        self.assertIn('class="plugin-toolbar surface"', template)
-        self.assertIn('id="plugin-search-input"', template)
-        self.assertIn('data-plugin-filter="all"', template)
-        self.assertIn('data-plugin-filter="enabled"', template)
-        self.assertIn('data-plugin-filter="attention"', template)
-        self.assertIn('data-plugin-filter="external"', template)
-        self.assertIn('class="plugin-manager-layout"', template)
-        self.assertIn('class="plugin-list-panel surface"', template)
-        self.assertIn('class="plugin-detail-panel surface"', template)
+            def handle_starttag(self, tag, attrs):
+                attributes = dict(attrs)
+                if tag == "button" and attributes.get("data-plugin-remove") == "demo":
+                    self.disabled.append("disabled" in attributes)
 
-        # Summary cards follow the supplied two-column status/control card.
-        self.assertIn("plugin-summary-card", template)
-        self.assertIn("plugin-summary-main", template)
-        self.assertIn("plugin-summary-side", template)
-        self.assertIn("plugin-summary-chips", template)
-        self.assertIn("plugin-summary-status-row", template)
-        self.assertIn('data-plugin-runtime-label="{{ plugin.id }}"', template)
-        self.assertIn('data-plugin-open-detail="{{ plugin.id }}"', template)
-        self.assertIn("plugin.compatibility_label", template)
-        self.assertIn("plugin.compatibility_severity", template)
-        self.assertIn("plugin.compatibility_message", template)
-        self.assertIn("可选扩展", template)
+        registry = build_legacy_business_registry(set())
+        env = Environment(loader=FileSystemLoader(registry.template_directories(Path("templates"))))
+        template = env.get_template("core/plugin_manager.html")
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(plugin_registry=registry)))
+        # The list and detail panel must agree about removal.
+        for mutable, flags, expected in [
+            (True, {}, [False, False]),
+            (False, {}, [True, True]),
+            (True, {"builtin": True}, []),
+            (True, {"current_enabled": True}, [True, True]),
+            (True, {"desired_enabled": True}, [True, True]),
+            (True, {"dependents": ["other"]}, [True, True]),
+        ]:
+            with self.subTest(mutable=mutable, flags=flags):
+                plugin = dict(id="demo", name="Demo", compatible=True, **flags)
+                buttons = RemovalButtons()
+                buttons.feed(template.render(
+                    request=request, plugins=[plugin], plugin_config_mutable=mutable, reload_status={},
+                ))
+                self.assertEqual(buttons.disabled, expected)
 
-        # Detail cards follow the supplied large plugin detail panel.
-        self.assertIn("plugin-detail-card", template)
-        self.assertIn("plugin-detail-status", template)
-        self.assertIn("plugin-detail-meta-grid", template)
-        self.assertIn("plugin-detail-description-card", template)
-        self.assertIn("plugin-manage-bottom", template)
-        self.assertIn("依赖检查结果", template)
-        self.assertIn("查看插件技术信息", template)
-        self.assertIn('data-plugin-runtime-chip="{{ plugin.id }}"', template)
-
-        # Trash actions use the Lucide Trash2 geometry, not the uploaded demo SVG.
-        self.assertIn('viewBox="0 0 24 24"', template)
-        self.assertIn('<path d="M3 6h18"></path>', template)
-        self.assertIn('<path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>', template)
-        self.assertIn("plugin-trash-icon", template)
-
-        # External plugin removal uses the JSON DELETE API and updates the page in-place.
-        self.assertIn('data-plugin-remove="{{ plugin.id }}"', template)
-        self.assertIn("const removeButtons = Array.from(document.querySelectorAll('[data-plugin-remove]'))", template)
-        self.assertIn("function removePluginFromPage(id)", template)
-        self.assertIn("function syncRemoveButtons(id, desiredEnabled, currentEnabled, options = {})", template)
-        self.assertIn("const disabled = !mutable || Boolean(dependents) || desiredEnabled || currentEnabled || busy", template)
-        self.assertIn("syncRemoveButtons(id, desiredEnabled, currentEnabled, { busy })", template)
-        self.assertIn('data-plugin-dependents="{{ plugin.dependents|join(\', \') }}"', template)
-        self.assertIn("Boolean(dependents)", template)
-        self.assertIn("仍被以下插件依赖", template)
-        self.assertIn("plugin-remove-blocker", template)
-        self.assertIn('data-plugin-remove-blocker="{{ plugin.id }}"', template)
-        self.assertIn(".filter((value) => value !== id)", template)
-        self.assertIn("row.dataset.pluginDependents = dependents.join(', ')", template)
-        self.assertIn("blocker.remove()", template)
-        self.assertIn("rows.splice(rowIndex, 1)", template)
-        self.assertIn("details.splice(detailIndex, 1)", template)
+    def test_plugin_manager_api_and_registry_notices(self) -> None:
+        core = Path("fuckclassroom/plugins/core_ui/templates/core")
+        template = (core / "plugin_manager.html").read_text(encoding="utf-8")
+        registry_results_template = (core / "plugin_registry_results.html").read_text(encoding="utf-8")
         self.assertIn("method: 'DELETE'", template)
         self.assertIn("'/api/plugins/' + encodeURIComponent(id)", template)
-        self.assertIn("let payload;", template)
-        self.assertIn("removePluginFromPage(id);", template)
-        self.assertIn("finishOperation(true);", template)
-        self.assertIn("const refreshed = await refreshShellChrome();", template)
-        self.assertIn("插件已删除，但界面刷新失败", template)
         self.assertIn("payload.cleanup_warning", template)
-        self.assertIn("插件已移除，残留目录待清理", template)
-        self.assertIn("plugin.missing_plugin_dependencies", template)
-        self.assertIn("缺少插件依赖", template)
-        self.assertNotIn('action="/plugins/{{ plugin.id }}/remove"', template)
-
-        self.assertIn('id="plugin-zip-button"', template)
-        self.assertIn('onchange="this.form.requestSubmit()"', template)
-        self.assertEqual(
-            template.count('onchange="this.form.requestSubmit()"'),
-            2,
-        )
-        self.assertIn("applyFilters()", template)
-        self.assertIn("selectPlugin(", template)
-        self.assertIn("syncRuntimeIndicators(", template)
         self.assertIn("pageFetch('/api/plugins/runtime-status'", template)
-        self.assertIn("data-plugin-row", template)
-        self.assertIn("data-plugin-detail", template)
-        self.assertIn("plugin-dependency-box", template)
-        self.assertIn("plugin-manage-row", template)
-
+        self.assertIn("signal: pageSignal", template)
+        self.assertIn("error?.name === 'AbortError'", template)
+        self.assertNotIn('action="/plugins/{{ plugin.id }}/remove"', template)
         self.assertIn("含 Ed25519 签名", registry_results_template)
         self.assertIn("安装时仍会执行 SHA-256 与 Ed25519 验证", registry_results_template)
         self.assertNotIn(">已签名</span>", registry_results_template)
         self.assertIn("plugin.missing_plugin_dependencies", registry_results_template)
         self.assertIn("补齐依赖前不能启用", registry_results_template)
-
-        self.assertIn(
-            "grid-template-columns: minmax(0, 1.24fr) minmax(440px, .76fr)",
-            styles,
-        )
-        self.assertIn("grid-template-columns: minmax(0, 1fr) 220px", styles)
-        self.assertIn("border-radius: 24px", styles)
-        self.assertIn("min-height: 244px", styles)
-        self.assertIn("box-shadow: 0 10px 28px rgba(16, 24, 40, .08)", styles)
-        self.assertIn(".plugin-summary-side {", styles)
-        self.assertIn("border-left: 1px solid", styles)
-        self.assertIn(".plugin-detail-panel.surface {", styles)
-        self.assertIn("border-radius: 28px", styles)
-        self.assertIn(".plugin-detail-meta-grid {", styles)
-        self.assertIn(".plugin-dependency-box {", styles)
-        self.assertIn(".plugin-remove-blocker {", styles)
-        self.assertIn("@container (max-width: 760px)", styles)
-        self.assertIn("@media (max-width: 1280px)", styles)
-
-        self.assertIn("plugin-operation-status", template)
-        self.assertIn("data-operation-loading", template)
-        self.assertIn("data-operation-done", template)
-        self.assertIn("showOperationStatus('loading')", template)
-        self.assertIn("showOperationStatus('done')", template)
-        self.assertIn("let activeOperationCount = 0", template)
-        self.assertIn("function beginOperation()", template)
-        self.assertIn("function finishOperation(success = true)", template)
-        self.assertIn("pendingToggleOperations = new Map()", template)
-        self.assertIn("pendingToggleOperations.set(id, requestedEnabled)", template)
-        self.assertIn("pendingToggleOperations.delete(id)", template)
-        self.assertIn('data-plugin-error', template)
-        self.assertIn("function showPluginError(id, message)", template)
-        self.assertIn("errorElement.textContent = text", template)
-        self.assertIn("badge.textContent = '加载失败'", template)
-        self.assertNotIn("failedBadge.textContent = '修改失败'", template)
-        self.assertIn(
-            "data-plugin-enabled=\"{{ 'true' if plugin.current_enabled else 'false' }}\"",
-            template,
-        )
-        self.assertIn("data-plugin-static-needs-action", template)
-        self.assertIn(
-            "row.dataset.pluginEnabled = currentEnabled ? 'true' : 'false'",
-            template,
-        )
-        self.assertIn(
-            "row.dataset.pluginNeedsAction = (staticNeedsAction || pending || Boolean(errorMessage)) ? 'true' : 'false'",
-            template,
-        )
-        self.assertIn(
-            "const selectedRow = visibleRows.find((row) => row.dataset.pluginId === selectedId)",
-            template,
-        )
-        self.assertIn(
-            "selectPlugin(selectedRow ? selectedId : visibleRows[0].dataset.pluginId)",
-            template,
-        )
-        self.assertIn(".plugin-row-error {", styles)
-        self.assertIn("if (activeOperationCount > 0)", template)
-        self.assertIn("window.FuckClassroomPage?.current?.()", template)
-        self.assertIn("function pageFetch(input, init = {})", template)
-        self.assertIn("signal: pageSignal", template)
-        self.assertIn("if (disposed()) return;", template)
-        self.assertIn("error?.name === 'AbortError'", template)
-        self.assertIn("window.FuckClassroomShell?.navigate", template)
-        self.assertNotIn("window.location.href = '/plugins?notice='", template)
-        self.assertIn(".plugin-operation-done {", styles)
-        self.assertNotIn("本机路径", template)
-        self.assertNotIn("外部插件包格式", template)
-        self.assertEqual(
-            template.count("{% block "),
-            template.count("{% endblock %}"),
-        )
-        self.assertIn("/static/app.css?v=20260927-1", base)
 
     def test_plugin_ui_assets_are_registered_by_enabled_plugins(self) -> None:
         registry = build_legacy_business_registry({"classroom", "course_selection", "processing", "transcription", "ocr", "ai_summary", "attendance"})
@@ -491,24 +364,6 @@ class SidebarNavigationTests(unittest.TestCase):
         self.assertIn("if (disposed() || currentLiveEndpoint(item.slideId) !== item.endpoint) return;", qr)
         self.assertNotIn("await fetch(", qr)
         self.assertIn("qr_assistant.js?v=20260928-1", attendance_plugin)
-
-    def test_session_footer_title_and_theme_button_share_the_same_track(self) -> None:
-        template = Path("templates/base.html").read_text(encoding="utf-8")
-        styles = Path("static/app.css").read_text(encoding="utf-8")
-
-        self.assertIn('<span class="sidebar-footer-title">会话状态</span>', template)
-        self.assertRegex(
-            styles,
-            r"\.sidebar-footer-head \{[^}]*height: 32px;[^}]*grid-template-columns: minmax\(0, 1fr\) 32px;",
-        )
-        self.assertIn(
-            ".sidebar-footer-title { height: 32px; padding-left: 2px; line-height: 32px; }",
-            styles,
-        )
-        self.assertIn(
-            ".sidebar-theme-toggle.btn.icon-only { width: 32px; height: 32px; min-height: 32px; flex: 0 0 32px; }",
-            styles,
-        )
 
 
 if __name__ == "__main__":

@@ -156,7 +156,7 @@ async function startDownload(modelName: string): Promise<void> {
   successNotice.value = ''
 
   try {
-    const response = await client.apiFetch<DownloadModelResponse>('models/download', {
+    await client.apiFetch<DownloadModelResponse>('models/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: modelName }),

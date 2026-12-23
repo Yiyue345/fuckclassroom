@@ -120,16 +120,6 @@ def _has_gateway_cookie(state: dict[str, Any]) -> bool:
     )
 
 
-def _read_storage_unlocked(path: Path) -> dict[str, Any]:
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict) or not isinstance(raw.get("cookies", []), list):
-            return {"cookies": [], "origins": []}
-        return raw
-    except (OSError, ValueError, TypeError):
-        return {"cookies": [], "origins": []}
-
-
 def _classify_gateway_page(page: Any, response: Any) -> WebVpnState:
     """Only the gateway landing/login surface determines gateway auth state.
 

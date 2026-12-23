@@ -26,7 +26,6 @@ from fuckclassroom.plugins.registry_client import (
     PluginRegistryClient,
     PluginRegistryError,
 )
-from fuckclassroom.plugins.rpc import PLUGIN_RPC_API_VERSION
 from fuckclassroom.web import create_app
 
 

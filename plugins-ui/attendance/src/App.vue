@@ -7,7 +7,6 @@ import {
   FcCard,
   FcEmptyState,
   FcModal,
-  FcStatCard,
   FcTabs,
   type FcBannerTone,
   type FcTabItem,

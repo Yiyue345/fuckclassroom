@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FcBanner, FcButton, FcCard, FcEmptyState } from '@fuckclassroom/ui-kit'
+import { FcBanner, FcButton, FcCard } from '@fuckclassroom/ui-kit'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ClassroomHeader from './components/ClassroomHeader.vue'
 import CourseDetailView from './components/CourseDetailView.vue'

@@ -21,7 +21,7 @@ from fuckclassroom.core.dev_source import (
     probe_mock_server,
     save_dev_source,
 )
-from fuckclassroom.course_selection import CourseSelectionApiError, CourseSelectionAssistant
+from fuckclassroom.course_selection import CourseSelectionAssistant
 from fuckclassroom.course_selection.automation import AutoSelectionService
 from fuckclassroom.desktop_runtime import create_desktop_runtime_app
 from fuckclassroom.plugins.course_selection.catalog import CatalogSnapshot
@@ -95,31 +95,29 @@ class RustMockAcademicEndToEndTests(unittest.TestCase):
             raise unittest.SkipTest("fc-mock-academic-server binary is not built yet")
         cls.port = _free_port()
         cls.mock_url = f"http://127.0.0.1:{cls.port}"
-        cls.proc = subprocess.Popen(
+        proc = subprocess.Popen(
             [str(binary), "--host", "127.0.0.1", "--port", str(cls.port)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
         )
+        cls.addClassCleanup(cls._stop_server, proc)
         deadline = time.monotonic() + 8.0
         while time.monotonic() < deadline:
             if probe_mock_server(cls.mock_url, timeout=0.5)["reachable"]:
                 return
-            if cls.proc.poll() is not None:
-                raise RuntimeError(f"Mock server exited prematurely: {cls.proc.returncode}")
+            if proc.poll() is not None:
+                raise RuntimeError(f"Mock server exited prematurely: {proc.returncode}")
             time.sleep(0.05)
-        cls.proc.kill()
         raise RuntimeError("Mock server did not become ready in time")
 
-    @classmethod
-    def tearDownClass(cls) -> None:
-        proc = getattr(cls, "proc", None)
-        if proc is not None and proc.poll() is None:
+    @staticmethod
+    def _stop_server(proc: subprocess.Popen) -> None:
+        if proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
-                proc.wait(timeout=5)
+                proc.wait()
 
     def setUp(self) -> None:
         call_mock_admin(self.mock_url, "POST", "/reset")

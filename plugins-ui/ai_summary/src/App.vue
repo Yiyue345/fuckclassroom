@@ -80,7 +80,6 @@ const downloading = ref(false)
 const copied = ref(false)
 let copyResetTimer: number | undefined
 let taskPollTimer: number | undefined
-let pollingTarget: LessonTarget | null = null
 
 const summaryData = ref<LessonSummaryResponse | null>(null)
 const summaryNotFound = ref(false)
@@ -221,12 +220,10 @@ function stopTaskPolling(): void {
     window.clearTimeout(taskPollTimer)
     taskPollTimer = undefined
   }
-  pollingTarget = null
 }
 
 async function pollTaskUntilDone(taskId: string, target: LessonTarget): Promise<void> {
   if (!client) return
-  pollingTarget = target
   try {
     const res = await client.apiFetch<TaskStatusResponse>(
       `tasks/${encodeURIComponent(taskId)}`,

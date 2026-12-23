@@ -10,6 +10,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
 from uuid import uuid4
@@ -264,6 +265,9 @@ def daemon_start(
         popen_kwargs["stdout"] = log_stream
         popen_kwargs["stderr"] = log_stream
         proc = subprocess.Popen(cmd, **popen_kwargs)
+
+    # Reap the child in long-lived callers without blocking the short-lived CLI.
+    threading.Thread(target=proc.wait, name="cli-daemon-wait", daemon=True).start()
 
     deadline = time.monotonic() + max(2.0, float(startup_timeout))
     while time.monotonic() < deadline:
