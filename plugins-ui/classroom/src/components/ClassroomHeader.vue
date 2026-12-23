@@ -2,6 +2,7 @@
 import { FcBadge, FcButton, FcTabs, type FcTabItem } from '@fuckclassroom/ui-kit'
 import { computed } from 'vue'
 import type { SessionStatus, TermItem, WorkspaceTabId } from '../types/classroom'
+import { formatTermName } from '../utils/format'
 
 const props = defineProps<{
   activeTab: WorkspaceTabId
@@ -43,6 +44,10 @@ const tabItems = computed<FcTabItem[]>(() => [
   },
 ])
 
+const isLoggingIn = computed(
+  () => Boolean(props.session?.is_logging_in) || props.authBusy === 'login' || props.authBusy === 'verify',
+)
+
 function truncateTitle(title: string): string {
   return title.length > 12 ? `${title.slice(0, 12)}…` : title
 }
@@ -66,7 +71,16 @@ function onTermSelect(event: Event): void {
         <div class="cr-header__title-row">
           <h1 class="cr-header__title">课程录播</h1>
           <FcBadge
-            v-if="connected && session?.is_logged_in"
+            v-if="connected && isLoggingIn"
+            tone="primary"
+            dot
+            pulse
+            size="sm"
+          >
+            登录中…
+          </FcBadge>
+          <FcBadge
+            v-else-if="connected && session?.is_logged_in"
             tone="success"
             dot
             size="sm"
@@ -110,7 +124,7 @@ function onTermSelect(event: Event): void {
             <option value="">默认学期</option>
             <option value="__all__">全部学期</option>
             <option v-for="term in terms" :key="term.id" :value="term.id">
-              {{ term.name }}{{ term.current ? '（当前）' : '' }}
+              {{ formatTermName(term) }}{{ term.current ? '（当前）' : '' }}
             </option>
           </select>
         </div>
@@ -120,16 +134,16 @@ function onTermSelect(event: Event): void {
             v-if="!session?.is_logged_in"
             variant="primary"
             size="sm"
-            :disabled="!connected || authBusy !== null"
-            :loading="authBusy === 'login'"
+            :disabled="!connected || authBusy !== null || isLoggingIn"
+            :loading="authBusy === 'login' || isLoggingIn"
             @click="emit('auth-login')"
           >
-            登录
+            {{ isLoggingIn ? '登录中…' : '登录' }}
           </FcButton>
           <FcButton
             variant="secondary"
             size="sm"
-            :disabled="!connected || authBusy !== null"
+            :disabled="!connected || authBusy !== null || isLoggingIn"
             :loading="authBusy === 'verify'"
             @click="emit('auth-verify')"
           >
@@ -139,7 +153,7 @@ function onTermSelect(event: Event): void {
             v-if="session?.is_logged_in"
             variant="ghost"
             size="sm"
-            :disabled="!connected || authBusy !== null"
+            :disabled="!connected || authBusy !== null || isLoggingIn"
             :loading="authBusy === 'logout'"
             @click="emit('auth-logout')"
           >

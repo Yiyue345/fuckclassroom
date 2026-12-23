@@ -92,6 +92,7 @@ async function refreshMockState() {
 }
 
 async function fetchStatus() {
+  if (!import.meta.env.DEV || runtime.bootstrap.runtimeMode === 'bundled') return
   if (!runtime.ready || !runtime.isDesktopBackend) return
   loading.value = true
   loadError.value = ''

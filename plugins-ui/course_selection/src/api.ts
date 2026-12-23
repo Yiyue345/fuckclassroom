@@ -16,6 +16,7 @@ import type {
   SelectionInfoViewResponse,
   SelectionOverviewResponse,
   TaskStartResponse,
+  TaskStatusResponse,
 } from './types'
 
 export const PLUGIN_ID = 'course_selection'
@@ -138,6 +139,13 @@ export function refreshSelectionInfo(
     'info/refresh',
     jsonInit('POST', { view, batch_key: batchKey }),
   )
+}
+
+export function fetchSelectionTask(
+  client: PluginUiClient,
+  taskId: string,
+): Promise<TaskStatusResponse> {
+  return client.apiFetch<TaskStatusResponse>(`tasks/${encodeURIComponent(taskId)}`)
 }
 
 export function queryCatalog(

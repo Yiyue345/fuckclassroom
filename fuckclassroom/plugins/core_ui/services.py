@@ -108,13 +108,15 @@ _SETTINGS_FIELDS = {
         _field("asr_num_workers", "模型 Worker 数", "number", min=1, max=16),
         _field("asr_max_concurrent_tasks", "同时转写课次数", "number", min=1, max=8),
         _field("asr_batch_size", "单课批量大小", "number", min=1, max=32),
-        _field("audio_prefetch_queue_size", "音频预取队列", "number", min=1, max=8),
+        _field("audio_prefetch_queue_size", "单课分段解码预取队列", "number", min=1, max=8),
         _field("asr_use_batched", "启用 BatchedInferencePipeline 批量推理", "boolean"),
         _field("asr_simplified_chinese", "中文转写自动转换为简体", "boolean"),
     ),
     ("ocr", "ocr"): (
         _field("ocr_engine", "OCR 引擎", "select", options=["auto", "rapidocr", "tesseract", "ai"]),
         _field("ocr_max_images", "最多识别图片", "number", min=1),
+        _field("ocr_max_concurrent_tasks", "同时 OCR 课次数", "number", min=1, max=4,
+               description="批量提取时与语音转写并行执行的课件 OCR 课次数"),
         _field("ocr_workers", "OCR 并发 Worker", "number", min=1, max=16),
         _field("ocr_onnx_threads", "每 Worker ONNX 线程", "number", min=1, max=16),
         _field("ocr_max_side", "OCR 图片最大边", "number", min=512, max=4096),
@@ -130,6 +132,14 @@ _SETTINGS_FIELDS = {
     ),
     ("processing", "processing"): (
         _field("auto_open_outputs_after_extract", "提取完成后自动打开结果页", "boolean"),
+        _field(
+            "batch_audio_prefetch_count",
+            "最多提前下载录播课次数",
+            "number",
+            min=0,
+            max=8,
+            description="批量转写时提前下载缓存的课次数，0 表示不提前下载",
+        ),
     ),
     ("core_ui", "storage"): (
         _field("cache_file_count", "缓存文件数", "number", read_only=True),
@@ -142,6 +152,12 @@ _FIELDS_BY_NAME = {
 _JSON_SETTING_TYPES = {
     "text": str, "select": str, "password": str,
     "number": int, "boolean": bool, "string_list": list,
+}
+
+
+_CUSTOM_UI_PANELS = {
+    ("core_ui", "appearance"),
+    ("core_ui", "storage"),
 }
 
 
@@ -164,6 +180,8 @@ def settings_snapshot(registry: PluginRegistry, services: ServiceContainer) -> d
             if field.get("secret"):
                 metadata["has_value"] = values["has_ai_api_key"]
             fields.append(metadata)
+        if not fields and (plugin_id, panel.key) not in _CUSTOM_UI_PANELS:
+            continue
         groups.append({"id": panel.key, "title": panel.label, "description": "", "fields": fields})
     return {"values": values, "schema": groups}
 

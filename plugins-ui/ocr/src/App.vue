@@ -220,77 +220,74 @@ onBeforeUnmount(() => {
       {{ successNotice }}
     </FcBanner>
 
-    <!-- 1. 识别引擎 (1col + flat + dot) -->
-    <section class="ocr-flat-section" aria-label="识别引擎">
-      <div class="ocr-flat-head">
-        <h2 class="ocr-flat-title">识别引擎</h2>
+    <details class="fc-expander">
+      <summary>
+        <span class="ocr-flat-title">识别引擎</span>
         <FcBadge v-if="statusData" :tone="effectiveEngine ? 'success' : 'danger'" size="sm" dot>
           {{ effectiveEngine ? `当前生效：${effectiveEngineLabel}` : '无可用引擎' }}
         </FcBadge>
+      </summary>
+      <div class="fc-expander__body">
+        <template v-if="statusData">
+          <div class="engine-grid">
+            <article
+              v-for="item in engineCards"
+              :key="item.id"
+              class="engine-tile"
+              :class="{ 'engine-tile--active': item.selected && item.available }"
+            >
+              <div class="engine-tile__head">
+                <h3 class="engine-tile__name">{{ item.name }}</h3>
+              </div>
+              <div class="engine-tile__badges">
+                <FcBadge :tone="item.available ? 'success' : 'neutral'" size="sm" dot>
+                  {{ item.available ? '可用' : '未就绪' }}
+                </FcBadge>
+                <FcBadge v-if="item.selected && item.available" tone="primary" size="sm">
+                  当前生效
+                </FcBadge>
+                <FcBadge v-else-if="statusData.engine === item.id" tone="warning" size="sm">
+                  已指定但不可用
+                </FcBadge>
+              </div>
+              <p class="engine-tile__desc">{{ item.description }}</p>
+            </article>
+          </div>
+        </template>
+        <FcEmptyState
+          v-else
+          :title="loadingStatus ? '正在诊断 OCR 引擎…' : '暂无诊断信息'"
+          compact
+        />
       </div>
-      <template v-if="statusData">
-        <div class="engine-grid">
-          <article
-            v-for="item in engineCards"
-            :key="item.id"
-            class="engine-tile"
-            :class="{ 'engine-tile--active': item.selected && item.available }"
-          >
-            <div class="engine-tile__head">
-              <h3 class="engine-tile__name">{{ item.name }}</h3>
-            </div>
-            <div class="engine-tile__badges">
-              <FcBadge :tone="item.available ? 'success' : 'neutral'" size="sm" dot>
-                {{ item.available ? '可用' : '未就绪' }}
-              </FcBadge>
-              <FcBadge v-if="item.selected && item.available" tone="primary" size="sm">
-                当前生效
-              </FcBadge>
-              <FcBadge v-else-if="statusData.engine === item.id" tone="warning" size="sm">
-                已指定但不可用
-              </FcBadge>
-            </div>
-            <p class="engine-tile__desc">{{ item.description }}</p>
-          </article>
+      <section v-if="statusData" class="ocr-flat-section" aria-label="运行参数">
+        <div class="ocr-flat-head">
+          <h2 class="ocr-flat-title">运行参数</h2>
         </div>
-      </template>
-      <FcEmptyState
-        v-else
-        :title="loadingStatus ? '正在诊断 OCR 引擎…' : '暂无诊断信息'"
-        compact
-      />
-    </section>
-
-    <!-- 2. 运行参数 -->
-    <section v-if="statusData" class="ocr-flat-section" aria-label="运行参数">
-      <div class="ocr-flat-head">
-        <h2 class="ocr-flat-title">运行参数</h2>
-      </div>
-      <div class="param-grid">
-        <div class="param-item">
-          <span class="param-item__label">引擎策略</span>
-          <span class="param-item__value">{{ statusData.engine }}</span>
+        <div class="param-grid">
+          <div class="param-item">
+            <span class="param-item__label">引擎策略</span>
+            <span class="param-item__value">{{ statusData.engine }}</span>
+          </div>
+          <div class="param-item">
+            <span class="param-item__label">并发 Worker</span>
+            <span class="param-item__value">{{ statusData.workers }}</span>
+          </div>
+          <div class="param-item">
+            <span class="param-item__label">ONNX 线程数</span>
+            <span class="param-item__value">{{ statusData.onnx_threads }}</span>
+          </div>
+          <div class="param-item">
+            <span class="param-item__label">图片最大边</span>
+            <span class="param-item__value">{{ statusData.max_side }} px</span>
+          </div>
+          <div class="param-item">
+            <span class="param-item__label">180° 方向分类</span>
+            <span class="param-item__value">{{ statusData.use_angle_cls ? '已启用' : '已关闭' }}</span>
+          </div>
         </div>
-        <div class="param-item">
-          <span class="param-item__label">并发 Worker</span>
-          <span class="param-item__value">{{ statusData.workers }}</span>
-        </div>
-        <div class="param-item">
-          <span class="param-item__label">ONNX 线程数</span>
-          <span class="param-item__value">{{ statusData.onnx_threads }}</span>
-        </div>
-        <div class="param-item">
-          <span class="param-item__label">图片最大边</span>
-          <span class="param-item__value">{{ statusData.max_side }} px</span>
-        </div>
-        <div class="param-item">
-          <span class="param-item__label">180° 方向分类</span>
-          <span class="param-item__value">{{ statusData.use_angle_cls ? '已启用' : '已关闭' }}</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- 3. 识别缓存 -->
+      </section>
+    </details>
     <section class="ocr-flat-section" aria-label="识别缓存">
       <div class="ocr-flat-head">
         <h2 class="ocr-flat-title">识别缓存</h2>

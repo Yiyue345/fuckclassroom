@@ -10,6 +10,7 @@ from typing import Any
 
 from ...core.atomic import atomic_write_text
 from ...core.plugins import PluginContext
+from ...core.tasks import PluginTaskTracker
 from ...course_selection import (
     CourseSelectionApiError,
     CourseSelectionAssistant,
@@ -65,7 +66,7 @@ class CourseSelectionProcessFacade:
                 timeout=timeout,
             )
         except ProcessPluginError as exc:
-            raise CourseSelectionApiError(str(exc)) from exc
+            raise CourseSelectionApiError(_clean_worker_error(str(exc))) from exc
 
     def invalidate_access_mode(self) -> None:
         self.local.invalidate_access_mode()
@@ -490,11 +491,20 @@ def _optional_int(value: object) -> int | None:
     return int(value)
 
 
+class SelectionTaskTracker(PluginTaskTracker):
+    """Bounded per-runtime registry of task IDs started by course_selection."""
+
+
 def _clean_worker_error(message: str) -> str:
-    for prefix in ("ValueError: ", "CourseSelectionApiError: ", "RuntimeError: "):
-        if message.startswith(prefix):
-            return message[len(prefix):]
-    return message
+    cleaned = str(message or "").strip()
+    changed = True
+    while changed:
+        changed = False
+        for prefix in ("ValueError: ", "CourseSelectionApiError: ", "RuntimeError: "):
+            if cleaned.startswith(prefix):
+                cleaned = cleaned[len(prefix):].strip()
+                changed = True
+    return cleaned
 
 
 def setup_services(context: PluginContext) -> None:
@@ -525,6 +535,7 @@ def setup_services(context: PluginContext) -> None:
     services.add("course_selection_local", local)
     services.add("course_selection", facade)
     services.add("auto_selection", auto_selection)
+    services.add("course_selection_task_tracker", SelectionTaskTracker())
 
     from .desktop import register_rpc
 
@@ -549,6 +560,8 @@ async def shutdown(context: PluginContext) -> None:
 __all__ = [
     "AutoSelectionProcessProxy",
     "CourseSelectionProcessFacade",
+    "SelectionTaskTracker",
+    "_clean_worker_error",
     "setup_services",
     "shutdown",
     "startup",

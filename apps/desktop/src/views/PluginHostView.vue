@@ -10,6 +10,8 @@ import { usePluginsStore } from '../stores/plugins'
 import { useRuntimeStore } from '../stores/runtime'
 import { useUpdaterStore } from '../stores/updater'
 
+defineOptions({ name: 'PluginHostView' })
+
 const route = useRoute()
 const router = useRouter()
 const runtime = useRuntimeStore()
@@ -104,7 +106,7 @@ async function ensureMounted(options?: { forceReload?: boolean }) {
   if (!pluginHost.hasPage(id)) return
 
   const search = new URLSearchParams()
-  if (diagnostics.value && id === 'course_selection') search.set('diagnostics', '1')
+  if (diagnostics.value && ['course_selection', 'transcription'].includes(id)) search.set('diagnostics', '1')
   for (const key of ['tab', 'course_id', 'lesson_id']) {
     const value = route.query[key]
     if (typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(value)) search.set(key, value)
@@ -127,15 +129,15 @@ async function ensureMounted(options?: { forceReload?: boolean }) {
   lastBoundsKey = `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`
   lastMountedSignature = signature
 
-  await runtime.setPluginHostActive(true)
-  if (!isMountedOnHost || pluginId.value !== id) return
-
-  await pluginHost.openPluginPage(id, bounds, {
+  const snapshot = await pluginHost.openPluginPage(id, bounds, {
     forceReload: options?.forceReload,
     search: search.toString(),
   })
-  if (isMountedOnHost && pluginId.value === id) {
-    scheduleResize(true)
+  if (snapshot && isMountedOnHost && pluginId.value === id) {
+    await runtime.setPluginHostActive(true)
+    if (isMountedOnHost && pluginId.value === id) {
+      scheduleResize(true)
+    }
   }
 }
 
@@ -254,7 +256,7 @@ onMounted(() => {
   if (viewportRef.value) {
     resizeObserver.observe(viewportRef.value)
   }
-  void runtime.setPluginHostActive(true).then(() => ensureMounted())
+  void ensureMounted()
 })
 
 onBeforeUnmount(() => {

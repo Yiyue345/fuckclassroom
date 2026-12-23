@@ -686,6 +686,12 @@
   align-items: center;
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.fc-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .fc-tabs--underline {
@@ -730,8 +736,8 @@
 .fc-tabs--underline .fc-tabs__tab {
   padding: 9px 12px;
   border-radius: var(--radius-xs) var(--radius-xs) 0 0;
-  margin-bottom: -1px;
   border-bottom: 2px solid transparent;
+  flex-shrink: 0;
 }
 
 .fc-tabs--underline .fc-tabs__tab:hover:not(:disabled) {
@@ -1219,7 +1225,7 @@
 .fc-expander__body { padding: 0 16px; }
 .fc-tabs--underline { position: relative; }
 .fc-tab-line {
-  position: absolute; bottom: -1px; left: 0; height: 3px; border-radius: 3px;
+  position: absolute; bottom: 0; left: 0; height: 2.5px; border-radius: 2px;
   background: var(--primary); pointer-events: none;
   transition: transform var(--motion-normal) var(--ease-in-out), width var(--motion-normal) var(--ease-in-out);
 }

@@ -172,7 +172,7 @@ class OfficialPluginUiBundleTests(unittest.TestCase):
         classroom_headers = child_headers(tokens["classroom"])
         prefix = "/api/v1/plugins/classroom/"
         context = {"course_id":"qa-course", "lesson_id":"qa-lesson"}
-        for target, code in (("processing", 200), ("ai_summary", 403)):
+        for target, code in (("processing", 200), ("ai_summary", 200), ("classroom", 403), ("ocr", 422)):
             response = client.post(prefix + "_navigate", headers=classroom_headers, json={**context, "target":target})
             self.assertEqual(response.status_code, code, response.text)
         invalid = client.post(prefix + "_rpc", headers=classroom_headers, json={

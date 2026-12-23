@@ -21,6 +21,7 @@ import type {
 import {
   formatDateTime,
   formatFileSize,
+  formatTermName,
   formatTimeRange,
   taskStatusLabel,
   taskStatusTone,
@@ -52,6 +53,12 @@ const emit = defineEmits<{
 
 const searchQuery = ref('')
 const liveOnly = ref(false)
+
+const isLoggingIn = computed(
+  () => Boolean(props.session?.is_logging_in) || props.authBusy === 'login' || props.authBusy === 'verify',
+)
+
+const selectedTermLabel = computed(() => formatTermName(props.selectedTerm))
 
 const liveCourseMap = computed(() => {
   const map = new Map<string, LiveLessonItem[]>()
@@ -133,13 +140,13 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
       <section class="cr-stats-group" aria-label="学期概览指标">
         <div class="cr-stats-group__head">
           <h2 class="cr-section-title">学期概览</h2>
-          <span v-if="selectedTerm" class="cr-term-label">{{ selectedTerm.name }}</span>
+          <span v-if="selectedTermLabel" class="cr-term-label">{{ selectedTermLabel }}</span>
         </div>
         <div class="cr-stats-grid" :class="{ 'cr-stats-grid--compact': liveLessons.length > 0 }">
           <FcStatCard
             label="当前学期课程"
             :value="courses.length"
-            :hint="selectedTerm ? selectedTerm.name : '全部已同步课程'"
+            :hint="selectedTermLabel || '全部已同步课程'"
             tone="primary"
           />
           <FcStatCard
@@ -175,7 +182,7 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
       <template #header>
         <div class="cr-card-head-inline">
           <h2 class="cr-section-title">课程目录</h2>
-          <span v-if="selectedTerm" class="cr-term-label">{{ selectedTerm.name }}</span>
+          <span v-if="selectedTermLabel" class="cr-term-label">{{ selectedTermLabel }}</span>
           <span class="cr-muted-count fc-tabular">
             显示 {{ filteredCourses.length }} / {{ courses.length }} 门
           </span>
@@ -204,9 +211,20 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
         </div>
       </template>
 
+      <!-- Restoring / Logging-in State -->
+      <div
+        v-if="connected && isLoggingIn && !session?.is_logged_in"
+        class="cr-auth-loading"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="fc-spinner" aria-hidden="true" />
+        <span class="cr-auth-loading__text">正在恢复登录状态…</span>
+      </div>
+
       <!-- Unauthenticated Empty State -->
       <FcEmptyState
-        v-if="connected && session && !session.is_logged_in"
+        v-else-if="connected && session && !session.is_logged_in"
         title="尚未登录课程录播账号"
         description="登录后将自动同步当前学期的课程目录、正在进行的课堂直播以及可下载的录播与课件资源。"
       >

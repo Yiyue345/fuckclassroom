@@ -131,6 +131,62 @@ function isLessonBusy(lesson: LessonSummary): boolean {
   return status === 'running' || status === 'queued'
 }
 
+const activeRunningItems = computed<BatchLessonStatus[]>(() => {
+  const snap = batchSnapshot.value
+  if (!snap) return []
+  const running = snap.items.filter((item) => item.status === 'running')
+  if (running.length > 0) return running
+  return snap.current ? [snap.current] : []
+})
+
+const parallelSummaryText = computed<string>(() => {
+  const snap = batchSnapshot.value
+  if (!snap) return ''
+  const asrCount = snap.active_asr?.length ?? 0
+  const ocrCount = snap.active_ocr?.length ?? 0
+  const prefetched = snap.prefetched_count ?? 0
+  const prefetchLimit = snap.prefetch_limit ?? 0
+  const parts: string[] = []
+  if (asrCount > 0 || ocrCount > 0) {
+    parts.push(`转写中 ${asrCount}`)
+    parts.push(`OCR 中 ${ocrCount}`)
+  }
+  if (prefetchLimit > 0) {
+    parts.push(`已预下载 ${prefetched}/${prefetchLimit}`)
+  }
+  return parts.join(' · ')
+})
+
+function formatStageStatus(item: BatchLessonStatus): string {
+  const parts: string[] = []
+  const asr = item.asr_status
+  if (asr === 'running') {
+    parts.push(`转写 ${item.asr_progress ?? 0}%`)
+  } else if (asr === 'prefetching') {
+    parts.push('音频预下载中')
+  } else if (asr === 'audio_ready') {
+    parts.push('音频已预下载')
+  } else if (asr === 'succeeded') {
+    parts.push('转写已完成')
+  } else if (asr === 'failed') {
+    parts.push('转写失败')
+  }
+
+  const ocr = item.ocr_status
+  if (ocr === 'running') {
+    parts.push(`OCR ${item.ocr_progress ?? 0}%`)
+  } else if (ocr === 'succeeded') {
+    parts.push('OCR 已完成')
+  } else if (ocr === 'failed') {
+    parts.push('OCR 失败')
+  } else if (ocr === 'queued' && (asr === 'running' || asr === 'succeeded')) {
+    parts.push('OCR 排队中')
+  }
+
+  if (parts.length > 0) return parts.join(' · ')
+  return item.message && item.message !== '等待处理' ? item.message : ''
+}
+
 const isConnected = computed(() => bridgeMode.value === 'connected' && client !== null)
 
 const selectedCourse = computed<CourseSummary | null>(
@@ -604,10 +660,14 @@ async function startSummary(): Promise<void> {
   }
 }
 
-async function goToLesson(target: 'ai_summary' | 'classroom', tab?: 'downloads'): Promise<void> {
+async function goToLesson(
+  target: 'ai_summary' | 'classroom',
+  tab?: 'downloads',
+  targetLesson?: { courseId: string; lessonId: string },
+): Promise<void> {
   if (!client) return
-  const cid = outputsData.value?.course_id || selectedCourseId.value || courseId.value
-  const lid = outputsData.value?.lesson_id || lessonId.value
+  const cid = targetLesson?.courseId || outputsData.value?.course_id || selectedCourseId.value || courseId.value
+  const lid = targetLesson?.lessonId || outputsData.value?.lesson_id || lessonId.value
   try {
     await client.apiFetch('_navigate', {
       method: 'POST',
@@ -892,6 +952,9 @@ onBeforeUnmount(() => {
             <template v-if="batchSnapshot.failed > 0">
               · 失败 {{ batchSnapshot.failed }}
             </template>
+            <template v-if="submittedTask.status === 'running' && parallelSummaryText">
+              · {{ parallelSummaryText }}
+            </template>
           </span>
           <span v-else-if="submittedTask.message" class="task-strip__detail">
             {{ submittedTask.message }}
@@ -904,7 +967,7 @@ onBeforeUnmount(() => {
           :loading="changingPause"
           @click="togglePause"
         >
-          {{ submittedTask.paused ? '继续转写' : '暂停转写' }}
+          {{ submittedTask.paused ? '继续' : '暂停' }}
         </FcButton>
         <FcButton
           v-if="workspaceTab === 'batch' && selectedCourseId"
@@ -936,24 +999,26 @@ onBeforeUnmount(() => {
               ? 'success'
               : 'primary'
         "
-        :label="batchSnapshot?.current ? '' : (submittedTask.detail_message || '')"
+        :label="activeRunningItems.length > 0 ? '' : (submittedTask.detail_message || '')"
         show-percent
       />
 
-      <div v-if="batchSnapshot?.current" class="task-strip__current">
-        <div class="task-strip__current-head">
-          <span class="task-strip__current-label">
-            当前课次：{{ batchSnapshot.current.label }}
-          </span>
-          <span class="task-strip__current-msg">
-            {{ submittedTask.paused ? '已请求暂停' : batchSnapshot.current.message }}
-          </span>
+      <div v-if="activeRunningItems.length > 0" class="task-strip__active-list">
+        <div
+          v-for="item in activeRunningItems"
+          :key="`${item.course_id}::${item.lesson_id}`"
+          class="task-strip__active-item"
+        >
+          <div class="task-strip__current-head">
+            <span class="task-strip__current-label">{{ item.label }}</span>
+            <span class="task-strip__current-msg">
+              {{ submittedTask.paused ? '已请求暂停' : formatStageStatus(item) || item.message }}
+            </span>
+          </div>
+          <div class="task-strip__mini-bar" aria-hidden="true">
+            <i :style="{ width: `${item.progress}%` }" />
+          </div>
         </div>
-        <FcProgressBar
-          :value="batchSnapshot.current.progress"
-          tone="primary"
-          show-percent
-        />
       </div>
     </section>
 
@@ -1198,6 +1263,20 @@ onBeforeUnmount(() => {
                     处理中 · {{ lessonBatchState(lesson)?.progress ?? 0 }}%
                   </FcBadge>
                   <FcBadge
+                    v-else-if="lessonBatchState(lesson)?.status === 'queued' && lessonBatchState(lesson)?.asr_status === 'prefetching'"
+                    tone="primary"
+                    size="sm"
+                  >
+                    预下载中
+                  </FcBadge>
+                  <FcBadge
+                    v-else-if="lessonBatchState(lesson)?.status === 'queued' && lessonBatchState(lesson)?.asr_status === 'audio_ready'"
+                    tone="success"
+                    size="sm"
+                  >
+                    已预下载
+                  </FcBadge>
+                  <FcBadge
                     v-else-if="lessonBatchState(lesson)?.status === 'queued'"
                     tone="neutral"
                     size="sm"
@@ -1228,10 +1307,10 @@ onBeforeUnmount(() => {
                   </FcBadge>
                 </div>
                 <span
-                  v-if="isLessonBusy(lesson) && lessonBatchState(lesson)?.message && lessonBatchState(lesson)?.message !== '等待处理'"
+                  v-if="isLessonBusy(lesson) && formatStageStatus(lessonBatchState(lesson)!)"
                   class="batch-row__live-msg"
                 >
-                  {{ lessonBatchState(lesson)?.message }}
+                  {{ formatStageStatus(lessonBatchState(lesson)!) }}
                 </span>
                 <span
                   v-else-if="lessonBatchState(lesson)?.status === 'failed' && lessonBatchState(lesson)?.error"
@@ -1252,6 +1331,14 @@ onBeforeUnmount(() => {
                   @click="openLessonOutputs(lesson)"
                 >
                   查看
+                </FcButton>
+                <FcButton
+                  v-if="lesson.has_outputs || lessonBatchState(lesson)?.status === 'succeeded'"
+                  size="sm"
+                  variant="secondary"
+                  @click="goToLesson('ai_summary', undefined, { courseId: selectedCourseId, lessonId: lesson.id })"
+                >
+                  AI 总结
                 </FcButton>
               </div>
 
@@ -1380,7 +1467,7 @@ onBeforeUnmount(() => {
           >
             生成总结
           </FcButton>
-          <FcButton size="sm" variant="ghost" @click="goToLesson('ai_summary')">查看总结</FcButton>
+          <FcButton size="sm" variant="primary" @click="goToLesson('ai_summary')">AI 总结</FcButton>
           <FcButton
             size="sm"
             variant="ghost"

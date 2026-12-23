@@ -34,6 +34,7 @@ type TableRow = Record<string, unknown> & DownloadedFileItem & { category: FileC
 const props = defineProps<{
   client: PluginUiClient | null
   files: DownloadedFileItem[]
+  aiSummaryEnabled?: boolean
   loading: boolean
   error: string | null
 }>()
@@ -85,11 +86,38 @@ function closeContextMenu(): void {
   }
 }
 
+function canSummarizeFile(file: DownloadedFileItem | null): boolean {
+  return props.aiSummaryEnabled !== false && Boolean(file?.course_id && file?.lesson_id)
+}
+
+async function openAiSummary(file: DownloadedFileItem): Promise<void> {
+  if (!props.client || !file.course_id || !file.lesson_id) return
+  try {
+    await props.client.apiFetch('_navigate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        target: 'ai_summary',
+        course_id: file.course_id,
+        lesson_id: file.lesson_id,
+      }),
+    })
+  } catch (error) {
+    emit('notify', {
+      tone: 'danger',
+      title: '打开 AI 总结失败',
+      detail: extractErrorMessage(error),
+    })
+  }
+}
+
 function handleRowContextMenu(rawRow: Record<string, unknown>, _index: number, event: MouseEvent): void {
   event.preventDefault()
   const row = asRow(rawRow)
   const menuW = 228
-  const menuH = isPreviewableFile(row.name) ? 248 : 212
+  const extraPreview = isPreviewableFile(row.name) ? 36 : 0
+  const extraAi = canSummarizeFile(row) ? 36 : 0
+  const menuH = 212 + extraPreview + extraAi
   const pad = 8
   const x = Math.min(Math.max(pad, event.clientX), Math.max(pad, window.innerWidth - menuW - pad))
   const y = Math.min(Math.max(pad, event.clientY), Math.max(pad, window.innerHeight - menuH - pad))
@@ -122,7 +150,7 @@ async function copyText(text: string, label: string): Promise<void> {
 }
 
 function runContextAction(
-  action: 'reveal' | 'open' | 'preview' | 'export' | 'copy-name' | 'copy-path' | 'delete',
+  action: 'reveal' | 'open' | 'preview' | 'ai-summary' | 'export' | 'copy-name' | 'copy-path' | 'delete',
 ): void {
   const file = contextMenu.value.file
   closeContextMenu()
@@ -133,6 +161,8 @@ function runContextAction(
     void fileAction('open', file.relative_path)
   } else if (action === 'preview') {
     void openPreview(file)
+  } else if (action === 'ai-summary') {
+    void openAiSummary(file)
   } else if (action === 'export') {
     void handleExport(file)
   } else if (action === 'copy-name') {
@@ -567,6 +597,20 @@ async function confirmDelete(): Promise<void> {
             <path d="M4.5 3.25 12.25 8 4.5 12.75V3.25Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" />
           </svg>
           <span>播放预览</span>
+        </button>
+
+        <button
+          v-if="canSummarizeFile(contextMenu.file)"
+          type="button"
+          class="cr-context-menu__item"
+          role="menuitem"
+          :disabled="!client"
+          @click="runContextAction('ai-summary')"
+        >
+          <svg class="cr-context-menu__icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2.2l1.4 4.1 4.1 1.7-4.1 1.4L8 13.8l-1.4-4.4-4.1-1.4 4.1-1.7L8 2.2z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" />
+          </svg>
+          <span>AI 总结</span>
         </button>
 
         <button

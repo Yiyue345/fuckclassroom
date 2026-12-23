@@ -59,9 +59,13 @@ const settingsLink = { url: '/settings', label: '设置', icon: 'settings' }
 const DevSourceIndicator = import.meta.env.DEV
   ? defineAsyncComponent(() => import('./components/DevSourceIndicator.vue'))
   : null
+const isDevHost = ref(import.meta.env.DEV && !isTauri())
+const showDevSource = computed(
+  () => import.meta.env.DEV && isDevHost.value && runtime.bootstrap.runtimeMode !== 'bundled',
+)
 const devSourceCommand = import.meta.env.DEV
-  ? [{ url: '/dev-source', label: '数据源', icon: 'dev' }]
-  : []
+  ? computed(() => (showDevSource.value ? [{ url: '/dev-source', label: '数据源', icon: 'dev' }] : []))
+  : computed(() => [] as { url: string; label: string; icon: string }[])
 const developerLinks = [
   { url: '/events', label: '事件诊断', icon: 'dev' },
   { url: '/isolation', label: '插件隔离', icon: 'dev' },
@@ -75,7 +79,7 @@ const links = computed(() => [
   })).sort((a,b) => Number(favorites.value.includes(b.icon)) - Number(favorites.value.includes(a.icon))),
   ...(diagnostics.value ? developerLinks.filter(item => !runtime.isDesktopBackend || item.url === '/events') : []),
 ])
-const commands = computed(() => [...links.value, ...devSourceCommand, settingsLink, { url: '/about', label: '关于', icon: 'settings' }])
+const commands = computed(() => [...links.value, ...devSourceCommand.value, settingsLink, { url: '/about', label: '关于', icon: 'settings' }])
 const title = computed(() => commands.value.find(item => item.url === route.path)?.label)
 const compact = ref(false)
 const nav = ref<HTMLElement>()
@@ -105,9 +109,22 @@ watch([() => route.fullPath, links, compact], async () => {
   await nextTick()
   alignNav()
 }, { immediate: true })
-watch(() => route.path, () => {
-  if (!diagnostics.value && developerLinks.some(link => link.url === route.path)) void router.replace('/settings')
-  document.querySelector('.stage-content')?.scrollTo(0, 0)
+const scrollPositions = new Map<string, number>()
+watch(() => route.path, (nextPath, prevPath) => {
+  if (!diagnostics.value && developerLinks.some(link => link.url === nextPath)) {
+    void router.replace('/settings')
+    return
+  }
+  const scroller = document.querySelector<HTMLElement>('.stage-content')
+  if (scroller && prevPath && !prevPath.startsWith('/plugin/')) {
+    scrollPositions.set(prevPath, scroller.scrollTop)
+  }
+  if (!nextPath.startsWith('/plugin/')) {
+    const savedTop = scrollPositions.get(nextPath) ?? 0
+    void nextTick(() => {
+      document.querySelector<HTMLElement>('.stage-content')?.scrollTo(0, savedTop)
+    })
+  }
 })
 watch(() => runtime.theme, async theme => {
   if (!desktop) return
@@ -176,7 +193,7 @@ async function openQuickActionsMenu(event: MouseEvent) {
     },
   ]
 
-  items.push({ id: 'welcome', label: '重新运行首次引导' })
+  items.push({ id: 'welcome', label: '快速设置' })
   if (!isPluginHostRoute.value) {
     menu.value = menu.value.length ? [] : items
     return
@@ -210,6 +227,11 @@ function runAction(selected: string | null) {
 onMounted(() => {
   window.addEventListener('resize', alignNav)
   window.addEventListener('keydown', keydown)
+  if (import.meta.env.DEV && isTauri()) {
+    void invoke<boolean>('is_dev_build')
+      .then((flag) => { isDevHost.value = Boolean(flag) })
+      .catch(() => { isDevHost.value = false })
+  }
   void runtime.init()
   void updater.init()
 })
@@ -232,8 +254,14 @@ onUnmounted(() => {
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
         </button>
         <div class="tb-brand" data-tauri-drag-region>
-          <div class="app-mark">
-            <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-9zm3 2v5h1.6V8.6h2.7V7.2H6.6V6.8h3.3V5.5H5z"/></svg>
+          <div class="app-mark" aria-hidden="true">
+            <!-- Matches apps/desktop/src-tauri/icons/icon.png (Windows taskbar icon) 1:1 without data: URI CSP blocks -->
+            <svg width="20" height="20" viewBox="0 0 128 128" fill="none" shape-rendering="geometricPrecision">
+              <rect x="4" y="4" width="120" height="120" rx="24" fill="#375BD2" />
+              <rect x="33" y="33" width="63" height="10" fill="#FFFFFF" />
+              <rect x="33" y="60" width="52" height="10" fill="#FFFFFF" />
+              <rect x="33" y="87" width="39" height="10" fill="#FFFFFF" />
+            </svg>
           </div>
           <span class="tb-title">FuckClassroom</span>
         </div>
@@ -246,7 +274,7 @@ onUnmounted(() => {
       </button>
 
       <div class="tb-right" data-tauri-drag-region>
-        <component :is="DevSourceIndicator" v-if="DevSourceIndicator && !onboarding" />
+        <component :is="DevSourceIndicator" v-if="DevSourceIndicator && showDevSource && !onboarding" />
         <button v-if="accounts.hasActiveChallenge && !accounts.shouldShowChallengeModal" @click="accounts.reopenChallengeModal()">待验证</button>
         <button v-if="runtime.toasts.length" class="toast-chip" role="status" @click="runtime.dismissToast(runtime.toasts[0].id)">{{ runtime.toasts[0].text }}</button>
         <div id="plugin-actions" />
@@ -254,8 +282,20 @@ onUnmounted(() => {
           <span class="spin-ring"></span>
           <span id="activity-label">{{ tasks.runningCount }} 个任务</span>
         </button>
-        <button class="icon-btn" id="btn-theme" @click="runtime.setTheme(runtime.theme === 'dark' ? 'light' : 'dark')"  title="切换外观">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 9.8A5.5 5.5 0 1 1 6.2 2.5a4.5 4.5 0 0 0 7.3 7.3z"/></svg>
+        <button
+          class="icon-btn"
+          id="btn-theme"
+          @click="runtime.setTheme(runtime.theme === 'dark' ? 'light' : 'dark')"
+          :title="runtime.theme === 'dark' ? '切换为浅色主题' : '切换为深色主题'"
+          :aria-label="runtime.theme === 'dark' ? '切换为浅色主题' : '切换为深色主题'"
+        >
+          <svg v-if="runtime.theme === 'dark'" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <circle cx="8" cy="8" r="3" />
+            <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06" />
+          </svg>
+          <svg v-else width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.2 9.6A5.2 5.2 0 1 1 6.4 2.8a4.2 4.2 0 0 0 6.8 6.8Z" />
+          </svg>
         </button>
         <button class="icon-btn" id="btn-more" :disabled="onboarding" @click="openQuickActionsMenu" title="更多">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.15"/><circle cx="8" cy="8" r="1.15"/><circle cx="12.5" cy="8" r="1.15"/></svg>
@@ -319,7 +359,7 @@ onUnmounted(() => {
             </div>
             <RouterView v-slot="{ Component }: { Component: VNode }">
               <Transition :name="direction" :css="!isPluginHostRoute">
-                <KeepAlive include="IsolationLab"><component :is="Component" /></KeepAlive>
+                <KeepAlive :max="12" :exclude="['PluginHostView', 'MediaLab']"><component :is="Component" /></KeepAlive>
               </Transition>
             </RouterView>
           </div>

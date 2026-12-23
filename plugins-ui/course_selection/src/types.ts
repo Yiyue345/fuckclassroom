@@ -62,6 +62,15 @@ export interface TaskStartResponse {
   task: TaskPayload
 }
 
+export interface TaskStatusResponse {
+  id: string
+  title: string
+  status: string
+  progress: number
+  message: string
+  error: string | null
+}
+
 export interface LogoutResponse {
   ok: boolean
   status: AcademicSessionStatus

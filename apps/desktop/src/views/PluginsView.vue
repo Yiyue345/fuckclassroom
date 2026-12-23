@@ -311,10 +311,10 @@ onMounted(() => {
       <!-- TAB 1: INSTALLED PLUGINS -->
       <div v-if="activeTab === 'installed'" class="plugins-tab-body">
         <div class="plugins-subbar">
-          <div class="filter-pills" role="group" aria-label="插件状态过滤">
+          <div class="segmented" role="group" aria-label="插件状态过滤">
             <button
               type="button"
-              class="filter-pill"
+              class="segmented-item"
               :class="{ active: installedFilter === 'all' }"
               @click="installedFilter = 'all'"
             >
@@ -322,7 +322,7 @@ onMounted(() => {
             </button>
             <button
               type="button"
-              class="filter-pill"
+              class="segmented-item"
               :class="{ active: installedFilter === 'enabled' }"
               @click="installedFilter = 'enabled'"
             >
@@ -330,14 +330,20 @@ onMounted(() => {
             </button>
             <button
               type="button"
-              class="filter-pill"
+              class="segmented-item"
               :class="{ active: installedFilter === 'attention' }"
               @click="installedFilter = 'attention'"
             >
               待处理 ({{ pluginsStore.issueCount }})
             </button>
-            <button class="segmented-item" :class="{ active: installedFilter === 'external' }"
-              @click="installedFilter = 'external'">外部插件</button>
+            <button
+              type="button"
+              class="segmented-item"
+              :class="{ active: installedFilter === 'external' }"
+              @click="installedFilter = 'external'"
+            >
+              外部插件
+            </button>
           </div>
           <span v-if="diagnostics && pluginsStore.overview" class="plugins-meta-caption">
             Plugin API v{{ pluginsStore.overview.api_version }} · App v{{ pluginsStore.overview.app_version }}

@@ -55,6 +55,11 @@ pub fn quit(app: &AppHandle) {
 }
 
 #[tauri::command]
+fn is_dev_build() -> bool {
+    cfg!(debug_assertions)
+}
+
+#[tauri::command]
 fn sync_mica(window: tauri::Window, dark: bool) -> bool {
     #[cfg(windows)]
     return window_vibrancy::apply_mica(&window, Some(dark)).is_ok();
@@ -119,6 +124,7 @@ fn main() {
             #[cfg(debug_assertions)]
             {
                 tauri::generate_handler![
+                    is_dev_build,
                     sync_mica,
                     commands::get_sidecar_config,
                     commands::privileged_host_probe,
@@ -157,6 +163,7 @@ fn main() {
             #[cfg(not(debug_assertions))]
             {
                 tauri::generate_handler![
+                    is_dev_build,
                     sync_mica,
                     commands::get_sidecar_config,
                     commands::privileged_host_probe,

@@ -18,6 +18,7 @@ class AppSettings:
     ocr_engine: str = "auto"
     ocr_max_images: int = 120
     ocr_workers: int = 4
+    ocr_max_concurrent_tasks: int = 2
     ocr_onnx_threads: int = 1
     ocr_max_side: int = 1600
     ocr_use_angle_cls: bool = False
@@ -28,6 +29,7 @@ class AppSettings:
     asr_cpu_threads: int = 4
     asr_num_workers: int = 2
     asr_max_concurrent_tasks: int = 2
+    batch_audio_prefetch_count: int = 2
     audio_prefetch_queue_size: int = 3
     asr_batch_size: int = 8
     asr_use_batched: bool = True
@@ -51,6 +53,9 @@ class AppSettings:
             ocr_engine=_valid_ocr_engine(data.get("ocr_engine")),
             ocr_max_images=_positive_int(data.get("ocr_max_images"), cls.ocr_max_images),
             ocr_workers=_bounded_int(data.get("ocr_workers"), cls.ocr_workers, 1, 16),
+            ocr_max_concurrent_tasks=_bounded_int(
+                data.get("ocr_max_concurrent_tasks"), cls.ocr_max_concurrent_tasks, 1, 4
+            ),
             ocr_onnx_threads=_bounded_int(
                 data.get("ocr_onnx_threads"), cls.ocr_onnx_threads, 1, 16
             ),
@@ -68,6 +73,12 @@ class AppSettings:
             asr_num_workers=_bounded_int(data.get("asr_num_workers"), cls.asr_num_workers, 1, 16),
             asr_max_concurrent_tasks=_bounded_int(
                 data.get("asr_max_concurrent_tasks"), cls.asr_max_concurrent_tasks, 1, 8
+            ),
+            batch_audio_prefetch_count=_bounded_int(
+                data.get("batch_audio_prefetch_count"),
+                cls.batch_audio_prefetch_count,
+                0,
+                8,
             ),
             audio_prefetch_queue_size=_bounded_int(
                 data.get("audio_prefetch_queue_size"),
@@ -158,6 +169,9 @@ class SettingsStore:
                 "ocr_engine": form.get("ocr_engine", current.ocr_engine),
                 "ocr_max_images": form.get("ocr_max_images", current.ocr_max_images),
                 "ocr_workers": form.get("ocr_workers", current.ocr_workers),
+                "ocr_max_concurrent_tasks": form.get(
+                    "ocr_max_concurrent_tasks", current.ocr_max_concurrent_tasks
+                ),
                 "ocr_onnx_threads": form.get("ocr_onnx_threads", current.ocr_onnx_threads),
                 "ocr_max_side": form.get("ocr_max_side", current.ocr_max_side),
                 "ocr_use_angle_cls": form.get("ocr_use_angle_cls", current.ocr_use_angle_cls),
@@ -169,6 +183,9 @@ class SettingsStore:
                 "asr_num_workers": form.get("asr_num_workers", current.asr_num_workers),
                 "asr_max_concurrent_tasks": form.get(
                     "asr_max_concurrent_tasks", current.asr_max_concurrent_tasks
+                ),
+                "batch_audio_prefetch_count": form.get(
+                    "batch_audio_prefetch_count", current.batch_audio_prefetch_count
                 ),
                 "audio_prefetch_queue_size": form.get(
                     "audio_prefetch_queue_size", current.audio_prefetch_queue_size

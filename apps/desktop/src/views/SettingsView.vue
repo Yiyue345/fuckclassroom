@@ -48,7 +48,27 @@ watch(() => [runtime.ready, settingsStore.schema] as const, ([ready,schema]) => 
     .then(data => { terms.value = data.terms }).catch(() => { terms.value = [] })
 }, {immediate:true})
 
-const sections = computed<SettingsSectionSchema[]>(() => settingsStore.schema)
+const CUSTOM_SECTION_IDS = new Set(['appearance', 'storage'])
+
+const sections = computed<SettingsSectionSchema[]>(() =>
+  settingsStore.schema.filter(
+    (section) => section.fields.length > 0 || CUSTOM_SECTION_IDS.has(section.id),
+  ),
+)
+
+function asrModelOptionLabel(model: { model: string; installed: boolean }): string {
+  const status = model.installed ? '已安装' : '未安装'
+  return model.model === 'large-v3' ? `推荐 · ${status}` : status
+}
+
+function formatTermLabel(term: { id: string; year?: string | number | null; season?: string | number | null }): string {
+  const year = term.year != null ? String(term.year).trim() : ''
+  const season = term.season != null ? String(term.season).trim() : ''
+  if (year && season) return `${year} · 第 ${season} 学期`
+  if (year) return year
+  if (season) return `第 ${season} 学期`
+  return term.id
+}
 
 type ExtraPluginSettingsSection = PluginSettingsSection & {
   navKey: string
@@ -361,22 +381,22 @@ async function changeTray(event: Event) {
               <!-- Select Field -->
               <template v-else-if="field.name === 'default_term_id'">
                 <label for="term-select" class="field-label">默认学期</label>
-                <select id="term-select" class="select" :value="settingsStore.draftValues[field.name]"
+                <select id="term-select" class="select-input" :value="settingsStore.draftValues[field.name]"
                   @change="settingsStore.setFieldValue(field.name, ($event.target as HTMLSelectElement).value)">
                   <option value="">当前学期</option><option value="__all__">全部学期</option>
                   <option v-if="settingsStore.draftValues[field.name] && settingsStore.draftValues[field.name] !== '__all__' &&
                     !terms.some(term => term.id === settingsStore.draftValues[field.name])"
                     :value="settingsStore.draftValues[field.name]">{{ settingsStore.draftValues[field.name] }}</option>
-                  <option v-for="term in terms" :key="term.id" :value="term.id">{{ term.year }} 第 {{ term.season }} 学期</option>
+                  <option v-for="term in terms" :key="term.id" :value="term.id">{{ formatTermLabel(term) }}</option>
                 </select>
               </template>
               <template v-else-if="modelInfo && (field.name === 'asr_model' || field.name === 'asr_compute_type')">
                 <label class="field-label" :for="field.name">{{ field.label }}</label>
                 <div class="setting-control-col">
-                  <input :id="field.name" class="input" :list="field.name + '-options'" :value="String(settingsStore.draftValues[field.name] ?? '')"
+                  <input :id="field.name" class="text-input" :list="field.name + '-options'" :value="String(settingsStore.draftValues[field.name] ?? '')"
                     @input="settingsStore.setFieldValue(field.name, ($event.target as HTMLInputElement).value)" />
                   <datalist v-if="field.name === 'asr_model'" :id="field.name + '-options'">
-                    <option v-for="m in modelInfo.models" :key="m.model" :value="m.model">{{ m.installed ? '已安装' : '未安装' }}</option>
+                    <option v-for="m in modelInfo.models" :key="m.model" :value="m.model">{{ asrModelOptionLabel(m) }}</option>
                   </datalist>
                   <datalist v-else :id="field.name + '-options'"><option v-for="value in precisions" :key="value" :value="value" /></datalist>
                   <button v-if="field.name === 'asr_model'" class="btn-micro" @click="router.push('/plugin/transcription')">管理模型</button>

@@ -1,235 +1,206 @@
-**注意：本项目完全通过 Vibe coding 实现，不保证其功能能稳定地长期正常运作！**
+# FuckClassroom
 
-# 学业助手使用说明
+面向桂林电子科技大学（GUET）课程录播、本科教务选课与实验选课场景的本地桌面学业助手。
+基于 **Tauri 2 + Vue 3 (Windows 11 Fluent 2)** 与 **Python 插件化 Sidecar** 构建，账号凭据和会话保存在本机。语音转写与默认 OCR 在本地运行。启用视觉 AI 或 AI 总结后，会向配置的服务发送课件图片或课次文本。
 
-FuckClassroom 是一个面向桂电课程录播、本科教务与选课场景的本地 Web 工具。当前支持课程/直播资源查看、PPT 阅读、本地语音转写、PPT OCR、AI 总结、选课查询与定时选课等功能。
+> [!NOTE]
+> 本项目包含大量 AI 辅助开发（Vibe coding）代码，且依赖学校平台接口，无法保证长期稳定运行。请合理使用，遵守学校网络与平台使用规范。
 
-## 安装
+---
 
-请先安装 Python 3.10 或更高版本，然后在项目目录打开 PowerShell。默认安装现在只包含 core 依赖：
+## 核心功能
+
+主程序仅内置核心宿主与设置/账户/任务/插件管理，所有业务能力均以**独立官方插件**提供，可按需启用与热重载：
+
+| 插件 | 功能说明 |
+| --- | --- |
+| **课程录播与文件管理** (`classroom`) | 学期课程浏览、直播/录播回放、实时与完整 PPT 阅读、本地文件管理（支持右键在资源管理器定位） |
+| **课次文字提取** (`processing`) | 批量选择课次提取文字；**转写与 PPT OCR 双管线并行**，支持可配置预下载缓冲与已有产物自动复用 |
+| **本地语音转写** (`transcription`) | 基于 `faster-whisper` 离线转写课堂录像，支持 GPU/CPU 与 VAD，默认推荐 `large-v3`（GPU）或 `small`（CPU） |
+| **课件文字识别** (`ocr`) | PPT 文本框提取 + 本地 RapidOCR（常驻引擎池加速）/ Tesseract / 视觉 AI 识别与结果缓存 |
+| **AI 课程总结** (`ai_summary`) | 自动或一键将转写与 PPT 内容整理为结构化笔记，支持直接浏览本地已提取课次，兼容 OpenAI 接口 |
+| **课程签到** (`attendance`) | 监听直播课件中的畅课与课堂派二维码并按用户自身登录态完成签到 |
+| **本科选课** (`course_selection`) | 选课中心、全校开课多维筛选、满课人数监测与定时选课/候补队列 |
+| **实验选课** (`lab_selection`) | 实验课按整组时间与教师组合筛选、选退课与候补任务 |
+
+---
+
+## 普通用户使用指南
+
+### 1. 安装与启动（Windows x64 推荐）
+
+1. 前往 GitHub Releases 下载最新版本的 `FuckClassroom-*-setup.exe` 安装包并运行。
+2. 安装向导中可勾选需要的官方插件（默认全选，依赖关系会自动联动勾选）。
+3. 首次启动会自动使用安装包内置的离线运行时初始化环境，**无需手动安装 Python 或 Rust**。
+4. 如需以纯本地网页方式运行（不安装桌面客户端），也可参考下方开发者指南中的 `python main.py` 方式启动。
+
+### 2. 首次配置与登录
+
+1. 首次打开时可选择跟随系统、浅色或深色主题，设置关闭窗口后是否留在后台。这两项即时生效。
+2. 输入统一桂电账号和密码。启用课程录播后，点击「保存并登录」会在本机加密保存凭据并发起录播登录。未启用时只保存凭据。也可以选择「稍后设置」。
+3. 选择要排在侧栏前面的功能。已启用课次处理时，还可设置提取文字后是否自动打开结果。常用功能的选择不会安装或停用插件。
+4. 以后可从右上角 **更多 → 快速设置** 重新打开。应用启动时会尝试恢复已有登录状态，进度可在任务页查看。
+
+### 3. 常用功能上手
+
+#### 课程录播与文件管理
+- 在 **课程录播** 页面选择学期即可查看课程列表；点击课程进入详情页可播放录播/直播并同步浏览 PPT。
+- 切换到 **文件管理** 可查看所有已下载课件与生成的文本文件；**右键文件** 可直接在 Windows 文件资源管理器中定位，方便复制或分享。
+
+#### 批量提取文字（语音转写 + PPT OCR）
+- 进入 **课次文字提取**，勾选多个未处理的课次（已完整提取的课次默认跳过）即可一键启动批量任务。
+- 批量任务会自动执行**并行流水线**：
+  - 语音转写（GPU/CPU）与 PPT OCR（CPU）并行推进，互不阻塞；
+  - 单路顺序提前下载后续课次音频（默认预下载 2 节，可在 **设置 → 课次处理** 中调整 `0–8`）；
+  - 若课次本地已存在有效的转写或 OCR 结果，会自动复用并只补跑缺失阶段。
+- **转写模型建议**：
+  - 有独立 NVIDIA 显卡（CUDA）：推荐在 **语音转写** 中选用 **`large-v3`**（准确度最高）。
+  - 仅使用 CPU：推荐 **`small`** + `int8` 量化，速度与准确度较均衡。
+  - 模型首次使用时会自动下载至 `data/models/faster-whisper/`。
+
+#### AI 课程总结
+1. 在 **设置 → AI 服务** 中填写兼容 OpenAI Chat Completions 的接口地址、模型名称和 API Key。
+2. 你可以直接通过以下任意入口生成或查看总结：
+   - 打开侧边栏 **AI 课程总结**，在默认的 **本地课次** 列表中筛选已有转写或 PPT 文本的课次，一键点击「生成总结」或「查看总结」；
+   - 在 **课程录播** 详情页、**文件管理** 右键菜单或 **课次文字提取** 列表行直接点击 **AI 总结** 跳转；
+   - 开启「文字提取完成后自动生成 AI 总结」后，批量提取结束即自动生成 `summary.md`。
+
+#### 本科选课与实验选课
+- **本科选课**：选择当前选课批次后可按培养方案/全校开课查询教学班；支持直接选退课（含 3 秒防误触撤销窗口）或加入定时选课/满课候补队列。
+- **实验选课**：按学校实验课实际分组逻辑，以整组时间/教师方案为单位筛选并提交选退课或候补。
+- **校外访问（Hy2）**：校内可直接访问；校外如无法直连教务，可在 **设置 → 教务访问** 中启用 Hy2（默认使用预编译组件，详见 [docs/hy2.md](docs/hy2.md)）。
+
+### 4. 快捷键与日常技巧
+
+- `Ctrl + K`：打开全局命令搜索，快速跳转页面、课程、任务与本地笔记。
+- 顶部右侧图标可切换浅色 / 深色主题；侧栏底部可查看后台任务与服务状态。
+- 所有本地输出默认位于数据目录的 `outputs/`（`transcript.md`、`ppt_ocr.md`、`combined.md`、`summary.md`），原始下载位于 `downloads/`。
+
+---
+
+## 开发者本地部署与构建
+
+### 环境要求（Windows x64）
+
+- **Python** 3.12+（最低 3.10）
+- **Node.js** 22+（启用 Corepack / `pnpm@10.28.2`）
+- **Rust** stable MSVC+ Visual Studio C++ Build Tools + Windows SDK
+- **Edge WebView2 Runtime**（Windows 11 默认内置）
+
+### 1. 克隆与安装依赖
 
 ```powershell
-py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
+git clone https://github.com/Yiyue345/fuckclassroom.git
+cd fuckclassroom
 
-启动后可以直接在“插件管理”页面为需要的插件安装依赖。想一次装齐全部 Python 插件依赖，用：
+# Python 核心环境（如需运行全部插件，可改用 requirements/all.txt）
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements/core.txt
 
-```powershell
+# 如需本地开发全部插件（含 OCR / 转写 / Playwright）
 .\.venv\Scripts\python.exe -m pip install -r requirements/all.txt
 .\.venv\Scripts\python.exe -m playwright install chromium
+
+# 前端工作区依赖（pnpm workspace）
+corepack install --global pnpm@10.28.2
+corepack pnpm install --frozen-lockfile
+corepack pnpm --filter @fuckclassroom/plugin-ui-sdk run build
 ```
 
-普通使用不需要安装 Rust 工具链。签到插件所需的 wxscan 原生扩展由独立 Attendance 仓库构建并随插件 Release 提供，无法加载时可回退 OpenCV；Hy2 预编译 runner 由独立 Course Selection 插件管理。只有 Windows Smart App Control 拦截 Hy2 runner、且希望启用本地构建兜底时，才需要额外安装 rustup/Cargo。
-
-## 启动
+### 2. 启动桌面端开发模式
 
 ```powershell
-.\.venv\Scripts\python.exe main.py
+corepack pnpm --dir apps/desktop run tauri dev
 ```
 
-浏览器访问：
+- 源码模式默认复用仓库内的 `.venv`，开发数据写入仓库根目录的 `data/`（可通过环境变量 `FC_DATA_DIR`、`FC_PYTHON_EXE` 覆盖）。
+- 仅在开发模式下，标题栏右侧会显示数据源切换入口，可一键拉起仓库内置的 Rust 模拟教务后端 `apps/mock-academic-server`（默认端口 `18765`），用于无选课窗口期间的本科选课、实验选课与候补全链路联调；正式构建（`tauri build`）会通过编译期门禁自动移除所有开发源入口与接口。
+- 若仅需运行纯后端/旧 Web 入口，也可直接执行：
+  ```powershell
+  .\.venv\Scripts\python.exe main.py
+  ```
 
-```text
-http://127.0.0.1:8765
-```
+### 3. 构建全部 8 个官方插件包
 
-如果 `8765` 被 Windows 保留，程序会自动尝试其他端口，请以终端打印的地址为准。也可以手动指定端口：
+修改 `packages/ui-kit/`、`plugins-ui/` 或 `fuckclassroom/plugins/` 后，使用统一构建脚本重新打包全部插件 ZIP 与索引清单：
 
 ```powershell
-$env:FUCKCLASSROOM_PORT="8766"
-.\.venv\Scripts\python.exe main.py
+.\.venv\Scripts\python.exe -B scripts/build_all_plugins.py --version 0.3.0 --out-dir output/plugin-releases --build-ui
 ```
 
-### 纯控制台模式（CLI / AI 调用）
+构建产物位于 `output/plugin-releases/`（含 `manifest-index.json`、各插件 ZIP 与校验和）。
 
-可以在项目目录用 CLI 查询课程、处理课次和管理后台任务。通过管道调用时，默认输出 JSON。
-
-Windows 推荐使用 `fc.exe`。安装 Rust 工具链后，在项目目录构建，将输出目录加入当前 PowerShell 的 `PATH`，并把 `fc` 指向项目的启动器：
+### 4. 运行测试套件
 
 ```powershell
+# Python 单元测试与桌面 API / 插件包端到端测试
+.\.venv\Scripts\python.exe -m pip install httpx
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+
+# Rust 宿主与工作区测试
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+# 前端包与桌面应用类型检查、单测与构建
+corepack pnpm --filter @fuckclassroom/contracts run build
+corepack pnpm --filter @fuckclassroom/ui-kit run test
+corepack pnpm --filter @fuckclassroom/plugin-ui-sdk run test
+corepack pnpm --dir apps/desktop run build
+node --experimental-strip-types --test apps/desktop/test/searchRanker.test.ts
+node --test plugins-ui/classroom/tests/*.test.mjs
+```
+
+### 5. 构建 Windows x64 正式安装包（NSIS）
+
+需要本机已安装 `uv` 并在 `PATH` 中可用：
+
+```powershell
+python -B scripts/prepare_desktop_runtime.py
+python -B scripts/stage_desktop_plugins.py
+corepack pnpm --dir apps/desktop exec tauri build --config src-tauri/tauri.bundle.conf.json
+python -B scripts/verify_clean_windows_bundle.py
+```
+
+生成的安装包位于 `target/release/bundle/nsis/`。完整打包、签名与发布流程见 [docs/desktop-development.md](docs/desktop-development.md)。
+
+### 6. 命令行模式（CLI / 自动化调用）
+
+项目提供面向终端与 AI Agent 的 CLI（管道调用自动输出 JSON）：
+
+```powershell
+.\.venv\Scripts\python.exe cli.py schema --json
+
+# 可选：构建原生启动器 fc.exe
 .\.venv\Scripts\python.exe scripts/build_cli_exe.py
-$env:Path = "$(Resolve-Path .\output\cli);$env:Path"
-Set-Alias fc fc.exe -Option AllScope -Force
-fc shell
-fc setup
-fc schema --json
 ```
 
-`fc shell` 打开交互控制台，`fc setup` 引导首次配置，`fc schema --json` 列出机器可读的命令定义。也可直接运行 `.\.venv\Scripts\python.exe cli.py schema --json`。运行模式、命令速查和 AI 调用示例见 [CLI 使用说明](docs/cli.md)。
+详细命令与示例见 [docs/cli.md](docs/cli.md)。
 
-## 插件模式
+---
 
-主程序现在只内置始终启用的 `core_ui`。课程录播、课次处理、转写、OCR、AI 总结、签到和本科选课均以独立插件安装，官方插件也使用与第三方插件相同的 Registry / ZIP 安装链路。
-
-首次启动后访问 `/plugins`，可从 Registry 安装所需插件；插件依赖会自动补齐，例如启用 `transcription` 会自动启用已安装的 `processing` 与 `classroom`。插件管理页同时负责启停、运行依赖检查、依赖安装/修复和更新。页面会分别检查 Plugin API、RPC API 与 FuckClassroom 版本约束；只有 API 不兼容会阻止插件执行，主程序版本范围不满足时仅显示警告。
-
-`FUCKCLASSROOM_PLUGINS` 和 `create_app(enabled_plugins=...)` 仍可用于显式选择**已经安装**的插件。例如安装 `classroom` 后可以：
-
-```powershell
-$env:FUCKCLASSROOM_PLUGINS="classroom"
-.\.venv\Scripts\python.exe main.py
-```
-
-网页配置保存在 `data/plugin_state.json`。正常从 `main.py` 启动时，插件启停会通过 Runtime generation 热重载自动应用；新 Runtime 构建失败时会保留旧 Runtime 并显示错误。详细架构见 `docs/plugins.md`，第三方插件开发接口见 `docs/plugin-api.md`。
-
-## 首次配置与登录
-
-1. 打开左下角的“设置”。
-2. 在“统一登录”中填写统一桂电账号和密码，然后点击“保存更改”。这份账号同时用于课程录播和本科教务。
-3. 按需设置默认学期、OCR、本地语音识别、音频预取、定时选课和 AI 服务。
-4. 在侧边栏“通用”分组中打开“账户与认证”。
-5. 分别在“课程录播”和“本科教务”区域点击“登录”。两个系统共用统一桂电账号，但各自保存和显示会话状态。
-6. 如果课程还使用课堂派，请在同一页面的“课堂派”区域用课堂派自己的账号密码或手机验证码单独登录；课堂派凭据与学校账号分开加密保存。
-
-启动时会尝试复用已保存的会话；会话失效且已保存账号密码时，会尝试自动登录。只有需要图形验证码或其他网页操作时才会打开浏览器窗口；短信动态码会在本地页面弹窗中填写。
-
-登录状态可在左侧栏底部查看。需要重新测试登录时，可在“设置 > 统一登录”中清除登录状态；此操作会保留自动登录凭据。要同时删除账号密码，请再点击“清除自动登录凭据”。
-
-## 课程录播、直播与 PPT
-
-1. 使用侧边栏“课程录播”进入“我的课程”。
-2. 页面会刷新学期列表并自动选择当前学期，也可以手动切换学期或查看全部课程。
-3. 点击课程右侧的“打开课程”进入课程详情页。进入页面时会同步课次与资源，也可以点击“刷新资源”手动更新。
-4. 点击任意课次后，上方的课堂画面和 PPT 会一起切换：
-   - 直播课次直接播放 HLS 直播流，并持续获取教师推送的实时 PPT。
-   - 已结束课次播放课堂录像，并读取录播阶段的完整 PPT 导出。
-5. PPT 可以在页面内翻页、全屏查看，也可以下载原始 `.pptx` 文件；录像仍保留“新窗口打开”作为备用入口。
-
-直播期间得到的 PPT 只作为临时内容。课次结束并生成录播后，程序会重新确认课次状态并刷新为完整 PPT，避免长期复用直播阶段的不完整课件。
-
-已下载文件会优先复用；打开“文件管理”可以搜索文件、使用系统默认应用打开原文件、在文件夹中定位文件或删除文件，并查看格式化后的文件大小。
-
-直播课件出现新页面时，程序会自动识别其中的畅课或课堂派二维码。畅课二维码包含有效的 `rollcallId` 和动态数据时，程序会复用统一桂电账号的 CAS 会话完成签到；CAS 会话失效时会用已加密保存的统一账号自动恢复。课堂派使用独立登录令牌，登录后会提交二维码中的 `ticketid`、`expire` 和 `sign`。两种平台都会在课程页明确提示签到成功、二维码过期、点名结束、账号未登录或会话失效。程序不会使用共享账号、伪造位置或绕过平台校验。
-
-Attendance 插件随正式版及 beta ZIP 提供针对 Windows、Linux 和 macOS 的 wxscan 扩展，在支持的平台上会先校验 SHA-256 再加载；所需模型仍在首次识别时按需下载。原生扩展不可用时自动回退 OpenCV，无需在主仓编译 wxscan。
-
-## 文字提取
-
-课程详情页中的“本地转写”或“提取文字”会执行一套本地提取流程，结果保存在对应课次的输出目录中。
-
-### 语音转写
-
-如果课次有课堂录像，程序会优先使用本地 `faster-whisper`，而不是直接依赖平台转写：
-
-- 默认模型：`small`
-- 默认设备：CPU
-- 默认精度：`int8`
-- 默认语言：中文
-- 默认启用 batched transcription 和 VAD
-- 默认允许 2 个本地 ASR 任务并发
-- 录像不会整段保存到本地磁盘
-
-课程录播插件先将整节音频下载到临时文件，再交给本地模型转写。转写期间会提前下载下一节，下载超时或音频不完整时最多重试两次。
-
-第一次使用本地转写时会自动下载 faster-whisper 模型到：
+## 仓库目录结构
 
 ```text
-data/models/faster-whisper/
+fuckclassroom/
+├── apps/
+│   ├── desktop/                 # Tauri 2 + Vue 3 桌面宿主（src/ 前端 + src-tauri/ Rust 宿主）
+│   └── mock-academic-server/    # 仅开发期使用的 Rust 模拟教务后端
+├── packages/
+│   ├── contracts/               # Event v1 / Desktop API v1 / Plugin UI v1 契约类型
+│   ├── ui-kit/                  # Fluent 2 共享 Vue 组件库（@fuckclassroom/ui-kit）
+│   └── plugin-ui-sdk/           # 插件前端通信 SDK（@fuckclassroom/plugin-ui-sdk）
+├── plugins-ui/                  # 8 个官方插件的独立 Vue 前端源码
+├── fuckclassroom/               # Python Sidecar 核心、运行时与官方插件后端源码
+├── rust_module/                 # 原生 Rust 扩展模块（如 Hy2 代理）
+├── scripts/                     # 插件构建、运行时打包、安装验收与基准脚本
+├── tests/                       # 单元测试与端到端集成测试
+└── docs/                        # 架构设计、开发指南、插件 API 与 UI 规范
 ```
 
-平台转写现在只作为兜底：没有可用录像，或本地语音识别失败时，才会尝试使用平台提供的转写文件；内容过短或只有课程元信息的低质量转写会被拒绝。
+---
 
-更详细的本地转写说明见 `docs/local-transcription.md`。
+## 更多文档
 
-### PPT 文本与 OCR
-
-PPT 文字提取会同时处理：
-
-- PPTX 中可以直接读取的文本框内容；
-- 课件中的图片内容；
-- 图片型 PPT 的 OCR 结果。
-
-默认 `auto` 模式会优先使用 `rapidocr-onnxruntime`。当前默认配置为 4 个 OCR Worker、每个 ONNX 推理 1 个线程、最大边长 1600，并开启 OCR 结果缓存。
-
-程序还会对 PPT 图片进行去重和有效性筛选，减少重复页、缩略图或低信息图片带来的无效 OCR。
-
-可选 OCR 引擎：
-
-- `auto`：优先 RapidOCR，必要时尝试其他可用引擎。
-- `rapidocr`：完全本地运行，适合大多数图片型 PPT。
-- `tesseract`：需要系统中额外安装 Tesseract。
-- `ai`：使用已配置的视觉模型，需要支持图片输入的 AI 服务。
-
-### 输出结果
-
-一次完整提取通常会生成：
-
-```text
-transcript.md       语音转写
-ppt_ocr.md          PPT 文本与 OCR
-combined.md         合并后的课程文本
-summary.md          AI 总结（配置 AI 后默认在文字提取结束时自动生成）
-```
-
-任务运行时会在课程页显示总体进度和当前子任务进度，也可以在任务页面查看详细日志。启用“提取完成后自动打开结果页”后，任务结束会直接进入结果页面。
-
-## AI 总结
-
-文字提取完成后，程序默认会把视频语音转写与 PPT/OCR 文本合并为 `combined.md`，随后自动发送给 AI 生成 `summary.md`。使用前请在“设置 > AI 服务”中填写兼容 OpenAI Chat Completions 的服务地址、模型和 API Key。
-
-“文字提取完成后自动生成 AI 总结”可以在同一设置页关闭。未配置 API Key、或 AI 请求失败时，本地转写、PPT OCR 与 `combined.md` 仍会保留；课次结果页的“生成 AI 总结”按钮也可以随时手动重新生成。每次重新提取文字都会先使旧总结失效，避免展示与最新转写不一致的历史总结。
-
-## 本科教务选课
-
-1. 使用侧边栏“本科选课”分组进入对应功能。
-2. 在“选课中心”顶部选择选课批次，然后点击“切换/刷新”。页面会显示该批次的开始时间、结束时间和开放状态。
-3. 使用分类标签查看培养方案、可选课程和已选课程。培养方案会按必修、实践、专业限选、专业任选和通识分类展示，同名课程的不同教学班会折叠在同一项下。
-4. 展开课程后可查看教师、上课时间和已选/最大人数。
-5. 点击“选课”或“退课”直接提交操作，平台返回信息会显示在当前页面右下角。
-6. 启用“刷新人数”开关后，页面会定时更新课程容量。
-
-登录成功后会自动刷新选课批次。若页面提示选课入口或会话失效，请先到“账户与认证”验证本科教务会话；自动登录无法完成时再点击“登录”。
-
-## 全校开课
-
-1. 在本科选课侧栏打开“全校开课”。
-2. 可按学期、课程名称、教学班、教师、院系和校区筛选。
-3. 展开“更多筛选”后，还可使用课程代码、课程类别、修读类型、考核方式、年级、星期、节次、教室、学分、教学周和已选人数等条件。
-4. 点击“查询”读取结果，点击右上角“刷新”重新获取全校开课数据。
-5. 加入定时选课队列前，先在页面右上角选择该任务使用的选课批次；尚未开放时可选择“等待新批次自动匹配”。
-6. 对允许操作的教学班，可直接选课、退课或加入定时选课队列。
-
-需要长期关注指定教学班时，可在“设置 > 定时选课”的“目标教学班名称”中每行填写一个名称。保存后回到全校开课，启用“匹配目标”即可只查看匹配项。
-
-## 定时选课与候补
-
-1. 在“选课中心”或“全校开课”中找到教学班并加入队列；从全校开课加入时需先明确选择选课批次。
-2. 任务会等待批次开始，再按设置的间隔提交选课请求。
-3. 满课任务会定时检查人数，出现空位后自动尝试选课。
-4. 打开“定时选课”可查看任务状态、尝试次数、人数监测结果和平台返回信息，也可以取消、重试或删除任务。
-
-普通失败、会话恢复和满课人数监测的间隔可在“设置 > 定时选课”中分别配置。队列运行期间会话失效时，程序会使用已保存的凭据尝试恢复；需要短信动态码时仍需在本地弹窗中完成验证。
-
-## 校外访问与 Hy2
-
-本科教务登录会根据当前网络选择可用入口。校内可直接访问；校外可使用公网入口、WebVPN，也可以在“设置 > 教务访问”中启用 Hy2。
-
-Hy2 采用两级启动策略：
-
-1. **默认使用预编译 runner**：程序根据当前平台选择仓库中的 CI 预编译组件，并先校验源码指纹与 SHA-256。正常情况下不需要 Rust/Cargo。
-2. **Windows 本地构建兜底**：如果 Windows Smart App Control 以 WinError/os error 4551 拦截预编译的 `hy2_serve.exe`，程序会自动尝试使用本机 Cargo 重新编译一次并重试。项目内的 `rust-toolchain.toml` 已固定 Rust 1.96.0。
-
-因此，只有遇到 Smart App Control 拦截并希望继续使用 Hy2 时，才需要准备 rustup/Cargo。可先安装 rustup，然后确认 1.96.0 工具链可用：
-
-```powershell
-rustup toolchain install 1.96.0 --profile minimal
-cd rust_module\hy2_proxy
-cargo --version
-```
-
-这里应看到 Cargo 1.96.x。之后重新触发 Hy2，程序会自动走本地构建兜底，不需要手工执行 `cargo build`。
-
-如果本机没有 Cargo，本地兜底会给出明确提示；如果 Smart App Control 连本地构建出的 runner 也继续拦截，程序不会关闭或绕过 Windows 安全功能，此时请关闭 Hy2，继续使用公网教务或 WebVPN。
-
-更详细的工作方式和排错说明见 `docs/hy2.md`。
-
-## 缓存与本地文件
-
-UI 组件、插件页面资源与扩展接口见 [UI 设计系统](docs/ui-system.md)。
-
-- “设置 > 缓存与存储 > 清除缓存”用于刷新课程名、资源链接和选课数据，不会删除登录状态或已下载文件。
-- PPT 缓存会区分直播临时版本和录播最终版本，课次结束后会重新校验并按需刷新。
-- 文字提取结果保存在 `data/outputs/`，原始下载文件保存在 `data/downloads/`。
-- “文件管理”用于查看、直接打开、在文件夹中定位或删除下载文件。
-- 清除登录状态、清除自动登录凭据和清除缓存是三个独立操作，可按需使用。
+- [桌面端开发、测试与打包指南](docs/desktop-development.md)
+- [插件体系架构](docs/plugins.md) · [插件开发接口](docs/plugin-api.md) · [插件发布说明](docs/plugin-publishing.md)
+- [UI 设计系统](docs/ui-system.md) · [CLI 使用说明](docs/cli.md)
+- [本地语音转写说明](docs/local-transcription.md) · [实验选课说明](docs/lab-selection.md) · [Hy2 代理说明](docs/hy2.md)

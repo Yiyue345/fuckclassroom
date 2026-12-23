@@ -26,6 +26,22 @@ export interface BatchLessonStatus {
   progress: number
   message: string
   error?: string | null
+  asr_status?: 'queued' | 'prefetching' | 'audio_ready' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'cancelled'
+  asr_progress?: number
+  asr_message?: string
+  ocr_status?: 'queued' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'cancelled'
+  ocr_progress?: number
+  ocr_message?: string
+}
+
+export interface BatchStageEntry {
+  index: number
+  course_id: string
+  lesson_id: string
+  label: string
+  status: string
+  progress: number
+  message: string
 }
 
 export interface BatchSnapshot {
@@ -36,6 +52,10 @@ export interface BatchSnapshot {
   failed: number
   current_index: number | null
   current: BatchLessonStatus | null
+  active_asr?: BatchStageEntry[]
+  active_ocr?: BatchStageEntry[]
+  prefetched_count?: number
+  prefetch_limit?: number
   items: BatchLessonStatus[]
 }
 
@@ -93,6 +113,7 @@ export interface LessonSummary {
   has_ppt: boolean
   has_outputs: boolean
   has_transcript: boolean
+  has_ppt_ocr?: boolean
   has_summary: boolean
   output_files: string[]
 }

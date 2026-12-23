@@ -121,6 +121,15 @@ class AppConfig:
         return self._env_int("FUCKCLASSROOM_OCR_WORKERS", self._settings().ocr_workers, 1, 16)
 
     @property
+    def ocr_max_concurrent_tasks(self) -> int:
+        return self._env_int(
+            "FUCKCLASSROOM_OCR_MAX_CONCURRENT_TASKS",
+            self._settings().ocr_max_concurrent_tasks,
+            1,
+            4,
+        )
+
+    @property
     def ocr_onnx_threads(self) -> int:
         return self._env_int(
             "FUCKCLASSROOM_OCR_ONNX_THREADS", self._settings().ocr_onnx_threads, 1, 16
@@ -175,6 +184,15 @@ class AppConfig:
             "FUCKCLASSROOM_ASR_MAX_CONCURRENT_TASKS",
             self._settings().asr_max_concurrent_tasks,
             1,
+            8,
+        )
+
+    @property
+    def batch_audio_prefetch_count(self) -> int:
+        return self._env_int(
+            "FUCKCLASSROOM_BATCH_AUDIO_PREFETCH_COUNT",
+            self._settings().batch_audio_prefetch_count,
+            0,
             8,
         )
 

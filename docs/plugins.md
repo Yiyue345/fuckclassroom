@@ -6,6 +6,10 @@
 
 应用由一个始终启用的核心壳层与按需安装、启用的独立功能插件组成。
 
+## 录播任务状态
+
+桌面录播页通过 `GET /api/v1/plugins/classroom/session` 读取本地会话、最近任务摘要（`recent_tasks`）、排队及运行总数（`running_task_count`）和成功数（`completed_task_count`）。普通任务轮询不刷新学期、课程或直播列表。登录成功后会刷新一次课程概览。
+
 ## 当前插件所有权
 
 主仓只内置 `core_ui`，它提供通用 UI、设置、任务和共享认证基础设施。官方业务功能与第三方插件一样，从 `data/plugins/<plugin_id>/` 加载，不再占用 builtin canonical ID。

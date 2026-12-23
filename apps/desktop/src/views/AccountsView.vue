@@ -10,6 +10,9 @@ const runtime = useRuntimeStore()
 const accounts = useAccountsStore()
 const pluginHost = usePluginHostStore()
 
+// TODO: re-enable WebVPN when needed
+const SHOW_WEBVPN_UI = false
+
 const usernameInput = ref('')
 const passwordInput = ref('')
 const showPassword = ref(false)
@@ -100,7 +103,7 @@ function describePluginSession(key: string, status: PluginSessionStatus | null):
       title,
       badgeLabel: gateway.label,
       badgeTone: gateway.tone,
-      message: status.reason || '共享 WebVPN',
+      message: status.reason || '共享统一认证会话',
       meta: status.checked_at ? `检测于 ${status.checked_at}` : '',
     }
   }
@@ -280,7 +283,7 @@ onMounted(() => {
                 {{ showPassword ? '隐藏' : '显示' }}
               </button>
             </div>
-            <p class="field-hint">
+            <p v-if="SHOW_WEBVPN_UI" class="field-hint">
               更改账号后需要重新登录 WebVPN。
             </p>
           </div>
@@ -308,9 +311,10 @@ onMounted(() => {
         </form>
       </section>
 
-      <!-- Right Column: WebVPN + Plugin Sessions -->
+      <!-- Right Column: Plugin Sessions (+ WebVPN when re-enabled) -->
       <div class="accounts-right-stack">
-        <section class="card" aria-labelledby="webvpn-heading">
+        <!-- TODO: re-enable WebVPN when needed -->
+        <section v-if="SHOW_WEBVPN_UI" class="card" aria-labelledby="webvpn-heading">
           <div class="card-head">
             <div>
               <h2 id="webvpn-heading">WebVPN</h2>
@@ -354,6 +358,15 @@ onMounted(() => {
               <h2 id="plugin-sessions-heading">登录状态</h2>
 
             </div>
+            <button
+              v-if="!SHOW_WEBVPN_UI"
+              type="button"
+              class="btn-subtle btn-compact"
+              :disabled="accounts.loading || !runtime.ready"
+              @click="accounts.fetchAccounts()"
+            >
+              {{ accounts.loading ? '刷新中…' : '刷新' }}
+            </button>
           </div>
 
           <button class="btn-danger-outline" :disabled="clearingSessions" @click="clearSessions">清除插件登录状态</button>
@@ -384,7 +397,7 @@ onMounted(() => {
     <ConfirmDialog
       :open="confirmClearOpen"
       title="移除账号"
-      message="移除已保存的账号和密码，并退出 WebVPN？"
+      :message="SHOW_WEBVPN_UI ? '移除已保存的账号和密码，并退出 WebVPN？' : '移除已保存的账号和密码？'"
 
       confirm-text="确认清除"
       cancel-text="取消"

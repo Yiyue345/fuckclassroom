@@ -30,6 +30,7 @@ import type {
 } from './types'
 import { ESTIMATED_MODEL_SIZES, encodeModelPath, formatBytes } from './utils/format'
 
+const diagnostics = new URLSearchParams(location.search).get('diagnostics') === '1'
 const bridgeMode = ref<BridgeMode>('connecting')
 const bridgeError = ref('')
 const currentTheme = ref<Theme>('light')
@@ -297,10 +298,10 @@ onBeforeUnmount(() => {
     </FcBanner>
 
     <!-- Sidebar-Left (320px + 1fr): Runtime Env + Device/Compute Precision -->
-    <div class="asr-top-grid">
-      <section class="asr-panel" aria-label="推理环境诊断">
+    <div :class="{ 'asr-top-grid': diagnostics }">
+      <section class="asr-panel" aria-label="转写状态">
         <div class="asr-panel__head">
-          <h2 class="asr-panel__title">推理环境诊断</h2>
+          <h2 class="asr-panel__title">转写状态</h2>
           <FcBadge v-if="statusData" :tone="statusData.cuda_available ? 'success' : 'neutral'" size="sm">
             {{ statusData.cuda_available ? 'GPU 加速' : 'CPU 模式' }}
           </FcBadge>
@@ -361,7 +362,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <section class="asr-panel" aria-label="支持精度与运行库">
+      <section v-if="diagnostics" class="asr-panel" aria-label="支持精度与运行库">
         <div class="asr-panel__head">
           <h2 class="asr-panel__title">设备与支持精度</h2>
           <span v-if="statusData" class="asr-panel__meta mono">
@@ -479,6 +480,9 @@ onBeforeUnmount(() => {
             />
           </div>
         </div>
+        <p class="model-hint">
+          推荐 GPU 使用 <span class="mono">large-v3</span>（准确率最高）；纯 CPU 轻量使用可选 <span class="mono">small</span>。
+        </p>
 
         <FcDataTable
           :columns="columns"
@@ -492,6 +496,13 @@ onBeforeUnmount(() => {
           <template #cell-model="{ row }">
             <div class="model-cell">
               <span class="model-name">{{ asModelRow(row).model }}</span>
+              <FcBadge
+                v-if="asModelRow(row).model === 'large-v3'"
+                tone="success"
+                size="sm"
+              >
+                推荐
+              </FcBadge>
               <FcBadge
                 v-if="statusData && asModelRow(row).model === statusData.model"
                 tone="primary"

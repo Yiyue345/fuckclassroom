@@ -28,6 +28,7 @@ import {
   fetchAutoSelectionJobs,
   fetchOverview,
   fetchSelectionInfoView,
+  fetchSelectionTask,
   logoutAcademicSession,
   queryCatalog,
   refreshCatalogSnapshot,
@@ -48,6 +49,7 @@ import type {
   SelectionCourseRow,
   SelectionCourseSection,
   SelectionViewSummary,
+  TaskStatusResponse,
   TimetableItem,
 } from './types'
 
@@ -186,6 +188,7 @@ const timetableWeekday = ref('')
 
 let disposeBridge = () => {}
 let autoRefreshTimer: number | undefined
+let isUnmounted = false
 
 const WEEKDAY_OPTIONS = [
   { value: '', label: '全部星期' },
@@ -203,26 +206,26 @@ const catalogColumns: readonly FcTableColumn<Record<string, unknown>>[] = [
   { key: 'teachers', label: '任课教师', width: 130, sortable: true },
   { key: 'department', label: '开课学院', width: 150, sortable: true },
   { key: 'time', label: '上课时间地点', minWidth: 220 },
-  { key: 'credits', label: '学分', width: 72, align: 'right', sortable: true, numeric: true },
+  { key: 'credits', label: '学分', width: 78, align: 'right', sortable: true, numeric: true },
   {
     key: 'available_count',
     label: '余量 / 容量',
-    width: 118,
+    width: 140,
     align: 'right',
     sortable: true,
     numeric: true,
   },
-  { key: 'actions', label: '操作', width: 126, align: 'right' },
+  { key: 'actions', label: '操作', width: 136, align: 'right' },
 ]
 
 const infoColumns: readonly FcTableColumn<Record<string, unknown>>[] = [
   { key: 'course_name', label: '课程', minWidth: 210 },
-  { key: 'teachers', label: '教师', width: 108 },
+  { key: 'teachers', label: '教师', width: 112 },
   { key: 'time', label: '时间地点', minWidth: 190 },
-  { key: 'credits', label: '学分', width: 58, align: 'right', numeric: true },
-  { key: 'capacity', label: '人数', width: 118, align: 'right', numeric: true },
-  { key: 'status', label: '状态', width: 82 },
-  { key: 'actions', label: '操作', width: 132, align: 'right' },
+  { key: 'credits', label: '学分', width: 68, align: 'right', numeric: true },
+  { key: 'capacity', label: '人数', width: 152, align: 'right', numeric: true },
+  { key: 'status', label: '状态', width: 96 },
+  { key: 'actions', label: '操作', width: 148, align: 'right' },
 ]
 
 function setNotice(tone: FcBannerTone, title: string, text: string): void {
@@ -634,17 +637,59 @@ async function handleLogin(): Promise<void> {
   }
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+async function pollSelectionTaskUntilDone(
+  client: PluginUiClient,
+  taskId: string,
+  options: {
+    onProgress?: (task: TaskStatusResponse) => void
+    intervalMs?: number
+    timeoutMs?: number
+  } = {},
+): Promise<TaskStatusResponse | null> {
+  const intervalMs = options.intervalMs ?? 800
+  const deadline = Date.now() + (options.timeoutMs ?? 300_000)
+  while (!isUnmounted && Date.now() < deadline) {
+    const snapshot = await fetchSelectionTask(client, taskId)
+    if (isUnmounted) return null
+    if (
+      snapshot.status === 'succeeded' ||
+      snapshot.status === 'failed' ||
+      snapshot.status === 'cancelled'
+    ) {
+      return snapshot
+    }
+    options.onProgress?.(snapshot)
+    await sleep(intervalMs)
+  }
+  return null
+}
+
 async function handleVerify(): Promise<void> {
   const client = clientRef.value
   if (!client) return
   authBusy.value = true
   try {
     const res = await verifyAcademicSession(client)
-    setNotice(
-      'info',
-      '已启动会话验证任务',
-      `任务「${res.task.title}」已开始执行，稍后可点击「刷新」查看结果。`,
-    )
+    setNotice('info', '正在验证教务会话', '请稍候…')
+    const finalTask = await pollSelectionTaskUntilDone(client, res.task.id, {
+      timeoutMs: 90_000,
+      onProgress: (task) => {
+        if (task.message) setNotice('info', '正在验证教务会话', task.message)
+      },
+    })
+    if (!finalTask) return
+    await loadOverview()
+    if (finalTask.status === 'succeeded') {
+      setNotice('success', '教务会话有效', finalTask.message || '当前教务登录状态可用')
+    } else if (finalTask.status === 'failed') {
+      setNotice('danger', '教务会话验证失败', finalTask.error || finalTask.message || '请重新登录教务')
+    } else {
+      setNotice('warning', '会话验证已取消', finalTask.message || '')
+    }
   } catch (error) {
     setNotice('danger', '验证教务会话失败', extractErrorMessage(error))
   } finally {
@@ -688,15 +733,42 @@ async function handleCheckHy2(): Promise<void> {
 
 async function handleRefreshInfo(): Promise<void> {
   const client = clientRef.value
-  if (!client) return
+  if (!client || infoRefreshing.value) return
   infoRefreshing.value = true
   try {
     const res = await refreshSelectionInfo(client, activeViewKey.value, selectedBatchKey.value)
-    setNotice(
-      'info',
-      '已开始刷新选课信息',
-      `任务「${res.task.title}」已在后台启动，完成后点击「重新加载」获取最新缓存。`,
-    )
+    setNotice('info', '正在刷新选课信息', '正在向教务系统拉取最新数据…')
+    const finalTask = await pollSelectionTaskUntilDone(client, res.task.id, {
+      timeoutMs: 300_000,
+      onProgress: (task) => {
+        if (task.message) {
+          setNotice(
+            'info',
+            '正在刷新选课信息',
+            task.progress > 0 ? `${task.message}（${task.progress}%）` : task.message,
+          )
+        }
+      },
+    })
+    if (!finalTask) {
+      if (!isUnmounted) {
+        setNotice('warning', '刷新耗时较长', '任务仍在后台运行，请稍后在任务中心查看进度。')
+      }
+      return
+    }
+    if (finalTask.status === 'succeeded') {
+      await Promise.all([loadOverview(), loadInfoView(activeViewKey.value)])
+      setNotice('success', '选课信息已更新', finalTask.message || '已同步最新选课数据')
+    } else if (finalTask.status === 'failed') {
+      const reason =
+        finalTask.error ||
+        finalTask.message ||
+        '教务系统未返回可用的选课记录，请检查登录状态或稍后重试。'
+      setNotice('danger', '刷新选课信息失败', reason)
+      void loadOverview()
+    } else {
+      setNotice('warning', '已取消刷新选课信息', finalTask.message || '任务已取消')
+    }
   } catch (error) {
     setNotice('danger', '刷新选课信息失败', extractErrorMessage(error))
   } finally {
@@ -706,15 +778,41 @@ async function handleRefreshInfo(): Promise<void> {
 
 async function handleRefreshCatalog(): Promise<void> {
   const client = clientRef.value
-  if (!client) return
+  if (!client || catalogRefreshing.value) return
   catalogRefreshing.value = true
   try {
     const res = await refreshCatalogSnapshot(client, catalogRefreshSemester.value)
-    setNotice(
-      'info',
-      '已开始刷新全校开课快照',
-      `任务「${res.task.title}」已在后台抓取全校课程，完成后点击「重新查询」更新目录。`,
-    )
+    setNotice('info', '正在刷新全校开课目录', '正在拉取本学期全校开课数据…')
+    const finalTask = await pollSelectionTaskUntilDone(client, res.task.id, {
+      timeoutMs: 360_000,
+      onProgress: (task) => {
+        if (task.message) {
+          setNotice(
+            'info',
+            '正在刷新全校开课目录',
+            task.progress > 0 ? `${task.message}（${task.progress}%）` : task.message,
+          )
+        }
+      },
+    })
+    if (!finalTask) {
+      if (!isUnmounted) {
+        setNotice('warning', '刷新耗时较长', '任务仍在后台运行，请稍后在任务中心查看进度。')
+      }
+      return
+    }
+    if (finalTask.status === 'succeeded') {
+      await loadCatalog(false)
+      setNotice('success', '全校开课目录已更新', finalTask.message || '已同步最新开课数据')
+    } else if (finalTask.status === 'failed') {
+      const reason =
+        finalTask.error ||
+        finalTask.message ||
+        '全校开课刷新失败，请检查教务会话后重试。'
+      setNotice('danger', '刷新全校开课失败', reason)
+    } else {
+      setNotice('warning', '已取消刷新全校开课', finalTask.message || '任务已取消')
+    }
   } catch (error) {
     setNotice('danger', '刷新全校开课失败', extractErrorMessage(error))
   } finally {
@@ -912,6 +1010,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  isUnmounted = true
   if (autoRefreshTimer !== undefined) {
     window.clearInterval(autoRefreshTimer)
   }
@@ -1137,6 +1236,7 @@ onBeforeUnmount(() => {
           </div>
 
           <FcDataTable
+            class="cs-info-table"
             :columns="infoColumns"
             :rows="sec.courses as InfoTableRow[]"
             row-key="lesson_id"
@@ -1178,7 +1278,7 @@ onBeforeUnmount(() => {
                     :style="{ width: `${capacityPercent(asInfoRow(row))}%` }"
                   />
                 </span>
-                <span class="fc-tabular">
+                <span class="cap-value fc-tabular">
                   {{
                     asInfoRow(row).max_count !== null && asInfoRow(row).selected_count !== null
                       ? `${asInfoRow(row).selected_count}/${asInfoRow(row).max_count}`
@@ -1402,6 +1502,7 @@ onBeforeUnmount(() => {
 
       <!-- Virtual-Scroll FcDataTable -->
       <FcDataTable
+        class="cs-catalog-table"
         :columns="catalogColumns"
         :rows="catalogItems"
         row-key="lesson_id"

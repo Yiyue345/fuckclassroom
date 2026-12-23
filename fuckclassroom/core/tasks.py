@@ -11,6 +11,29 @@ from datetime import datetime
 from typing import Callable
 
 
+class PluginTaskTracker:
+    """Track a bounded set of task IDs for one plugin in one runtime."""
+
+    def __init__(self, maxlen: int = 200) -> None:
+        self._lock = threading.Lock()
+        self._ids: deque[str] = deque(maxlen=maxlen)
+        self._lookup: set[str] = set()
+
+    def record(self, task_id: str) -> None:
+        with self._lock:
+            if task_id in self._lookup:
+                return
+            if self._ids.maxlen is not None and len(self._ids) >= self._ids.maxlen:
+                evicted = self._ids.popleft()
+                self._lookup.discard(evicted)
+            self._ids.append(task_id)
+            self._lookup.add(task_id)
+
+    def contains(self, task_id: str) -> bool:
+        with self._lock:
+            return task_id in self._lookup
+
+
 class TaskCancelledError(RuntimeError):
     """Raised cooperatively when a running background task is cancelled."""
 

@@ -8,7 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event, Lock
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
@@ -291,7 +291,7 @@ class PipelineDesktopApiTests(unittest.TestCase):
             progress(4, "准备模型")
             progress(5, "转写")
             self.assertTrue(downloaded.wait(3))
-            if len(sources) == 2:
+            if not str(source).startswith("http"):
                 self.assertEqual(Path(source).read_bytes(), b"audio")
             return Mock(text="课堂正文")
 
@@ -611,6 +611,360 @@ class PipelineDesktopApiTests(unittest.TestCase):
         fresh = create_app(self.config, headless=True).state.plugin_rpc
         self.assertIsNot(fresh, self.rpc)
         self.assertTrue(methods.issubset(fresh.methods))
+
+    def test_parallel_batch_runs_lesson2_asr_concurrently_with_lesson1_ocr(self):
+        l1 = Lesson(
+            "lesson-1", "Lesson 1", "", "", "", 120, "Teacher",
+            [
+                LessonResource("video", "录像", "https://example.invalid/l1.mp4"),
+                LessonResource("ppt", "课件", "https://example.invalid/l1.pptx"),
+            ],
+        )
+        l2 = Lesson(
+            "lesson-2", "Lesson 2", "", "", "", 120, "Teacher",
+            [
+                LessonResource("video", "录像", "https://example.invalid/l2.mp4"),
+                LessonResource("ppt", "课件", "https://example.invalid/l2.pptx"),
+            ],
+        )
+        self.detail.lessons[:] = [l1, l2]
+
+        # Barrier requires lesson-1 OCR AND lesson-2 ASR to be running simultaneously.
+        overlap_barrier = Barrier(2, timeout=5)
+        l1_ocr_reached = Event()
+        l2_asr_reached = Event()
+
+        def fake_transcribe(source, cache, progress, **kwargs):
+            progress(4, "模型就绪")
+            if "Lesson 2" in str(cache):
+                l2_asr_reached.set()
+                overlap_barrier.wait()
+            progress(100, "转写完成")
+            return Mock(text=f"转写内容 {cache.parent.name}")
+
+        def fake_download_export(cid, lid, kind, work_dir):
+            ppt = work_dir / f"{lid}.pptx"
+            ppt.parent.mkdir(parents=True, exist_ok=True)
+            ppt.write_bytes(b"fake")
+            return ppt, True
+
+        def fake_extract_pptx(path, *args, **kwargs):
+            if path.stem == "lesson-1":
+                l1_ocr_reached.set()
+                overlap_barrier.wait()
+            return f"课件内容 {path.stem}", []
+
+        with (
+            patch.dict(os.environ, {
+                "FUCKCLASSROOM_ASR_MAX_CONCURRENT_TASKS": "2",
+                "FUCKCLASSROOM_OCR_MAX_CONCURRENT_TASKS": "2",
+                "FUCKCLASSROOM_BATCH_AUDIO_PREFETCH_COUNT": "0",
+                "FUCKCLASSROOM_AUTO_SUMMARIZE_AFTER_EXTRACT": "0",
+            }),
+            patch.object(self.transcription, "transcribe_url", side_effect=fake_transcribe),
+            patch.object(self.extraction, "_download_export", side_effect=fake_download_export),
+            patch("fuckclassroom.plugins.processing.extraction.extract_pptx_text", side_effect=fake_extract_pptx),
+        ):
+            batch = self.api("POST", "processing", "/batch/extract", json={
+                "items": [
+                    self.lesson_params(lesson_id="lesson-1"),
+                    self.lesson_params(lesson_id="lesson-2"),
+                ],
+                "run_ocr": True,
+            })
+            task_id = batch["task"]["id"]
+            self.workers[-1](Mock(cancel_requested=False))
+
+        self.assertTrue(l1_ocr_reached.is_set())
+        self.assertTrue(l2_asr_reached.is_set())
+        snap = self.api("GET", "processing", f"/tasks/{task_id}")["batch"]
+        self.assertEqual((snap["succeeded"], snap["failed"], snap["completed"]), (2, 0, 2))
+        self.assertEqual([item["asr_status"] for item in snap["items"]], ["succeeded", "succeeded"])
+        self.assertEqual([item["ocr_status"] for item in snap["items"]], ["succeeded", "succeeded"])
+
+    def test_batch_prefetch_zero_disables_prefetch_and_bounded_buffer_limits_wavs(self):
+        # 1) batch_audio_prefetch_count = 0 must never call prefetch_audio.
+        lessons = [
+            Lesson(f"lesson-{i}", f"Lesson {i}", "", "", "", 120, "Teacher", [
+                LessonResource("video", "录像", f"https://example.invalid/l{i}.mp4"),
+            ])
+            for i in range(1, 5)
+        ]
+        self.detail.lessons[:] = lessons
+        with (
+            patch.dict(os.environ, {
+                "FUCKCLASSROOM_BATCH_AUDIO_PREFETCH_COUNT": "0",
+                "FUCKCLASSROOM_ASR_MAX_CONCURRENT_TASKS": "2",
+                "FUCKCLASSROOM_AUTO_SUMMARIZE_AFTER_EXTRACT": "0",
+            }),
+            patch.object(self.transcription, "prefetch_audio") as prefetch_zero,
+            patch.object(self.transcription, "transcribe_url", return_value=Mock(text="正文")),
+        ):
+            self.api("POST", "processing", "/batch/extract", json={
+                "items": [self.lesson_params(lesson_id=f"lesson-{i}") for i in range(1, 5)],
+                "run_ocr": False,
+            })
+            self.workers[-1](Mock(cancel_requested=False))
+            prefetch_zero.assert_not_called()
+
+        # 2) batch_audio_prefetch_count = 2 bounds prefetched .wav files on disk to <= 2
+        #    with strictly 1-stream sequential prefetch, and cleans up .wav after ASR.
+        lessons2 = [
+            Lesson(f"lesson-{i}", f"Fresh {i}", "", "", "", 120, "Teacher", [
+                LessonResource("video", "录像", f"https://example.invalid/f{i}.mp4"),
+            ])
+            for i in range(1, 6)
+        ]
+        self.detail.lessons[:] = lessons2
+        lock = Lock()
+        active_downloads = 0
+        max_concurrent_downloads = 0
+        prefetched_wavs: list[Path] = []
+        max_wavs_on_disk = 0
+        two_buffered = Event()
+        release_first_asr = Event()
+
+        def fake_prefetch(url, path, duration, check, report):
+            nonlocal active_downloads, max_concurrent_downloads, max_wavs_on_disk
+            with lock:
+                active_downloads += 1
+                max_concurrent_downloads = max(max_concurrent_downloads, active_downloads)
+            try:
+                check()
+                path.write_bytes(b"wav-data")
+                with lock:
+                    prefetched_wavs.append(path)
+                    alive = sum(1 for p in prefetched_wavs if p.exists())
+                    max_wavs_on_disk = max(max_wavs_on_disk, alive)
+                    if len(prefetched_wavs) == 2:
+                        two_buffered.set()
+            finally:
+                with lock:
+                    active_downloads -= 1
+
+        def fake_transcribe(source, cache, progress, **kwargs):
+            progress(4, "模型就绪")
+            if "Fresh 1" in str(cache):
+                self.assertTrue(two_buffered.wait(5))
+                # Give prefetcher a brief window to prove it stops at K=2 before ASR releases slot.
+                release_first_asr.wait(0.15)
+                with lock:
+                    self.assertEqual(len(prefetched_wavs), 2)
+            return Mock(text="课堂转写")
+
+        with (
+            patch.dict(os.environ, {
+                "FUCKCLASSROOM_BATCH_AUDIO_PREFETCH_COUNT": "2",
+                "FUCKCLASSROOM_ASR_MAX_CONCURRENT_TASKS": "1",
+                "FUCKCLASSROOM_AUTO_SUMMARIZE_AFTER_EXTRACT": "0",
+            }),
+            patch.object(self.transcription, "prefetch_audio", side_effect=fake_prefetch),
+            patch.object(self.transcription, "transcribe_url", side_effect=fake_transcribe),
+        ):
+            self.api("POST", "processing", "/batch/extract", json={
+                "items": [self.lesson_params(lesson_id=f"lesson-{i}") for i in range(1, 6)],
+                "run_ocr": False,
+            })
+            self.workers[-1](Mock(cancel_requested=False))
+
+        self.assertEqual(max_concurrent_downloads, 1)
+        self.assertEqual(len(prefetched_wavs), 4)
+        self.assertLessEqual(max_wavs_on_disk, 2)
+        for wav_path in prefetched_wavs:
+            self.assertFalse(wav_path.exists())
+
+    def test_batch_reuses_existing_partial_outputs_without_rerunning_completed_stage(self):
+        l1 = Lesson(
+            "lesson-1", "ReuseOcr", "", "", "", 120, "Teacher",
+            [
+                LessonResource("video", "录像", "https://example.invalid/r1.mp4"),
+                LessonResource("ppt", "课件", "https://example.invalid/r1.pptx"),
+            ],
+        )
+        l2 = Lesson(
+            "lesson-2", "ReuseAsr", "", "", "", 120, "Teacher",
+            [
+                LessonResource("video", "录像", "https://example.invalid/r2.mp4"),
+                LessonResource("ppt", "课件", "https://example.invalid/r2.pptx"),
+            ],
+        )
+        self.detail.lessons[:] = [l1, l2]
+
+        # Lesson 1 already has real ppt_ocr.md -> should skip OCR, run ASR only.
+        l1_dir = self.config.outputs_dir / "Course" / "ReuseOcr"
+        l1_dir.mkdir(parents=True, exist_ok=True)
+        (l1_dir / "ppt_ocr.md").write_text("# 课件 OCR\n\n## 图片 1: slide1.png\n已有课件识别内容\n", encoding="utf-8")
+
+        # Lesson 2 already has real transcript.md -> should skip ASR & prefetch, run OCR only.
+        l2_dir = self.config.outputs_dir / "Course" / "ReuseAsr"
+        l2_dir.mkdir(parents=True, exist_ok=True)
+        (l2_dir / "transcript.md").write_text("# 本地语音转写\n\n已有真实语音转写内容\n", encoding="utf-8")
+
+        transcribed_lessons: list[str] = []
+        ocred_lessons: list[str] = []
+
+        def fake_transcribe(source, cache, progress, **kwargs):
+            transcribed_lessons.append(cache.parent.name)
+            progress(4, "模型就绪")
+            return Mock(text="新转写文本")
+
+        def fake_download_export(cid, lid, kind, work_dir):
+            ppt = work_dir / f"{lid}.pptx"
+            ppt.parent.mkdir(parents=True, exist_ok=True)
+            ppt.write_bytes(b"fake")
+            return ppt, True
+
+        def fake_extract_pptx(path, *args, **kwargs):
+            ocred_lessons.append(path.stem)
+            return "新识别课件文本", []
+
+        with (
+            patch.dict(os.environ, {
+                "FUCKCLASSROOM_BATCH_AUDIO_PREFETCH_COUNT": "2",
+                "FUCKCLASSROOM_AUTO_SUMMARIZE_AFTER_EXTRACT": "0",
+            }),
+            patch.object(self.transcription, "prefetch_audio") as prefetch_mock,
+            patch.object(self.transcription, "transcribe_url", side_effect=fake_transcribe),
+            patch.object(self.extraction, "_download_export", side_effect=fake_download_export),
+            patch("fuckclassroom.plugins.processing.extraction.extract_pptx_text", side_effect=fake_extract_pptx),
+        ):
+            self.api("POST", "processing", "/batch/extract", json={
+                "items": [
+                    self.lesson_params(lesson_id="lesson-1"),
+                    self.lesson_params(lesson_id="lesson-2"),
+                ],
+                "run_ocr": True,
+            })
+            self.workers[-1](Mock(cancel_requested=False))
+            # Lesson 2 already had transcript.md so prefetch must skip it.
+            prefetch_mock.assert_not_called()
+
+        self.assertEqual(transcribed_lessons, ["ReuseOcr"])
+        self.assertEqual(ocred_lessons, ["lesson-2"])
+        self.assertIn("已有课件识别内容", (l1_dir / "combined.md").read_text(encoding="utf-8"))
+        self.assertIn("新转写文本", (l1_dir / "combined.md").read_text(encoding="utf-8"))
+        self.assertIn("已有真实语音转写内容", (l2_dir / "combined.md").read_text(encoding="utf-8"))
+        self.assertIn("新识别课件文本", (l2_dir / "combined.md").read_text(encoding="utf-8"))
+
+    def test_pause_resume_and_cancel_apply_to_ocr_stage(self):
+        l1 = Lesson(
+            "lesson-1", "PauseOcr", "", "", "", 120, "Teacher",
+            [
+                LessonResource("video", "录像", "https://example.invalid/p1.mp4"),
+                LessonResource("ppt", "课件", "https://example.invalid/p1.pptx"),
+            ],
+        )
+        self.detail.lessons[:] = [l1]
+        # Reuse existing transcript so test focuses cleanly on OCR pause/resume & cancel.
+        l1_dir = self.config.outputs_dir / "Course" / "PauseOcr"
+        l1_dir.mkdir(parents=True, exist_ok=True)
+        (l1_dir / "transcript.md").write_text("# 本地语音转写\n\n已有转写\n", encoding="utf-8")
+
+        ocr_entered = Event()
+        ocr_paused_done = Event()
+        ocr_calls = 0
+
+        def fake_download_export(cid, lid, kind, work_dir):
+            ppt = work_dir / f"{lid}.pptx"
+            ppt.parent.mkdir(parents=True, exist_ok=True)
+            ppt.write_bytes(b"fake")
+            return ppt, True
+
+        def fake_extract_pptx(path, ocr_cb, max_images, *, progress=None, ocr_workers=1, cancel_check=None, event_log=None):
+            nonlocal ocr_calls
+            ocr_entered.set()
+            if cancel_check:
+                cancel_check()
+            ocr_calls += 1
+            ocr_paused_done.set()
+            return "OCR 完成文本", []
+
+        # Pause then resume unblocks OCR.
+        with (
+            patch.dict(os.environ, {"FUCKCLASSROOM_AUTO_SUMMARIZE_AFTER_EXTRACT": "0"}),
+            patch.object(self.extraction, "_download_export", side_effect=fake_download_export),
+            patch("fuckclassroom.plugins.processing.extraction.extract_pptx_text", side_effect=fake_extract_pptx),
+            ThreadPoolExecutor(1) as pool,
+        ):
+            batch = self.api("POST", "processing", "/batch/extract", json={
+                "items": [self.lesson_params(lesson_id="lesson-1")],
+                "run_ocr": True,
+                "start_paused": True,
+            })
+            task_id = batch["task"]["id"]
+            job = pool.submit(self.workers[-1], Mock(cancel_requested=False))
+            try:
+                self.assertFalse(ocr_entered.wait(0.25))
+            finally:
+                self.api("POST", "processing", f"/tasks/{task_id}/pause?paused=false")
+            job.result(timeout=5)
+            self.assertEqual(ocr_calls, 1)
+            self.assertTrue(ocr_paused_done.is_set())
+
+        # Remove ppt_ocr.md and test cancellation during OCR stage.
+        (l1_dir / "ppt_ocr.md").unlink(missing_ok=True)
+        cancel_flag = Event()
+        ocr_started_2 = Event()
+
+        def cancel_check():
+            if cancel_flag.is_set():
+                raise TaskCancelledError("cancelled")
+
+        def fake_extract_pptx_cancel(path, *args, cancel_check=None, **kwargs):
+            ocr_started_2.set()
+            for _ in range(50):
+                if cancel_check:
+                    cancel_check()
+                Event().wait(0.05)
+            return "should not finish", []
+
+        with (
+            patch.dict(os.environ, {"FUCKCLASSROOM_AUTO_SUMMARIZE_AFTER_EXTRACT": "0"}),
+            patch.object(self.extraction, "_download_export", side_effect=fake_download_export),
+            patch("fuckclassroom.plugins.processing.extraction.extract_pptx_text", side_effect=fake_extract_pptx_cancel),
+            ThreadPoolExecutor(1) as pool,
+        ):
+            batch2 = self.api("POST", "processing", "/batch/extract", json={
+                "items": [self.lesson_params(lesson_id="lesson-1")],
+                "run_ocr": True,
+            })
+            task_id2 = batch2["task"]["id"]
+            job2 = pool.submit(self.workers[-1], Mock(cancel_requested=False, raise_if_cancelled=cancel_check))
+            self.assertTrue(ocr_started_2.wait(3))
+            cancel_flag.set()
+            with self.assertRaises(TaskCancelledError):
+                job2.result(timeout=5)
+            snap2 = self.api("GET", "processing", f"/tasks/{task_id2}")["batch"]
+            self.assertEqual(snap2["items"][0]["status"], "cancelled")
+            self.assertEqual(snap2["items"][0]["ocr_status"], "cancelled")
+
+    def test_settings_and_config_bound_prefetch_and_ocr_concurrency(self):
+        from fuckclassroom.core.settings import AppSettings, SettingsStore
+
+        store = SettingsStore(self.config.data_dir / "settings.json")
+        saved = store.update_from_form({
+            "batch_audio_prefetch_count": "99",
+            "ocr_max_concurrent_tasks": "99",
+        })
+        self.assertEqual(saved.batch_audio_prefetch_count, 8)
+        self.assertEqual(saved.ocr_max_concurrent_tasks, 4)
+
+        saved_low = store.update_from_form({
+            "batch_audio_prefetch_count": "-5",
+            "ocr_max_concurrent_tasks": "0",
+        })
+        self.assertEqual(saved_low.batch_audio_prefetch_count, 0)
+        self.assertEqual(saved_low.ocr_max_concurrent_tasks, 1)
+
+        with patch.dict(os.environ, {
+            "FUCKCLASSROOM_BATCH_AUDIO_PREFETCH_COUNT": "3",
+            "FUCKCLASSROOM_OCR_MAX_CONCURRENT_TASKS": "3",
+        }):
+            self.assertEqual(self.config.batch_audio_prefetch_count, 3)
+            self.assertEqual(self.config.ocr_max_concurrent_tasks, 3)
+        self.assertEqual(AppSettings().ocr_workers, 4)
+        self.assertEqual(AppSettings().batch_audio_prefetch_count, 2)
+        self.assertEqual(AppSettings().ocr_max_concurrent_tasks, 2)
 
 
 if __name__ == "__main__":

@@ -165,3 +165,31 @@ class LessonAudioTests(unittest.TestCase):
                 resume.set()
                 for job in jobs:
                     self.assertEqual(job.result().text, "ok")
+
+    def test_download_turn_respects_max_concurrent(self):
+        entered = threading.Barrier(2, timeout=3)
+        release = threading.Event()
+        third_entered = threading.Event()
+
+        def hold_turn():
+            with audio.download_turn(lambda: None, max_concurrent=2):
+                entered.wait()
+                self.assertTrue(release.wait(5))
+
+        def third_turn():
+            with audio.download_turn(lambda: None, max_concurrent=2):
+                third_entered.set()
+
+        with ThreadPoolExecutor(3) as pool:
+            f1 = pool.submit(hold_turn)
+            f2 = pool.submit(hold_turn)
+            time.sleep(0.1)
+            f3 = pool.submit(third_turn)
+            try:
+                self.assertFalse(third_entered.wait(0.25))
+            finally:
+                release.set()
+            f1.result(timeout=5)
+            f2.result(timeout=5)
+            f3.result(timeout=5)
+            self.assertTrue(third_entered.is_set())

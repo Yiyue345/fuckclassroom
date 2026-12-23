@@ -242,11 +242,9 @@ impl RuntimePlan {
             ("FC_UV_BIN", uv_path.as_ref().map_or_else(String::new, |path| path.to_string_lossy().into_owned())),
             ("FC_INSTALLER_MODE", if uv_path.is_some() { "uv" } else { "pip" }.into()),
             ("PYTHONUTF8", "1".into()),
+            // Override inherited values even when the parent shell is a development shell.
+            ("FC_DEV_MODE", if cfg!(debug_assertions) && !bundled { "1" } else { "0" }.into()),
         ]);
-        #[cfg(debug_assertions)]
-        if !bundled {
-            env_vars.push(("FC_DEV_MODE", "1".into()));
-        }
 
         Ok(LaunchSpec {
             runtime_mode: self.runtime_mode,
@@ -475,6 +473,20 @@ mod tests {
         assert_eq!(paths.app_root, Path::new("override"));
         assert_eq!(paths.logs_dir, Path::new("dev-data").join("logs"));
         assert!(paths.openable("../data").is_none());
+    }
+
+    #[test]
+    fn source_launch_sets_an_explicit_dev_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = RuntimePlan {
+            paths: ManagedPaths::resolve(dir.path(), None, None, None),
+            runtime_mode: "dev",
+            manifest_path: None,
+            workspace: dir.path().to_owned(),
+        };
+        let spec = plan.prepare(|_, _| Ok(()), || true).unwrap();
+        let expected = if cfg!(debug_assertions) { "1" } else { "0" };
+        assert!(spec.env_vars.contains(&("FC_DEV_MODE", expected.into())));
     }
 
     #[test]

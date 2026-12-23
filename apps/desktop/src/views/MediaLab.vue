@@ -5,6 +5,8 @@ import { errorText } from '../bridge'
 import type { MediaAsset } from '../bridge'
 import { useLabStore } from '../store'
 
+defineOptions({ name: 'MediaLab' })
+
 type Check = { passed: boolean; detail: string }
 type CheckName = 'firstRange' | 'secondRange' | 'tampered' | 'hls'
 

@@ -158,7 +158,7 @@ export const useAccountsStore = defineStore('accounts', () => {
           credential_status: res.credential_status,
         }
       }
-      runtime.pushToast('已清除保存的账号凭据与 WebVPN 会话', 'info')
+      runtime.pushToast('已清除保存的账号凭据', 'info')
       await fetchAccounts()
       return true
     } catch (error) {

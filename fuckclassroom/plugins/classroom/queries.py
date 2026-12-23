@@ -14,7 +14,11 @@ if TYPE_CHECKING:
     from .services import ClassroomClientProcessProxy
 
 
-AUTH_TASK_TITLES = {"login": "课程录播登录", "verify": "验证课程录播会话"}
+AUTH_TASK_TITLES = {
+    "login": "课程录播登录",
+    "verify": "验证课程录播会话",
+    "startup": "恢复课程录播登录",
+}
 
 
 def _reconcile_live_status(detail: CourseDetail, live_ids: set[str]) -> CourseDetail:

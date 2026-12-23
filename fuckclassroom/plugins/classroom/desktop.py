@@ -1,7 +1,9 @@
 from dataclasses import asdict, fields
 from datetime import datetime, timezone
 from functools import partial
-from pathlib import PurePosixPath
+import json
+from pathlib import Path, PurePosixPath
+import re
 from threading import Lock
 from typing import Annotated, Literal
 from unicodedata import category
@@ -14,7 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from ...classroom import ClassroomClientError
 from ...classroom.client import (
-    _is_allowed_classroom_asset, is_allowed_live_media_url, is_allowed_live_ppt_image_url,
+    _is_allowed_classroom_asset, _safe_filename, format_term_name,
+    is_allowed_live_media_url, is_allowed_live_ppt_image_url,
 )
 from ..rpc import PluginRpcError, PluginRpcInvalidParams
 from .queries import (
@@ -27,6 +30,87 @@ LESSON = "/courses/{course_id}/lessons/{lesson_id}"
 Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
 TermIdentifier = Identifier | Literal["", "__all__"] | None
 DOWNLOAD_KINDS = {"video", "ppt", "transcript"}
+_RECORDING_KEY_RE = re.compile(r"^录像_\d+_([0-9a-f]{24})\.mp4$", re.IGNORECASE)
+
+
+def _cached_course_result(payload: object) -> dict | None:
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data") if "updated_at" in payload and isinstance(payload.get("data"), dict) else payload
+    if not isinstance(data, dict):
+        return None
+    params = data.get("params")
+    if isinstance(params, dict):
+        result = params.get("result")
+        if isinstance(result, dict):
+            return result
+        nested = params.get("data")
+        if isinstance(nested, dict):
+            return nested
+    inner = data.get("data")
+    if isinstance(inner, dict):
+        nested = inner.get("data")
+        if isinstance(nested, dict):
+            return nested
+        return inner
+    return data if "subject" in data else None
+
+
+def _load_download_lesson_index(cache_dir: Path) -> tuple[dict[str, tuple[str, str]], dict[tuple[str, str], tuple[str, str]]]:
+    by_recording_key: dict[str, tuple[str, str]] = {}
+    by_titles: dict[tuple[str, str], tuple[str, str]] = {}
+    classroom_cache = cache_dir / "classroom"
+    if not classroom_cache.is_dir():
+        return by_recording_key, by_titles
+    for path in classroom_cache.glob("course_detail_*.json"):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        row = _cached_course_result(payload)
+        if not isinstance(row, dict):
+            continue
+        course_id = str(row.get("Id") or row.get("id") or "").strip()
+        course_title = str(row.get("Title") or row.get("title") or "").strip()
+        if not course_id:
+            continue
+        safe_course = _safe_filename(course_title or "未命名课程")
+        safe_course_trimmed = safe_course.rstrip(". ") or "未命名"
+        subjects = row.get("subject")
+        if not isinstance(subjects, list):
+            continue
+        for subject in subjects:
+            if not isinstance(subject, dict):
+                continue
+            lesson_id = str(subject.get("id") or "").strip()
+            lesson_title = str(subject.get("title") or "未命名课次").strip()
+            if not lesson_id:
+                continue
+            pair = (course_id, lesson_id)
+            safe_lesson = _safe_filename(lesson_title)
+            safe_lesson_trimmed = safe_lesson.rstrip(". ") or "未命名"
+            by_titles.setdefault((safe_course, safe_lesson), pair)
+            by_titles.setdefault((safe_course_trimmed, safe_lesson_trimmed), pair)
+            content = subject.get("content") if isinstance(subject.get("content"), dict) else {}
+            file_list = content.get("file_list") if isinstance(content.get("file_list"), list) else []
+            for resource_index in range(len(file_list)):
+                by_recording_key[recording_key(course_id, lesson_id, resource_index)] = pair
+    return by_recording_key, by_titles
+
+
+def _ppt_meta_lesson_ids(resolved_path: Path) -> tuple[str | None, str | None]:
+    meta_path = resolved_path.with_suffix(resolved_path.suffix + ".meta.json")
+    if not meta_path.is_file():
+        return None, None
+    try:
+        payload = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(payload, dict):
+        return None, None
+    course_id = str(payload.get("course_id") or "").strip() or None
+    lesson_id = str(payload.get("lesson_id") or "").strip() or None
+    return (course_id, lesson_id) if (course_id and lesson_id) else (None, None)
 
 
 class ClassroomRequestError(Exception):
@@ -152,13 +236,42 @@ class ClassroomDesktopService:
 
     def _terms_payload(self, snapshot):
         return {
-            "terms": [_public_fields(term, "raw") for term in snapshot.terms],
+            "terms": [
+                {
+                    **_public_fields(term, "raw"),
+                    "name": format_term_name(term.name, term.year, term.season),
+                }
+                for term in snapshot.terms
+            ],
             "default_term_id": self._term_id(snapshot),
             "current_term_id": snapshot.current_term_id or None,
             "updated_at": snapshot.updated_at.isoformat(),
             "from_cache": snapshot.from_cache,
             "stale": snapshot.stale,
             "error": snapshot.error,
+        }
+
+    def _is_auth_busy(self) -> bool:
+        return _is_lock_held(self._login_lock) or any(
+            task.status in {"queued", "running"} and task.title in AUTH_TASK_TITLES.values()
+            for task in self.queries.tasks.list_for_overview()
+        )
+
+    def _session_payload(self, session=None):
+        if session is None:
+            session = self.queries.auth.get_session_status()
+        return {
+            **_public_fields(session, "final_url"),
+            "is_logging_in": self._is_auth_busy(),
+        }
+
+    def session(self):
+        tasks = self.queries.tasks
+        return {
+            "session": self._session_payload(),
+            "recent_tasks": [_task_summary(task) for task in tasks.list_recent(4)],
+            "running_task_count": sum(tasks.count_by_status(status) for status in ("queued", "running")),
+            "completed_task_count": tasks.count_by_status("succeeded"),
         }
 
     def _select_term(self, snapshot, term_id):
@@ -182,7 +295,7 @@ class ClassroomDesktopService:
         files = data.pop("files")
         return {
             **data, **term_data,
-            "session": _public_fields(session, "final_url"),
+            "session": self._session_payload(session),
             "selected_term_id": term.id if term else None,
             "courses": [_public_fields(course, "raw") for course in data["courses"]],
             "live_lessons": [asdict(lesson) for lesson in data["live_lessons"]],
@@ -242,7 +355,8 @@ class ClassroomDesktopService:
             lessons.append({**_public_fields(lesson, "raw", "resources"), "resources": resources,
                             "actions": actions, "transcribed": transcribed})
         return {"course": _public_fields(detail.course, "raw"), "lessons": lessons,
-                "needs_refresh": detail.needs_refresh and not refresh}
+                "needs_refresh": detail.needs_refresh and not refresh,
+                "ai_summary_enabled": self.registry.is_enabled("ai_summary")}
 
     def live(self, course_id, lesson_id, after_id):
         self.require_session()
@@ -293,6 +407,7 @@ class ClassroomDesktopService:
 
     def downloads(self):
         library = self.queries.library
+        by_recording_key, by_titles = _load_download_lesson_index(self.config.cache_dir)
         files, grouped = [], {}
         for file in library.list_files():
             path = file.relative_path
@@ -308,9 +423,21 @@ class ClassroomDesktopService:
             parts = PurePosixPath(path).parts
             course_title = parts[0] if len(parts) >= 2 else None
             lesson_title = parts[1] if len(parts) >= 3 else None
+            course_id, lesson_id = _ppt_meta_lesson_ids(resolved)
+            if not (course_id and lesson_id):
+                rec_match = _RECORDING_KEY_RE.match(file.name)
+                if rec_match:
+                    resolved_pair = by_recording_key.get(rec_match.group(1).lower())
+                    if resolved_pair:
+                        course_id, lesson_id = resolved_pair
+            if not (course_id and lesson_id) and course_title and lesson_title:
+                resolved_pair = by_titles.get((course_title, lesson_title))
+                if resolved_pair:
+                    course_id, lesson_id = resolved_pair
             row = {
                 **asdict(file), "root": "downloads", "modified_at": modified_at,
                 "course_title": course_title, "lesson_title": lesson_title,
+                "course_id": course_id, "lesson_id": lesson_id,
             }
             files.append(row)
             grouped.setdefault((course_title, lesson_title), []).append(row)
@@ -320,6 +447,7 @@ class ClassroomDesktopService:
                 {"course_title": course, "lesson_title": lesson, "files": group}
                 for (course, lesson), group in grouped.items()
             ],
+            "ai_summary_enabled": self.registry.is_enabled("ai_summary"),
         }
 
     def delete(self, path):
@@ -353,13 +481,10 @@ class ClassroomDesktopService:
                 session = self.queries.auth.get_session_status()
         except OSError as exc:
             raise ClassroomRequestError(409, "无法清除课程录播会话") from exc
-        return {"ok": True, "session": _public_fields(session, "final_url")}
+        return {"ok": True, "session": self._session_payload(session)}
 
     def _require_idle_auth(self):
-        if _is_lock_held(self._login_lock) or any(
-            task.status in {"queued", "running"} and task.title in AUTH_TASK_TITLES.values()
-            for task in self.queries.tasks.list_for_overview()
-        ):
+        if self._is_auth_busy():
             raise ClassroomRequestError(409, "登录正在进行")
 
     def _task_payload(self, task):
@@ -375,6 +500,10 @@ def build_desktop_router(context):
     @router.get("/overview")
     def overview(term_id: TermIdentifier = None, refresh: bool = False):
         return service.overview(term_id=term_id, refresh=refresh)
+
+    @router.get("/session")
+    def session():
+        return service.session()
 
     @router.get("/terms")
     def terms(refresh: bool = False):

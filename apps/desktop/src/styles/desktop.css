@@ -24,10 +24,10 @@
 
 .tb-brand { display: flex; align-items: center; gap: 8px; padding: 0 6px; min-width: 0; }
 .app-mark {
-  width: 19px; height: 19px; border-radius: 5px;
-  background: var(--primary); color: var(--primary-on);
+  width: 20px; height: 20px;
   display: grid; place-items: center; flex-shrink: 0;
 }
+.app-mark svg { display: block; width: 20px; height: 20px; }
 .tb-title { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; }
 
 /* Titlebar Search Trigger */
@@ -324,6 +324,7 @@
   padding: 0 14px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
+  overflow-y: hidden;
   flex-shrink: 0;
   scrollbar-width: none;
 }
@@ -533,12 +534,6 @@
   display: flex; flex-direction: column; gap: 22px;
   position: relative; overflow: hidden;
 }
-.oobe-glow {
-  position: absolute; top: -90px; right: -80px; width: 240px; height: 240px;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--primary-soft) 0%, transparent 70%);
-  pointer-events: none;
-}
 .oobe-dots { display: flex; gap: 6px; }
 .oobe-dots i {
   height: 4px; width: 16px; border-radius: 999px; background: var(--border);
@@ -548,13 +543,6 @@
 .oobe-dots i.done { background: var(--primary); opacity: 0.45; }
 .oobe-title { margin: 0; font-family: var(--font-display); font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
 .oobe-copy { margin: 6px 0 0; font-size: 14px; color: var(--text-soft); }
-.oobe-choice {
-  padding: 13px 16px; border-radius: var(--radius-md);
-  border: 1px solid var(--border); background: var(--surface-subtle);
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  cursor: pointer; transition: border-color 140ms ease, background 140ms ease;
-}
-.oobe-choice.selected { border-color: var(--primary); background: var(--primary-soft); }
 .oobe-foot { display: flex; align-items: center; justify-content: space-between; padding-top: 6px; }
 
 /* ADR-02 compliant toast zone anchored in topbar, never covering content HWND */

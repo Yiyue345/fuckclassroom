@@ -316,21 +316,41 @@ body {
   color: var(--text-muted);
 }
 
+.cs-info-table .fc-table {
+  min-width: 976px;
+}
+
+.cs-catalog-table .fc-table {
+  min-width: 1084px;
+}
+
+.cs-shell .fc-table__td--numeric,
+.cs-shell .fc-table__td:has(.cap-cell),
+.cs-shell .fc-table__td:has(.avail-cell),
+.cs-shell .fc-table__td:has(.row-actions) {
+  text-overflow: clip;
+}
+
 .cap-cell {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 8px;
+  width: 100%;
   white-space: nowrap;
 }
 
 .cap-bar {
-  width: 48px;
+  width: 40px;
   height: 3px;
   background: var(--border);
   border-radius: 2px;
   overflow: hidden;
   display: inline-block;
+  flex-shrink: 0;
+}
+
+.cap-value {
   flex-shrink: 0;
 }
 
@@ -355,7 +375,10 @@ body {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
+  justify-content: center;
   gap: 1px;
+  width: 100%;
+  white-space: nowrap;
 }
 
 .avail-count {
@@ -389,7 +412,7 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 280px;
+  max-width: 100%;
 }
 
 .schedule-text {

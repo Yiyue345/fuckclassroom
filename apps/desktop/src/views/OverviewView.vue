@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { diagnostics } from '../preferences'
-import { computed, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { errorText } from '../bridge'
 import type { ManagedDirKind } from '../bridge'
@@ -23,18 +23,26 @@ type Overview = {
 const running = computed(() => tasks.tasks.filter(task => task.status === 'running'))
 const overview = ref<Overview>()
 const overviewError = ref('')
-watch(() => [runtime.ready,runtime.generation,plugins.hasPage('classroom')] as const, async ([ready,,enabled],_,cleanup) => {
-  overview.value = undefined
-  overviewError.value = ''
-  if (!ready || !enabled) return
-  const abort = new AbortController()
-  cleanup(() => abort.abort())
-  try {
-    overview.value = await runtime.request<Overview>('/api/v1/plugins/classroom/overview',{signal:abort.signal})
-  } catch (error) {
-    if (!abort.signal.aborted) overviewError.value = errorText(error)
-  }
-}, {immediate:true})
+const active = ref(false)
+onActivated(() => { active.value = true })
+onDeactivated(() => { active.value = false })
+
+watch(
+  [active, () => runtime.ready, () => runtime.generation, () => plugins.hasPage('classroom')],
+  async ([visible, ready, generation, enabled], previous, cleanup) => {
+    if (!ready || !enabled || generation !== previous[2]) overview.value = undefined
+    if (!visible || !ready || !enabled) return
+    const abort = new AbortController()
+    cleanup(() => abort.abort())
+    overviewError.value = ''
+    try {
+      const result = await runtime.request<Overview>('/api/v1/plugins/classroom/overview', { signal: abort.signal })
+      if (!abort.signal.aborted) overview.value = result
+    } catch (error) {
+      if (!abort.signal.aborted) overviewError.value = errorText(error)
+    }
+  },
+)
 
 const busyAction = ref<string>('')
 const actionError = ref('')

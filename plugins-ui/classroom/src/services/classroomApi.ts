@@ -52,6 +52,12 @@ function jsonPost(body?: unknown): RequestInit {
   }
 }
 
+export function fetchTaskStatus(client: PluginUiClient) {
+  return client.apiFetch<Pick<OverviewResponse,
+    'session' | 'recent_tasks' | 'running_task_count' | 'completed_task_count'
+  >>('session')
+}
+
 export async function fetchOverview(
   client: PluginUiClient,
   options: { termId?: string | null; refresh?: boolean } = {},

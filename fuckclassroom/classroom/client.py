@@ -957,11 +957,14 @@ class ClassroomClient:
 
     @staticmethod
     def _term_from_row(row: dict[str, Any]) -> Term:
+        year = str(row.get("year") or "")
+        season = str(row.get("season") or "")
+        raw_name = str(row.get("term_name") or row.get("name") or "")
         return Term(
             id=str(row.get("id") or ""),
-            name=str(row.get("term_name") or row.get("name") or ""),
-            year=str(row.get("year") or ""),
-            season=str(row.get("season") or ""),
+            name=format_term_name(raw_name, year, season),
+            year=year,
+            season=season,
             begin_date=str(row.get("begin_date") or ""),
             end_date=str(row.get("end_date") or ""),
             current=bool(row.get("current")),
@@ -1085,6 +1088,43 @@ class ClassroomClient:
         if term_start is None or term_end is None or course_start is None or course_end is None:
             return False
         return course_start <= term_end and course_end >= term_start
+
+
+_TERM_RANGE_SEASON_RE = re.compile(r"^(\d{4})\s*[-–—/]\s*(\d{4})\s*[-–—/_]?\s*([1-4])$")
+_TERM_YEAR_SEASON_RE = re.compile(r"^(\d{4})\s*[-–—/_]?\s*([1-4])$")
+
+
+def format_term_name(name: str, year: str = "", season: str = "") -> str:
+    """Normalize compact GUET term strings like '2026-20271' or '20271' into separated labels."""
+    cleaned_name = str(name or "").strip()
+    cleaned_year = str(year or "").strip()
+    cleaned_season = str(season or "").strip()
+
+    if not cleaned_name:
+        if cleaned_year and cleaned_season:
+            if cleaned_season.isdigit():
+                return f"{cleaned_year} 第 {cleaned_season} 学期"
+            return f"{cleaned_year} {cleaned_season}"
+        return cleaned_year or (f"第 {cleaned_season} 学期" if cleaned_season.isdigit() else cleaned_season)
+
+    match = _TERM_RANGE_SEASON_RE.fullmatch(cleaned_name)
+    if match:
+        start_year, end_year, term_num = match.groups()
+        return f"{start_year}-{end_year} 第 {term_num} 学期"
+
+    match = _TERM_YEAR_SEASON_RE.fullmatch(cleaned_name)
+    if match:
+        single_year, term_num = match.groups()
+        return f"{single_year} 第 {term_num} 学期"
+
+    if cleaned_year and cleaned_season:
+        compact = f"{cleaned_year}{cleaned_season}"
+        if cleaned_name == compact or cleaned_name == cleaned_year:
+            if cleaned_season.isdigit():
+                return f"{cleaned_year} 第 {cleaned_season} 学期"
+            return f"{cleaned_year} {cleaned_season}"
+
+    return cleaned_name
 
 
 def _format_time(value: Any) -> str:

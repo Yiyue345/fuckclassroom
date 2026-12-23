@@ -22,9 +22,10 @@ _changed = threading.Condition()
 
 
 @contextmanager
-def download_turn(check):
-    # Keep the turn until the caller acquires an ASR slot. This bounds lookahead
-    # to one lesson, even when dozens of RPC requests arrive at once.
+def download_turn(check, *, max_concurrent: int = 1):
+    # Keep the turn until the caller acquires an ASR slot. By default this bounds
+    # concurrent downloads to one stream, preventing WAF throttling.
+    limit = max(1, int(max_concurrent))
     ticket = object()
     with _changed:
         _turns.append(ticket)
@@ -33,13 +34,18 @@ def download_turn(check):
             # A paused task must not hold the queue lock while waiting.
             check()
             with _changed:
-                if _turns[0] is ticket:
+                try:
+                    position = _turns.index(ticket)
+                except ValueError:
+                    position = limit
+                if position < limit:
                     break
                 _changed.wait(1)
         yield
     finally:
         with _changed:
-            _turns.remove(ticket)
+            if ticket in _turns:
+                _turns.remove(ticket)
             _changed.notify_all()
 
 

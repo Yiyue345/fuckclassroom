@@ -12,6 +12,7 @@ import {
   fetchCourseDetail,
   fetchDownloads,
   fetchOverview,
+  fetchTaskStatus,
   fetchTerms,
   triggerAuthLogin,
   triggerAuthLogout,
@@ -68,6 +69,7 @@ const detailError = ref<string | null>(null)
 
 // Downloads state
 const downloadedFiles = ref<DownloadedFileItem[]>([])
+const downloadsAiSummaryEnabled = ref(true)
 const downloadsLoading = ref(false)
 const downloadsError = ref<string | null>(null)
 
@@ -186,6 +188,7 @@ async function loadDownloads(): Promise<void> {
   try {
     const data = await fetchDownloads(client.value)
     downloadedFiles.value = data.files ?? []
+    downloadsAiSummaryEnabled.value = data.ai_summary_enabled ?? true
     fileSummary.value = {
       count: downloadedFiles.value.length,
       size_bytes: downloadedFiles.value.reduce((acc, f) => acc + (f.size_bytes || 0), 0),
@@ -257,6 +260,9 @@ async function handleAuthLogin(): Promise<void> {
   authBusy.value = 'login'
   try {
     const res = await triggerAuthLogin(client.value)
+    session.value = session.value
+      ? { ...session.value, is_logging_in: true }
+      : { is_logged_in: false, is_logging_in: true, message: '登录中…', saved_at: null, cookie_count: 0 }
     handleTaskStarted(res.task)
     pushNotice({
       tone: 'info',
@@ -279,6 +285,9 @@ async function handleAuthVerify(): Promise<void> {
   authBusy.value = 'verify'
   try {
     const res = await triggerAuthVerify(client.value)
+    session.value = session.value
+      ? { ...session.value, is_logging_in: true }
+      : { is_logged_in: false, is_logging_in: true, message: '正在检查登录状态', saved_at: null, cookie_count: 0 }
     handleTaskStarted(res.task)
     pushNotice({
       tone: 'info',
@@ -341,22 +350,39 @@ async function bootstrap(): Promise<void> {
   }
 }
 
-// Reconcile tasks started here with the host after login, verification or download.
+// Reconcile tasks started here or startup login recovery with the host.
 let taskTimer: number | undefined
-watch(() => runningTaskCount.value > 0, (running) => {
-  window.clearInterval(taskTimer)
-  taskTimer = undefined
-  if (!running) return
-  taskTimer = window.setInterval(async () => {
-    if (overviewLoading.value || !isConnected.value) return
-    const ok = await loadOverview()
-    if (!ok) {
-      runningTaskCount.value = 0
-      return
-    }
-    if (!runningTaskCount.value) await loadDownloads()
-  }, 3000)
-})
+watch(
+  () => runningTaskCount.value > 0 || Boolean(session.value?.is_logging_in),
+  (active) => {
+    window.clearInterval(taskTimer)
+    taskTimer = undefined
+    if (!active) return
+    let polling = false
+    let failed = false
+    taskTimer = window.setInterval(async () => {
+      if (polling || overviewLoading.value || !isConnected.value || !client.value) return
+      polling = true
+      try {
+        const status = await fetchTaskStatus(client.value)
+        failed = false
+        const loginFinished = session.value?.is_logging_in && !status.session.is_logging_in
+        session.value = status.session
+        recentTasks.value = status.recent_tasks
+        runningTaskCount.value = status.running_task_count
+        completedTaskCount.value = status.completed_task_count
+        if (loginFinished && status.session.is_logged_in) await loadOverview()
+        if (!runningTaskCount.value && !session.value?.is_logging_in) await loadDownloads()
+      } catch (error) {
+        if (failed) return
+        failed = true
+        pushNotice({ tone: 'danger', title: '读取任务状态失败', detail: extractErrorMessage(error) })
+      } finally {
+        polling = false
+      }
+    }, 2000)
+  },
+)
 onUnmounted(() => {
   window.clearInterval(taskTimer)
   for (const timer of noticeTimers.values()) {
@@ -482,6 +508,7 @@ onMounted(() => {
           v-else
           :client="client"
           :files="downloadedFiles"
+          :ai-summary-enabled="downloadsAiSummaryEnabled"
           :loading="downloadsLoading"
           :error="downloadsError"
           @refresh="loadDownloads"

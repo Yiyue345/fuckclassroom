@@ -187,6 +187,7 @@ def list_lessons(context, course_id, refresh=False):
         has_video = has_recording(lesson)
         has_ppt = any(r.kind == "ppt" for r in lesson.resources)
         has_transcript = extraction.has_real_transcript(output_dir / "transcript.md")
+        has_ppt_ocr = extraction.has_real_ppt_ocr(output_dir / "ppt_ocr.md", require_ocr=False)
         lessons.append({
             "id": lesson.id,
             "title": lesson.title,
@@ -200,6 +201,7 @@ def list_lessons(context, course_id, refresh=False):
             "has_ppt": has_ppt,
             "has_outputs": bool(output_files),
             "has_transcript": has_transcript,
+            "has_ppt_ocr": has_ppt_ocr,
             "has_summary": "summary.md" in output_files,
             "output_files": output_files,
         })

@@ -2,6 +2,7 @@ export type WorkspaceTabId = 'courses' | 'detail' | 'downloads'
 
 export interface SessionStatus {
   is_logged_in: boolean
+  is_logging_in?: boolean
   message: string
   saved_at: string | null
   cookie_count: number
@@ -127,6 +128,7 @@ export interface LessonItem {
 
 export interface CourseDetailResponse {
   needs_refresh?: boolean
+  ai_summary_enabled?: boolean
   course: CourseItem
   lessons: LessonItem[]
 }
@@ -174,6 +176,8 @@ export interface DownloadedFileItem {
   modified_at: string
   course_title: string | null
   lesson_title: string | null
+  course_id?: string | null
+  lesson_id?: string | null
 }
 
 export interface DownloadGroup {
@@ -185,6 +189,7 @@ export interface DownloadGroup {
 export interface DownloadsResponse {
   files: DownloadedFileItem[]
   groups: DownloadGroup[]
+  ai_summary_enabled?: boolean
 }
 
 export interface TaskActionResponse {

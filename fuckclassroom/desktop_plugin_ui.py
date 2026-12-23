@@ -318,8 +318,11 @@ class DesktopPluginUi:
         async def navigate(plugin_id: str, body: _LessonNavigation, request: Request,
                            state: State = Depends(runtime_state)):
             view = getattr(request.state, "desktop_plugin_view", None)
-            destinations = {"classroom": {"processing"}, "processing": {"ai_summary", "classroom"},
-                            "ai_summary": {"processing"}}
+            destinations = {
+                "classroom": {"processing", "ai_summary"},
+                "processing": {"ai_summary", "classroom"},
+                "ai_summary": {"processing"},
+            }
             if not view or self._view(plugin_id) is not view or body.target not in destinations.get(plugin_id, set()):
                 raise HTTPException(403, "不支持此跳转")
             if body.tab and body.target != "classroom":

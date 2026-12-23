@@ -22,7 +22,10 @@ export type PluginHostSession = {
   pluginUiUrl: string
   runtimeGeneration: number
   keepAlive: boolean
+  lastSearch: string
 }
+
+const DEFAULT_CACHE_LIMIT = 8
 
 const EMPTY_EXTENSIONS: UiExtensionsResponse = {
   nav_items: [],
@@ -125,6 +128,18 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
     }
   }
 
+  async function ensurePoolCacheLimit(): Promise<void> {
+    try {
+      const snapshot = await invoke<PluginViewPoolSnapshot>('set_plugin_view_cache_limit', {
+        maxCached: DEFAULT_CACHE_LIMIT,
+      })
+      poolSnapshot.value = snapshot
+      reconcileSessionsWithPool(snapshot)
+    } catch {
+      // Ignore outside Tauri or if pool limit cannot be adjusted.
+    }
+  }
+
   async function refreshPoolSnapshot(): Promise<PluginViewPoolSnapshot> {
     try {
       const snapshot = await invoke<PluginViewPoolSnapshot>('list_plugin_webviews')
@@ -186,12 +201,21 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
         existing !== undefined &&
         (runtime.generation === undefined || existing.runtimeGeneration === runtime.generation)
 
+      const requestedSearch = options?.search ?? ''
+      let resolvedSearch = requestedSearch
       let activeSession: PluginHostSession | null = null
 
       if (!options?.forceReload && existing && inPool && generationMatches) {
         try {
           await pushViewTheme(pluginId, existing.viewId)
           activeSession = existing
+          if (!requestedSearch && existing.lastSearch) {
+            const lastParams = new URLSearchParams(existing.lastSearch)
+            // Keep existing deep-link state when returning via the sidebar unless switching away from a dedicated tab.
+            if (!lastParams.has('tab') && !lastParams.has('diagnostics')) {
+              resolvedSearch = existing.lastSearch
+            }
+          }
         } catch (error) {
           if (!(error instanceof HttpError && (error.status === 404 || error.status === 403))) {
             throw error
@@ -222,11 +246,12 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
           pluginUiUrl: created.plugin_ui_url,
           runtimeGeneration: created.runtime_generation,
           keepAlive: options?.keepAlive ?? created.keep_alive,
+          lastSearch: resolvedSearch,
         }
       }
 
       const targetUrl = new URL(activeSession.pluginUiUrl)
-      targetUrl.search = options?.search ?? ''
+      targetUrl.search = resolvedSearch
       const desiredKeepAlive = options?.keepAlive ?? activeSession.keepAlive
       const snapshot = await invoke<PluginViewPoolSnapshot>('mount_or_activate_plugin_webview', {
         pluginId,
@@ -249,7 +274,7 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
 
       sessionsByPlugin.value = {
         ...sessionsByPlugin.value,
-        [pluginId]: { ...activeSession, keepAlive: desiredKeepAlive },
+        [pluginId]: { ...activeSession, keepAlive: desiredKeepAlive, lastSearch: resolvedSearch },
       }
       poolSnapshot.value = snapshot
       reconcileSessionsWithPool(snapshot)
@@ -421,7 +446,7 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
       ([isReady, isDesktop]) => {
         if (isReady && isDesktop) {
           void fetchExtensions()
-          void refreshPoolSnapshot()
+          void ensurePoolCacheLimit()
         } else if (!isReady) {
           extensions.value = EMPTY_EXTENSIONS
           loaded.value = false

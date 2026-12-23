@@ -51,6 +51,14 @@
             "label": "提取完成后自动打开结果页",
             "type": "boolean",
             "description": ""
+          },
+          {
+            "name": "batch_audio_prefetch_count",
+            "label": "最多提前下载录播课次数",
+            "type": "number",
+            "description": "批量转写时提前下载缓存的课次数，0 表示不提前下载",
+            "min": 0,
+            "max": 8
           }
         ]
       }

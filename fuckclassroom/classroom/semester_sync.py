@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from .client import ClassroomClient, ClassroomClientError, Term
+from .client import ClassroomClient, ClassroomClientError, Term, format_term_name
 from ..core.atomic import atomic_write_text
 
 
@@ -125,11 +125,13 @@ def _current_term_id(terms: tuple[Term, ...], now: datetime) -> str:
 
 def _term_from_cache(row: dict[str, object]) -> Term:
     raw = row.get("raw")
+    year = str(row.get("year") or "")
+    season = str(row.get("season") or "")
     return Term(
         id=str(row.get("id") or ""),
-        name=str(row.get("name") or ""),
-        year=str(row.get("year") or ""),
-        season=str(row.get("season") or ""),
+        name=format_term_name(str(row.get("name") or ""), year, season),
+        year=year,
+        season=season,
         begin_date=str(row.get("begin_date") or ""),
         end_date=str(row.get("end_date") or ""),
         current=bool(row.get("current")),

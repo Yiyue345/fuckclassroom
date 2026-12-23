@@ -17,6 +17,10 @@ const source = ref<'real' | 'mock'>('real')
 const mockReachable = ref(false)
 
 async function refresh() {
+  if (!import.meta.env.DEV || runtime.bootstrap.runtimeMode === 'bundled') {
+    available.value = false
+    return
+  }
   if (!runtime.ready || !runtime.isDesktopBackend) return
   try {
     const data = await runtime.request<DevSourceSnapshot>('/api/v1/dev/data-source')

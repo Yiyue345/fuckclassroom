@@ -1,4 +1,45 @@
-import type { FileCategory } from '../types/classroom'
+import type { FileCategory, TermItem } from '../types/classroom'
+
+const TERM_RANGE_SEASON_RE = /^(\d{4})\s*[-–—/]\s*(\d{4})\s*[-–—/_]?\s*([1-4])$/
+const TERM_YEAR_SEASON_RE = /^(\d{4})\s*[-–—/_]?\s*([1-4])$/
+
+export function formatTermName(
+  term: Pick<TermItem, 'name' | 'year' | 'season'> | null | undefined,
+): string {
+  if (!term) return ''
+  const cleanedName = String(term.name ?? '').trim()
+  const cleanedYear = String(term.year ?? '').trim()
+  const cleanedSeason = String(term.season ?? '').trim()
+
+  if (!cleanedName) {
+    if (cleanedYear && cleanedSeason) {
+      return /^\d+$/.test(cleanedSeason)
+        ? `${cleanedYear} 第 ${cleanedSeason} 学期`
+        : `${cleanedYear} ${cleanedSeason}`
+    }
+    return cleanedYear || (/^\d+$/.test(cleanedSeason) ? `第 ${cleanedSeason} 学期` : cleanedSeason)
+  }
+
+  const rangeMatch = TERM_RANGE_SEASON_RE.exec(cleanedName)
+  if (rangeMatch) {
+    return `${rangeMatch[1]}-${rangeMatch[2]} 第 ${rangeMatch[3]} 学期`
+  }
+
+  const yearMatch = TERM_YEAR_SEASON_RE.exec(cleanedName)
+  if (yearMatch) {
+    return `${yearMatch[1]} 第 ${yearMatch[2]} 学期`
+  }
+
+  if (cleanedYear && cleanedSeason) {
+    if (cleanedName === `${cleanedYear}${cleanedSeason}` || cleanedName === cleanedYear) {
+      return /^\d+$/.test(cleanedSeason)
+        ? `${cleanedYear} 第 ${cleanedSeason} 学期`
+        : `${cleanedYear} ${cleanedSeason}`
+    }
+  }
+
+  return cleanedName
+}
 
 const VIDEO_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mkv', '.mov', '.ts', '.flv'])
 const AUDIO_EXTS = new Set(['.mp3', '.m4a', '.aac', '.wav', '.ogg', '.flac', '.opus'])

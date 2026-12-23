@@ -104,6 +104,11 @@ const extractAction = computed(() =>
   currentLesson.value?.actions.find((a) => a.rpc_method === 'classroom.extract_lesson') ?? null,
 )
 
+const canOpenAiSummary = computed(() =>
+  props.detail?.ai_summary_enabled !== false
+  && (Boolean(props.detail?.ai_summary_enabled) || Boolean(extractAction.value)),
+)
+
 const onlineRecording = computed(() => currentLesson.value?.resources.find(r => r.kind === 'video' && r.url)?.url)
 const matchingLocalMedia = computed(() => {
   const keys = new Set(currentLesson.value?.resources.map(r => r.recording_key).filter(Boolean))
@@ -298,6 +303,23 @@ async function viewOutputs() {
     })
   } catch (error) {
     emit('notify', {tone:'danger', title:'打开结果失败', detail:extractErrorMessage(error)})
+  }
+}
+
+async function viewAiSummary(): Promise<void> {
+  if (!props.client || !props.detail || !currentLesson.value) return
+  try {
+    await props.client.apiFetch('_navigate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        target: 'ai_summary',
+        course_id: props.detail.course.id,
+        lesson_id: currentLesson.value.id,
+      }),
+    })
+  } catch (error) {
+    emit('notify', { tone: 'danger', title: '打开 AI 总结失败', detail: extractErrorMessage(error) })
   }
 }
 
@@ -716,6 +738,7 @@ watch(selectedLocalPath, () => {
               <template #actions>
                 <div class="cr-inline-actions">
                   <FcButton v-if="extractAction" variant="secondary" size="sm" @click="viewOutputs">查看提取结果</FcButton>
+                  <FcButton v-if="canOpenAiSummary" variant="secondary" size="sm" @click="viewAiSummary">AI 总结</FcButton>
                   <FcButton
                     v-if="extractAction"
                     :disabled="!onlineRecording"

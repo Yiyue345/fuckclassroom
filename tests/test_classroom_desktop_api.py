@@ -21,13 +21,16 @@ from fuckclassroom.classroom import (
     ClassroomClient, ClassroomClientError, Course, CourseDetail, Lesson, LessonResource,
     LiveLesson, LiveLessonInfo, LivePptSlide, Term,
 )
-from fuckclassroom.classroom.semester_sync import SemesterSnapshot
+from fuckclassroom.classroom.client import format_term_name
+from fuckclassroom.classroom.semester_sync import SemesterSnapshot, SemesterSyncService
 from fuckclassroom.core.config import AppConfig
 from fuckclassroom.core.plugins import PluginRegistry
 from fuckclassroom.desktop_runtime import create_desktop_runtime_app
 from fuckclassroom.plugins.classroom.desktop import _is_lock_held, register_rpc
+from fuckclassroom.plugins.classroom.lifecycle import startup as classroom_startup
 from fuckclassroom.plugins.classroom.plugin import build_plugin as classroom_plugin
-from fuckclassroom.plugins.classroom.recording import save_recording
+from fuckclassroom.plugins.classroom.queries import AUTH_TASK_TITLES
+from fuckclassroom.plugins.classroom.recording import recording_key, save_recording
 from fuckclassroom.plugins.core_ui.plugin import build_plugin as core_plugin
 from fuckclassroom.plugins.rpc import PluginRpcInvalidParams, PluginRpcPermissionError
 from fuckclassroom.web.app import create_app
@@ -123,6 +126,19 @@ class ClassroomDesktopApiTests(unittest.TestCase):
         self.assertNotIn("logs", overview["recent_tasks"][0])
         self.semesters.assert_called_once_with(force=True)
         self.assertTrue(self.list_courses.call_args.kwargs["force_refresh"])
+
+    def test_session_poll_reads_only_local_task_and_login_state(self):
+        task = self.tasks.create_external("Download")
+        self.tasks.log_external(task.id, "internal-task-log")
+        for _ in range(3):
+            snapshot = self.api("GET", "/session").json()
+            self.assertEqual(snapshot["recent_tasks"][0]["id"], task.id)
+            self.assertNotIn("logs", snapshot["recent_tasks"][0])
+            self.assertNotIn("final_url", snapshot["session"])
+            self.assertGreaterEqual(snapshot["running_task_count"], 1)
+        self.semesters.assert_not_called()
+        self.list_courses.assert_not_called()
+        self.live_list.assert_not_called()
 
     def test_signed_out_overview_and_session_conflict(self):
         self.sessions.return_value = SessionStatus(False, "signed out")
@@ -484,6 +500,139 @@ class ClassroomDesktopApiTests(unittest.TestCase):
             })
             self.assertEqual(sign.status_code, 200, sign.text)
             self.assertTrue(file.exists())
+
+    def test_semester_name_normalization_handles_compact_guet_formats(self):
+        cases = (
+            (("2026-20271", "2026-2027", "1"), "2026-2027 第 1 学期"),
+            (("2025-20263", "2025-2026", "3"), "2025-2026 第 3 学期"),
+            (("2026-2027-2", "", ""), "2026-2027 第 2 学期"),
+            (("20271", "", ""), "2027 第 1 学期"),
+            (("20271", "2027", "1"), "2027 第 1 学期"),
+            (("", "2026-2027", "1"), "2026-2027 第 1 学期"),
+            (("Autumn", "2026", "fall"), "Autumn"),
+            (("2026-2027 第 1 学期", "2026-2027", "1"), "2026-2027 第 1 学期"),
+        )
+        for args, expected in cases:
+            with self.subTest(args=args):
+                self.assertEqual(format_term_name(*args), expected)
+
+        parsed = ClassroomClient._term_from_row({
+            "id": 22, "term_name": "2026-20271", "year": "2026-2027", "season": "1", "current": True,
+        })
+        self.assertEqual(parsed.name, "2026-2027 第 1 学期")
+
+        cache_path = self.root / "legacy_semesters.json"
+        cache_path.write_text(
+            '{"updated_at":"2099-01-01T00:00:00+00:00","current_term_id":"22","terms":['
+            '{"id":"22","name":"2026-20271","year":"2026-2027","season":"1","begin_date":"","end_date":"","current":true},'
+            '{"id":"23","name":"20271","year":"2027","season":"1","begin_date":"","end_date":"","current":false}'
+            ']}',
+            encoding="utf-8",
+        )
+        sync_service = SemesterSyncService(self.classroom, cache_path)
+        cached = sync_service.sync(force=False)
+        self.assertEqual([t.name for t in cached.terms], ["2026-2027 第 1 学期", "2027 第 1 学期"])
+
+        self.semesters.return_value = SemesterSnapshot(
+            (Term("22", "2026-20271", "2026-2027", "1", "", "", True),
+             Term("23", "20271", "2027", "1", "", "", False)),
+            "22",
+            datetime.now(timezone.utc),
+            from_cache=True,
+        )
+        terms = self.api("GET", "/terms").json()["terms"]
+        self.assertEqual([t["name"] for t in terms], ["2026-2027 第 1 学期", "2027 第 1 学期"])
+        overview = self.api("GET", "/overview").json()
+        self.assertEqual([t["name"] for t in overview["terms"]], ["2026-2027 第 1 学期", "2027 第 1 学期"])
+
+    def test_session_endpoint_and_overview_expose_is_logging_in_state(self):
+        self.assertFalse(self.api("GET", "/session").json()["session"]["is_logging_in"])
+        self.assertFalse(self.api("GET", "/overview").json()["session"]["is_logging_in"])
+
+        startup_task = self.tasks.create_external(AUTH_TASK_TITLES["startup"])
+        try:
+            self.assertTrue(self.api("GET", "/session").json()["session"]["is_logging_in"])
+            self.assertTrue(self.api("GET", "/overview").json()["session"]["is_logging_in"])
+            self.api("POST", "/auth/login", 409)
+        finally:
+            self.tasks.complete_external(startup_task.id)
+
+        self.assertFalse(self.api("GET", "/session").json()["session"]["is_logging_in"])
+        self.assertFalse(self.api("GET", "/overview").json()["session"]["is_logging_in"])
+
+        login_lock = self.services.get("login_lock")
+        held = Event()
+        release = Event()
+
+        def hold():
+            with login_lock:
+                held.set()
+                release.wait()
+
+        worker = Thread(target=hold)
+        worker.start()
+        try:
+            self.assertTrue(held.wait(5))
+            self.assertTrue(self.api("GET", "/session").json()["session"]["is_logging_in"])
+            self.assertTrue(self.api("GET", "/overview").json()["session"]["is_logging_in"])
+        finally:
+            release.set()
+            worker.join(timeout=5)
+        self.assertFalse(self.api("GET", "/session").json()["session"]["is_logging_in"])
+
+    def test_startup_tracks_session_recovery_in_task_center_only_when_saved(self):
+        context = self.runtime._context("classroom")
+
+        with patch.object(self.auth, "verify_saved_session", return_value=SessionStatus(True, "登录会话有效")) as verify:
+            async def run_empty():
+                await classroom_startup(context)
+                await asyncio.sleep(0.05)
+
+            asyncio.run(run_empty())
+            self.assertEqual(self.workers, [])
+            verify.assert_called_once_with(auto_relogin=True)
+
+        self.config.storage_state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.config.storage_state_path.write_text('{"cookies":[]}', encoding="utf-8")
+        with patch.object(self.auth, "verify_saved_session", return_value=SessionStatus(True, "登录会话有效")) as verify:
+            async def run_saved():
+                await classroom_startup(context)
+                await asyncio.sleep(0.05)
+
+            asyncio.run(run_saved())
+            self.assertEqual(len(self.workers), 1)
+            matching_tasks = [
+                t for t in self.tasks.list_for_overview()
+                if t.title == AUTH_TASK_TITLES["startup"] and t.status == "running"
+            ]
+            self.assertEqual(len(matching_tasks), 1)
+            self.assertTrue(self.api("GET", "/session").json()["session"]["is_logging_in"])
+            progress = Mock()
+            self.assertEqual(self.workers[-1](progress), "/accounts#classroom-session")
+            verify.assert_called_once_with(auto_relogin=True, progress=progress)
+            self.tasks.complete_external(matching_tasks[0].id)
+            self.assertFalse(self.api("GET", "/session").json()["session"]["is_logging_in"])
+
+    def test_downloads_resolves_course_and_lesson_ids_from_meta_and_cache(self):
+        ppt = self.file("Course/Lesson/slides.pptx", b"ppt")
+        ppt.with_suffix(".pptx.meta.json").write_text(
+            '{"schema":3,"course_id":"course-9","lesson_id":"lesson-9"}',
+            encoding="utf-8",
+        )
+        key = recording_key("course-1", "lesson-1", 0)
+        self.file(f"Course/Lesson/录像_1_{key}.mp4", b"mp4")
+        self.file("Other/Unknown/note.txt", b"txt")
+        ClassroomClient(self.config).cache.set("course_detail_course-1", {
+            "params": {"result": {
+                "id": "course-1", "title": "Course",
+                "subject": [{"id": "lesson-1", "title": "Lesson", "content": {"file_list": [{"file_name": "a.mp4"}]}}],
+            }},
+        })
+        payload = self.api("GET", "/downloads").json()
+        by_name = {row["name"]: row for row in payload["files"]}
+        self.assertEqual((by_name["slides.pptx"]["course_id"], by_name["slides.pptx"]["lesson_id"]), ("course-9", "lesson-9"))
+        self.assertEqual((by_name[f"录像_1_{key}.mp4"]["course_id"], by_name[f"录像_1_{key}.mp4"]["lesson_id"]), ("course-1", "lesson-1"))
+        self.assertEqual((by_name["note.txt"]["course_id"], by_name["note.txt"]["lesson_id"]), (None, None))
 
 
 if __name__ == "__main__":

@@ -40,11 +40,24 @@ STAMP = "2026-11-01T10:00:00+08:00"
 class RecordedTasks:
     def __init__(self):
         self.workers = {}
+        self.snapshots = {}
 
     def start(self, title, worker):
         task_id = f"task-{len(self.workers) + 1}"
         self.workers[task_id] = worker
-        return TaskState(task_id, title, "running", 0, "开始", None, SECRET, STAMP, STAMP)
+        state = TaskState(task_id, title, "running", 0, "开始", None, SECRET, STAMP, STAMP)
+        self.snapshots[task_id] = {
+            "id": state.id,
+            "title": state.title,
+            "status": state.status,
+            "progress": state.progress,
+            "message": state.message,
+            "error": state.error,
+        }
+        return state
+
+    def as_dict(self, task_id):
+        return self.snapshots.get(task_id)
 
     def run(self, payload):
         return self.workers[payload["task"]["id"]](lambda *_: None)
@@ -415,6 +428,61 @@ class CourseSelectionDesktopApiTests(SelectionTestCase):
         self.invoke_rpc("course_selection.toggle_hy2", {"enabled": False})
         self.assertFalse(self.settings.load().hy2_enabled)
         self.proxy.stop.assert_called_once()
+
+    def test_scoped_task_status_and_clean_worker_errors(self):
+        from fuckclassroom.plugins.process_runtime import ProcessPluginError
+
+        refresh = self.client.post(COURSE + "/info/refresh", json={"view": "major-plan"})
+        task_id = self.assert_task(refresh)["task"]["id"]
+
+        # Running task does not expose error details and is scoped to course_selection tasks
+        running = self.client.get(f"{COURSE}/tasks/{task_id}")
+        self.assertEqual(running.status_code, 200)
+        self.assertNotIn(SECRET, running.text)
+        self.assertEqual(running.json()["status"], "running")
+        self.assertIsNone(running.json()["error"])
+
+        # Failed task strips raw RuntimeError prefix into clean Chinese message
+        self.tasks.snapshots[task_id].update(
+            status="failed",
+            progress=100,
+            message="任务失败",
+            error="RuntimeError: 选课接口没有返回可用的学生记录",
+        )
+        failed = self.client.get(f"{COURSE}/tasks/{task_id}")
+        self.assertEqual(failed.status_code, 200)
+        self.assertEqual(failed.json()["status"], "failed")
+        self.assertEqual(failed.json()["error"], "选课接口没有返回可用的学生记录")
+
+        # Unrelated task IDs outside course_selection tracker are rejected with 404
+        self.tasks.snapshots["foreign-task"] = {
+            "id": "foreign-task",
+            "title": "其他插件任务",
+            "status": "failed",
+            "progress": 100,
+            "message": "任务失败",
+            "error": SECRET,
+        }
+        self.assertEqual(self.client.get(f"{COURSE}/tasks/foreign-task").status_code, 404)
+
+        # CourseSelectionProcessFacade strips RuntimeError prefix from ProcessPluginError
+        facade = self.services.get("course_selection")
+        host = self.services.get("course_selection_process_host")
+        with patch.object(
+            host,
+            "call_sync",
+            side_effect=ProcessPluginError("RuntimeError: 选课接口没有返回可用的学生记录"),
+        ):
+            with self.assertRaises(CourseSelectionApiError) as raised:
+                facade.refresh_selection_info_for_web()
+        self.assertEqual(str(raised.exception), "选课接口没有返回可用的学生记录")
+
+        # public_session strips legacy WebVPN prefix from desktop overview
+        self.session.get_session_status.return_value = WebVpnSessionStatus(
+            True, "WebVPN/选课接口会话有效", STAMP, "https://example.test", True, STAMP,
+        )
+        overview = self.client.get(COURSE + "/overview").json()
+        self.assertEqual(overview["session"]["message"], "选课接口会话有效")
 
 
 class LabSelectionDesktopApiTests(SelectionTestCase):

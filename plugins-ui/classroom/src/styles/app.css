@@ -224,6 +224,20 @@ body {
   margin-top: 2px;
 }
 
+.cr-auth-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: 44px var(--space-4);
+  color: var(--text-soft);
+}
+
+.cr-auth-loading__text {
+  font-size: var(--font-sm);
+  font-weight: 500;
+}
+
 /* ============================================================================
  * 2-Column Overview Top & KPI Stats Grid
  * ========================================================================== */

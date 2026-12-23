@@ -215,7 +215,7 @@ class DesktopCoreApiTests(unittest.TestCase):
         snapshot = response.json()
         groups = {group["id"]: group for group in snapshot["schema"]}
         self.assertIn("storage", groups)
-        self.assertIn("network", groups)
+        self.assertNotIn("network", groups)
         fields = {field["name"]: field for field in groups["ai"]["fields"]}
         self.assertEqual(fields["ai_model"]["plugin_id"], "ai_summary")
         self.assertTrue(fields["ai_api_key"]["secret"])
