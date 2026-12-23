@@ -400,19 +400,28 @@ const autoCounts = ref(false)
 const counting = ref(false)
 const submitting = ref(false)
 const activeJob = ref('')
+type LiveCounts = Record<string, { selected_count: number; max_count: number }>
+let infoRevision = ''
+let liveCounts: LiveCounts = {}
+
+function applyLiveCounts() {
+  for (const section of infoSections.value) for (const row of section.courses) {
+    const count = liveCounts[String(row.lesson_id)]
+    if (!count || !Number.isFinite(count.selected_count)) continue
+    row.selected_count = count.selected_count
+    if (count.max_count > 0) row.max_count = count.max_count
+  }
+}
+
 async function refreshCounts() {
   if (!clientRef.value || counting.value || infoLoading.value) return
   counting.value = true
-  const sections = infoSections.value
+  const revision = infoRevision
   try {
-    const data = await clientRef.value.apiFetch<{courses: Record<string, {selected_count: number; max_count: number}>}>('counts')
-    for (const section of sections) for (const row of section.courses) {
-      const count = data.courses?.[String(row.lesson_id)]
-      if (count && Number.isFinite(count.selected_count)) {
-        row.selected_count = count.selected_count
-        if (count.max_count > 0) row.max_count = count.max_count
-      }
-    }
+    const data = await clientRef.value.apiFetch<{ courses: LiveCounts }>('counts')
+    if (revision !== infoRevision) return
+    liveCounts = data.courses ?? {}
+    applyLiveCounts()
   } catch (error) {
     autoCounts.value = false
     setNotice('danger', '刷新人数失败', extractErrorMessage(error))
@@ -460,7 +469,8 @@ async function checkJob() {
     setNotice(job.status === 'succeeded' ? 'success' : 'danger', job.status === 'succeeded' ? '操作完成' : '操作未完成', job.error || '')
     activeJob.value = ''
     submitting.value = false
-    await loadInfoView()
+    if (job.status === 'succeeded') await syncSelection()
+    else await loadInfoView()
   } catch (error) {
     activeJob.value = ''
     submitting.value = false
@@ -475,7 +485,12 @@ async function loadInfoView(viewKey = activeViewKey.value): Promise<void> {
   try {
     const data = await fetchSelectionInfoView(client, viewKey)
     session.value = data.session
+    if (viewKey !== activeViewKey.value) return
+    const revision = JSON.stringify([data.info?.student_id, data.info?.turn_id, data.info?.updated_at])
+    if (revision !== infoRevision) liveCounts = {}
+    infoRevision = revision
     infoSections.value = data.course_sections ?? []
+    applyLiveCounts()
     infoUpdatedAt.value = data.info?.updated_at ?? null
     autoLessonIds.value = data.auto_lesson_ids ?? []
     if (data.info?.batches?.length) {
@@ -625,11 +640,21 @@ async function handleLogin(): Promise<void> {
   authBusy.value = true
   try {
     const res = await startAcademicLogin(client, true)
-    setNotice(
-      'info',
-      '已启动本科教务登录任务',
-      `任务「${res.task.title}」正在后台运行，请在弹出窗口完成登录后点击「刷新」。`,
-    )
+    setNotice('info', '正在登录教务系统', '')
+    const task = await pollSelectionTaskUntilDone(client, res.task.id, {
+      onProgress: task => setNotice('info', '正在登录教务系统', task.message || ''),
+    })
+    if (isUnmounted) return
+    if (!task) {
+      setNotice('warning', '登录仍在进行', '请在任务中心查看结果')
+      return
+    }
+    if (task.status === 'succeeded') {
+      setNotice('success', '教务登录成功', '')
+      await Promise.all([loadOverview(), loadInfoView()])
+    } else {
+      setNotice('warning', task.status === 'cancelled' ? '登录已取消' : '登录失败', task.error || task.message || '')
+    }
   } catch (error) {
     setNotice('danger', '启动教务登录失败', extractErrorMessage(error))
   } finally {
@@ -965,6 +990,22 @@ async function confirmDeleteJob(): Promise<void> {
   }
 }
 
+async function syncSelection() {
+  await Promise.all([loadOverview(), loadInfoView(), loadTimetable()])
+  await refreshCounts()
+}
+
+function syncVisibleQueue() {
+  if (!document.hidden && scheduler.value.active > 0) void loadAutoJobs(true)
+}
+
+watch(autoJobs, (jobs, previous) => {
+  if (jobs.some(job => job.status === 'selected' &&
+    previous.some(old => old.id === job.id && old.status !== 'selected'))) {
+    void syncSelection()
+  }
+})
+
 watch(activeViewKey, (nextView) => {
   if (clientRef.value) {
     void loadInfoView(nextView)
@@ -999,17 +1040,17 @@ onMounted(async () => {
     await Promise.all([loadOverview(), loadInfoView('major-plan'), loadAutoJobs(true)])
     const tab = new URLSearchParams(window.location.search).get('tab')
     if (tab && workspaceTabs.value.some(item => item.id === tab)) activeTab.value = tab
+    document.addEventListener('visibilitychange', syncVisibleQueue)
     autoRefreshTimer = window.setInterval(() => {
       void checkJob()
       if (!document.hidden && activeTab.value === 'info' && autoCounts.value) void refreshCounts()
-      if (!document.hidden && activeTab.value === 'auto' && scheduler.value.active > 0) {
-        void loadAutoJobs(true)
-      }
+      syncVisibleQueue()
     }, 8000)
   }
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', syncVisibleQueue)
   isUnmounted = true
   if (autoRefreshTimer !== undefined) {
     window.clearInterval(autoRefreshTimer)

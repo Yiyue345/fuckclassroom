@@ -360,12 +360,8 @@ async function handleLogin(): Promise<void> {
   if (!client) return
   loginBusy.value = true
   try {
-    const res = await startLabLogin(client)
-    setNotice(
-      'info',
-      '已启动本科教务登录',
-      `任务「${res.task.title}」已开始，请在弹出的登录窗口完成验证后点击「查询课程」。`,
-    )
+    await startLabLogin(client)
+    setNotice('info', '登录任务已提交', '可在任务中心查看进度')
   } catch (error) {
     setNotice('danger', '启动本科教务登录失败', extractErrorMessage(error))
   } finally {
@@ -580,6 +576,19 @@ async function confirmDeleteWaitlist(): Promise<void> {
   }
 }
 
+function syncVisibleWaitlist() {
+  if (!document.hidden && waitlistJobs.value.some(job => job.is_active)) void loadWaitlist(true)
+}
+
+watch(waitlistJobs, (jobs, previous) => {
+  const course = selectedCourse.value
+  if (course && jobs.some(job => job.status === 'selected' &&
+    String(job.target.task_id) === String(course.id) &&
+    previous.some(old => old.id === job.id && old.status !== 'selected'))) {
+    void selectCourse(course)
+  }
+})
+
 watch(activeTab, (tab) => {
   if (tab === 'waitlist' && clientRef.value) {
     void loadWaitlist()
@@ -600,15 +609,13 @@ onMounted(async () => {
 
   if (connection.client) {
     await Promise.all([loadStatus(), loadWaitlist(true)])
-    waitlistTimer = window.setInterval(() => {
-      if (!document.hidden && activeTab.value === 'waitlist') {
-        void loadWaitlist(true)
-      }
-    }, 10000)
+    document.addEventListener('visibilitychange', syncVisibleWaitlist)
+    waitlistTimer = window.setInterval(syncVisibleWaitlist, 10000)
   }
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', syncVisibleWaitlist)
   if (waitlistTimer !== undefined) {
     window.clearInterval(waitlistTimer)
   }

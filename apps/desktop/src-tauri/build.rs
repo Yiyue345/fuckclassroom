@@ -1,5 +1,9 @@
 fn main() {
     const COMMANDS: &[&str] = &[
+        "is_dev_build",
+        "get_dev_mock_server_status",
+        "start_dev_mock_server",
+        "stop_dev_mock_server",
         "sync_mica",
         "get_sidecar_config",
         "get_bootstrap_status",

@@ -19,6 +19,13 @@ const password = ref('')
 const failed = computed(() => runtime.bootstrap.phase === 'failed' || (runtime.connectionError && !runtime.ready && !runtime.syncing))
 const selected = ref(groups.map(group => favorites.value.includes(group.ids[0])))
 const plugins = usePluginHostStore()
+const availableGroups = computed(() => groups.map((group, index) => {
+  const ids = group.ids.filter(id => plugins.hasPage(id))
+  const label = index === 1 && ids.length === 1
+    ? (ids[0] === 'course_selection' ? '本科选课' : '实验课选课')
+    : group.label
+  return { index, ids, label }
+}).filter(group => group.ids.length))
 const settings = useSettingsStore()
 const tasks = useTasksStore()
 const themes = [
@@ -50,6 +57,10 @@ watch(() => props.welcome && runtime.ready && runtime.isDesktopBackend, ready =>
 }, { immediate: true })
 
 function go(next: number) {
+  if (next === 2 && !availableGroups.value.length) {
+    void nextTick(finish)
+    return
+  }
   backwards.value = next < step.value
   password.value = ''
   error.value = ''
@@ -125,7 +136,7 @@ async function finish() {
         settings.savedValues[autoOpenKey] = result.values[autoOpenKey]
         settings.setFieldValue(autoOpenKey, result.values[autoOpenKey])
       }
-      const ids = groups.flatMap((group, i) => selected.value[i] ? group.ids : [])
+      const ids = availableGroups.value.flatMap(group => selected.value[group.index] ? group.ids : [])
       localStorage.setItem('fc.favorites', ids.join(','))
       favorites.value = ids
     }
@@ -150,8 +161,8 @@ async function finish() {
     </div>
     <div v-else-if="!welcome" role="status"><span class="spin-ring" /> 正在启动…</div>
     <div v-else class="oobe-stage" role="dialog" aria-modal="true" aria-labelledby="setup-title">
-      <div class="oobe-dots" role="progressbar" aria-label="快速设置" aria-valuemin="1" :aria-valuenow="step+1" aria-valuemax="3">
-        <i v-for="n in 3" :key="n" :class="{active:n === step+1, done:n <= step}" />
+      <div class="oobe-dots" role="progressbar" aria-label="快速设置" aria-valuemin="1" :aria-valuenow="step+1" :aria-valuemax="availableGroups.length ? 3 : 2">
+        <i v-for="n in (availableGroups.length ? 3 : 2)" :key="n" :class="{active:n === step+1, done:n <= step}" />
       </div>
       <div :key="step" class="oobe-body" :class="{ backwards }">
         <h2 id="setup-title" ref="heading" tabindex="-1" class="oobe-title">
@@ -204,10 +215,10 @@ async function finish() {
         <template v-else>
           <p class="oobe-copy">选中的功能会排在侧栏前面。</p>
           <div class="list-group">
-            <label v-for="(group,i) in groups" :key="group.label" class="list-row clickable">
+            <label v-for="group in availableGroups" :key="group.label" class="list-row clickable">
               <NavIcon :name="group.ids[0]" />
               <span class="row-main">{{ group.label }}</span>
-              <input v-model="selected[i]" :disabled="busy" type="checkbox" />
+              <input v-model="selected[group.index]" :disabled="busy" type="checkbox" />
             </label>
           </div>
           <label v-if="showAutoOpen" class="option">提取文字后打开结果
