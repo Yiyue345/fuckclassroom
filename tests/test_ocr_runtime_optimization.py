@@ -17,9 +17,8 @@ from fuckclassroom.core.config import AppConfig
 
 class OcrRuntimeOptimizationTests(unittest.TestCase):
     def tearDown(self) -> None:
-        for name in ("engine", "engine_key"):
-            if hasattr(engine._RAPID_OCR_LOCAL, name):
-                delattr(engine._RAPID_OCR_LOCAL, name)
+        with engine._RAPID_OCR_POOL_LOCK:
+            engine._RAPID_OCR_POOL.clear()
 
     def test_rapidocr_receives_bounded_onnx_threads_and_disables_angle_cls(self) -> None:
         observed: dict[str, object] = {}

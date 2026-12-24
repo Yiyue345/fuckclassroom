@@ -83,6 +83,13 @@ class _LessonNavigation(BaseModel):
     lesson_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 
+class _ClassroomHome(BaseModel):
+    target: Literal["classroom"]
+    tab: None = None
+    course_id: Literal[""] = ""
+    lesson_id: Literal[""] = ""
+
+
 class _ThemeConfig(BaseModel):
     theme: Literal["light", "dark"]
     tokens: dict[StrictStr, StrictStr]
@@ -315,7 +322,7 @@ class DesktopPluginUi:
             return {"ok": True, "result": await _call_rpc(state, plugin_id, body.method, body.params)}
 
         @child_app.post(f"{_PLUGIN_API_PREFIX}{{plugin_id}}/_navigate")
-        async def navigate(plugin_id: str, body: _LessonNavigation, request: Request,
+        async def navigate(plugin_id: str, body: _LessonNavigation | _ClassroomHome, request: Request,
                            state: State = Depends(runtime_state)):
             view = getattr(request.state, "desktop_plugin_view", None)
             destinations = {

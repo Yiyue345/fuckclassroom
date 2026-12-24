@@ -77,6 +77,25 @@ class DesktopMigrationApiTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail(f"Migration task {task_id} did not finish")
 
+    def test_completion_during_receipt_read_keeps_client_polling(self):
+        running = {"id": "migration", "status": "running"}
+        receipt = {"state": "in_progress"}
+
+        def read_receipt(*args):
+            snapshot = receipt.copy()
+            receipt["state"] = "complete"
+            return snapshot
+
+        with patch("fuckclassroom.desktop_api._migration_receipt_summary", side_effect=read_receipt), patch(
+            "fuckclassroom.desktop_api._active_migration",
+            side_effect=lambda _: running if receipt["state"] == "in_progress" else None,
+        ):
+            first = self.request("GET", "/status")
+            self.assertEqual(first["active_task"], running)
+            last = self.request("GET", "/status")
+            self.assertIsNone(last["active_task"])
+            self.assertEqual(last["receipt"]["state"], "complete")
+
     def test_status_without_receipt_and_missing_rollback(self):
         self.assertEqual(self.request("GET", "/status"), {
             "has_receipt": False, "receipt_path": str(self.receipt), "receipt": None, "active_task": None,

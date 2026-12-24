@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 import zipfile
 
 from scripts import prepare_desktop_runtime as prepare
+from scripts import stage_desktop_plugins as stage
 from scripts import verify_clean_windows_bundle as verify
 
 
@@ -27,6 +28,50 @@ def make_package(root: Path) -> Path:
     (package / "cached.pyo").write_bytes(b"ignored")
     (package / "template.html").write_text("<p>data file</p>", encoding="utf-8")
     return package
+
+
+class RuntimePublishTests(unittest.TestCase):
+    def test_windows_file_lock_retries_then_publishes(self):
+        source = Mock()
+        locked = PermissionError("busy")
+        locked.winerror = 5
+        source.replace.side_effect = [locked, None]
+        with patch.object(prepare.time, "sleep") as sleep:
+            prepare._replace_runtime_path(source, Path("uv"))
+        sleep.assert_called_once()
+        self.assertEqual(source.replace.call_count, 2)
+
+    def test_locked_plugin_directory_rolls_back_if_index_cannot_be_published(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, new = root / "official", root / "candidate"
+            for folder, content in ((old, b"old"), (new, b"new")):
+                folder.mkdir()
+                for name in ("test.zip", "index.json"):
+                    (folder / name).write_bytes(content)
+
+            def replace(source, target):
+                if source in (old, new / "index.json"):
+                    raise PermissionError("locked")
+                source.replace(target)
+
+            with patch.object(stage, "_replace_runtime_path", side_effect=replace), self.assertRaises(PermissionError):
+                stage._publish_plugins(new, old)
+            self.assertEqual((old / "test.zip").read_bytes(), b"old")
+            self.assertEqual((old / "index.json").read_bytes(), b"old")
+
+    def test_incomplete_candidate_restores_previous_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output, stage = root / "runtime", root / "candidate"
+            for folder in (output, stage):
+                (folder / "python").mkdir(parents=True)
+            (output / "python/old").touch()
+            (output / "uv").mkdir()
+            with self.assertRaises(FileNotFoundError):
+                prepare.publish_runtime(stage, output, {})
+            self.assertTrue((output / "python/old").exists())
+            self.assertTrue((output / "uv").is_dir())
 
 
 class AppWheelTests(unittest.TestCase):

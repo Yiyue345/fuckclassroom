@@ -381,12 +381,15 @@ def build_desktop_api_router(
             path = _migration_receipt_path(data)
             return path, _migration_receipt_summary(path, data.parent)
 
+        # Completion publishes the receipt before clearing the running task.
+        # Capture the task first so a stale receipt cannot signal completion.
+        active = _active_migration(migration_jobs)
         path, receipt = await asyncio.to_thread(read_status)
         return {
             "has_receipt": receipt is not None,
             "receipt_path": str(path),
             "receipt": receipt,
-            "active_task": _active_migration(migration_jobs),
+            "active_task": active,
             "target_root": str(data.parent),
             "paths": _migration_paths(config),
         }

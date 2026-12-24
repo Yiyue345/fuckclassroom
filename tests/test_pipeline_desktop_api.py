@@ -541,6 +541,42 @@ class PipelineDesktopApiTests(unittest.TestCase):
         with self.assertRaises(PluginRpcError):
             self.call("ai_summary.summarize_lesson", self.lesson_params())
 
+    def test_summary_redacts_initial_snapshot_and_nested_poll_logs(self):
+        self.output("combined.md", "test")
+        snapshot = {"id": "placeholder", "error": SECRET, "message": SECRET,
+                    "detail_message": SECRET, "logs": [{"message": "trace " + SECRET}]}
+        original = self.tasks.as_dict
+
+        def failed(task_id):
+            return {**original(task_id), **snapshot, "id": task_id}
+
+        with patch.object(self.tasks, "as_dict", side_effect=failed):
+            started = self.api("POST", "ai_summary", LESSON + "/summarize")["task"]
+            polled = self.api("GET", "ai_summary", "/tasks/" + started["id"])["task"]
+        for task in (started, polled):
+            self.assertEqual(task["detail_message"], "[已隐藏]")
+            self.assertEqual(task["logs"][0]["message"], "trace [已隐藏]")
+        self.assertEqual(snapshot["logs"][0]["message"], "trace " + SECRET)
+
+    def test_identical_merge_keeps_summary_and_source_version(self):
+        transcript = self.output("transcript.md", "lecture")
+        with patch.dict(os.environ, {"FUCKCLASSROOM_AUTO_SUMMARIZE_AFTER_EXTRACT": "0"}):
+            result = self.extraction.finalize_lesson_outputs("course-1", "lesson-1")
+        summary = self.output("summary.md", "previous")
+        before = result.combined_path.stat().st_mtime_ns
+        ai = self.services.get("ai_summary_service")
+        with patch.dict(os.environ, {"FUCKCLASSROOM_AUTO_SUMMARIZE_AFTER_EXTRACT": "1"}), patch.object(
+            ai, "summarize_course_text"
+        ) as summarize:
+            self.extraction.finalize_lesson_outputs("course-1", "lesson-1")
+            summarize.assert_not_called()
+        self.assertEqual(summary.read_text(), "previous")
+        self.assertEqual(before, result.combined_path.stat().st_mtime_ns)
+        transcript.write_text("updated", encoding="utf-8")
+        with patch.dict(os.environ, {"FUCKCLASSROOM_AUTO_SUMMARIZE_AFTER_EXTRACT": "0"}):
+            self.extraction.finalize_lesson_outputs("course-1", "lesson-1")
+        self.assertFalse(summary.exists())
+
     def test_new_extraction_supersedes_an_in_flight_summary(self):
         combined = self.output("combined.md", "Older lecture text")
         entered = Event()

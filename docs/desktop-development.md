@@ -22,6 +22,8 @@
 
 分层和数据所有权见 [Tauri + Vue 迁移 ADR](tauri-vue-migration-adr.md)。各阶段的验收进度见 [迁移进度](tauri-migration-progress.md)。
 
+处理插件调用 `_navigate` 打开课程录播首页时，可只传 `{"target":"classroom"}`，也兼容两个 ID 同时为空字符串。指定课次或打开文件管理时，必须同时提供有效的 `course_id` 和 `lesson_id`。重复点击同一课次链接会重新定位，侧栏切换仍保留当前页面。
+
 ## 本地开发
 
 在 Windows x64 上准备 Node.js 22（带 Corepack）、Python 3.12、Rust stable MSVC、Visual Studio C++ Build Tools、Windows SDK 和 Edge WebView2 Runtime。从仓库根目录运行以下 PowerShell 命令。
@@ -126,6 +128,8 @@ python -B scripts/verify_clean_windows_bundle.py
 `stage_desktop_plugins.py` 构建 8 个官方插件并准备 Windows x64 离线依赖。可用 `--offline` 复用已缓存的插件 wheel，已构建最新插件 UI 时可用 `--skip-ui`。安装器将选择写入 `resources/runtime/official/pending.txt`，首次启动通过托管环境完成校验、安装及启用后移除该文件。转写模型等业务资源仍需按需下载。
 
 准备脚本将独立 Python、uv、应用 wheel、依赖 wheel 和 `manifest.json` 放到 `apps/desktop/src-tauri/resources/runtime/`。运行时标记包含每个 wheel 的文件名和 SHA-256，替换依赖 wheel 后应重新暂存运行时。NSIS 安装包输出到 `target/release/bundle/nsis/`。
+
+检查全选安装时，先比对解包目录和本次暂存的运行时文件，再在解包目录的 `resources/runtime/official/pending.txt` 写入 `auto` 模拟安装器选择。使用 `--strict-bundle --keep-temp` 验收后，检查输出的 `app_root` 下 `plugins/` 与 `data/plugin_state.json`，确认八个插件已安装并启用。
 
 验证脚本在隔离环境里启动 release 宿主，检查核心 venv、运行时标记和启动日志，再模拟宿主崩溃并检查 Sidecar 进程是否全部退出。CI 从 NSIS 安装包解出应用并运行 `python -B scripts/verify_clean_windows_bundle.py --strict-bundle --exe <解包目录>/fuckclassroom-desktop.exe`，要求可执行文件旁自带完整运行时。默认的本地开发模式允许在缺少随包运行时清单时从暂存目录补齐。排查验证失败时可以加 `--keep-temp` 保留验证目录。
 

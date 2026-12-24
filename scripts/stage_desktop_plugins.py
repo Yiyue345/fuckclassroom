@@ -14,8 +14,44 @@ if __name__ == "__main__":
 from scripts.build_all_plugins import build_all
 from scripts.prepare_desktop_runtime import (
     DEFAULT_CACHE, DEFAULT_OUTPUT, REPO_ROOT, copy_dependency_wheels,
-    download_wheels, file_sha256, python_version, run_command,
+    _replace_runtime_path, download_wheels, file_sha256, python_version, run_command,
 )
+
+
+def _publish_plugins(payload: Path, target: Path) -> None:
+    previous = payload.parent / "previous"
+    if target.exists():
+        try:
+            _replace_runtime_path(target, previous)
+        except PermissionError:
+            # Windows may lock a directory while still allowing file replacement.
+            # Only use this fallback when no entries need adding or deleting.
+            def entries(root):
+                return {p.relative_to(root) for p in root.rglob("*") if p.is_file()}
+
+            files = entries(payload)
+            if files != entries(target):
+                raise
+            replaced = []
+            try:
+                for name in sorted(files, key=lambda p: (p.name == "index.json", p)):
+                    if file_sha256(target / name) == file_sha256(payload / name):
+                        continue
+                    (previous / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(target / name, previous / name)
+                    _replace_runtime_path(payload / name, target / name)
+                    replaced.append(name)
+            except OSError:
+                for name in reversed(replaced):
+                    _replace_runtime_path(previous / name, target / name)
+                raise
+            return
+    try:
+        _replace_runtime_path(payload, target)
+    except OSError:
+        if previous.exists():
+            _replace_runtime_path(previous, target)
+        raise
 
 
 def stage(*, offline: bool, build_ui: bool) -> None:
@@ -59,9 +95,7 @@ def stage(*, offline: bool, build_ui: bool) -> None:
                      "--find-links", wheels, *sorted(requirements)])
         (payload / "index.json").write_text(json.dumps(packages, indent=2), encoding="utf-8")
         target = runtime / "official"
-        if target.exists():
-            target.replace(Path(scratch) / "previous")
-        payload.replace(target)
+        _publish_plugins(payload, target)
         print(f"Staged {len(packages)} official plugins at {target}")
 
 

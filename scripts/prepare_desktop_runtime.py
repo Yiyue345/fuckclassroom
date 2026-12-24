@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 if __package__:
@@ -351,6 +352,28 @@ def write_manifest(path: Path, manifest: dict) -> None:
             pending.unlink(missing_ok=True)
 
 
+def _replace_runtime_path(source: Path, target: Path) -> None:
+    # Windows may briefly hold an executable open after the offline probe exits.
+    for delay in (0.1, 0.2, 0.4, 0.8, 1.6):
+        try:
+            source.replace(target)
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+    source.replace(target)
+
+
+def _same_runtime_tree(source: Path, target: Path) -> bool:
+    if not source.is_dir() or not target.is_dir() or target.is_symlink():
+        return False
+    def contents(root: Path):
+        return {p.relative_to(root): file_sha256(p) for p in root.rglob("*") if p.is_file()}
+
+    return contents(source) == contents(target)
+
+
 def publish_runtime(candidate: Path, output: Path, manifest: dict) -> None:
     backup = candidate.parent / "previous"
     backup.mkdir()
@@ -359,17 +382,19 @@ def publish_runtime(candidate: Path, output: Path, manifest: dict) -> None:
     try:
         for name in ("python", "uv", "wheelhouse", "requirements-core.txt"):
             target = output / name
+            if name in {"python", "uv"} and _same_runtime_tree(candidate / name, target):
+                continue
             if target.exists() or target.is_symlink():
-                target.replace(backup / name)
+                _replace_runtime_path(target, backup / name)
                 saved.append(name)
-            (candidate / name).replace(target)
+            _replace_runtime_path(candidate / name, target)
             published.append(name)
         write_manifest(output / "manifest.json", manifest)
     except OSError:
         for name in reversed(published):
-            (output / name).replace(candidate / name)
+            _replace_runtime_path(output / name, candidate / name)
         for name in reversed(saved):
-            (backup / name).replace(output / name)
+            _replace_runtime_path(backup / name, output / name)
         raise
 
 

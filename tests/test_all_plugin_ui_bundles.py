@@ -189,6 +189,19 @@ class OfficialPluginUiBundleTests(unittest.TestCase):
                 json={**context, "target": target, "tab": "downloads"},
             )
             self.assertEqual(navigation.status_code, expected, navigation.text)
+        for body, expected in (
+            ({"target": "classroom"}, 200),
+            ({"target": "classroom", "course_id": "", "lesson_id": ""}, 200),
+            ({"target": "classroom", "course_id": "course"}, 422),
+            ({"target": "classroom", "tab": "downloads"}, 422),
+            ({"target": "ai_summary"}, 422),
+            ({"target": "classroom", "lesson_id": "../invalid"}, 422),
+        ):
+            with self.subTest(body=body):
+                response = client.post(
+                    "/api/v1/plugins/processing/_navigate", headers=child_headers(tokens["processing"]), json=body,
+                )
+                self.assertEqual(response.status_code, expected, response.text)
         invalid_summary = client.post(
             "/api/v1/plugins/processing/_rpc", headers=child_headers(tokens["processing"]),
             json={"method": "processing.summarize_lesson", "params": {"course_id": "../invalid"}},

@@ -36,17 +36,23 @@ class _LocalSummarizeBody(BaseModel):
     relative_dir: str = Field(min_length=3, max_length=260)
 
 
+def _summary_payload(context, task):
+    payload = task_payload(context, task)
+    payload["task"] = sanitize_task_snapshot(context.config, payload["task"])
+    return payload
+
+
 def _summarize(context, course_id, lesson_id):
     if not ai_status(context.config)["configured"]:
         raise PipelineConflict("请先配置 AI 服务")
     context.services.get("extraction_service").summary_source(course_id, lesson_id, validate_path=True)
-    return task_payload(context, start_summary(context, course_id, lesson_id, validate_path=True))
+    return _summary_payload(context, start_summary(context, course_id, lesson_id, validate_path=True))
 
 
 def _summarize_local(context, relative_dir: str):
     if not ai_status(context.config)["configured"]:
         raise PipelineConflict("请先配置 AI 服务")
-    return task_payload(context, start_local_summary(context, relative_dir))
+    return _summary_payload(context, start_local_summary(context, relative_dir))
 
 
 def _get_task(context, task_id: str):

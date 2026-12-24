@@ -454,6 +454,13 @@ class CourseSelectionDesktopApiTests(SelectionTestCase):
         self.assertEqual(failed.json()["status"], "failed")
         self.assertEqual(failed.json()["error"], "选课接口没有返回可用的学生记录")
 
+        raw = f"RuntimeError: WebVPN https://example.test/api?token={SECRET}"
+        self.tasks.snapshots[task_id].update(error=raw, message=raw)
+        response = self.client.get(f"{COURSE}/tasks/{task_id}")
+        self.assertEqual(response.status_code, 200)
+        for fragment in ("WebVPN", "example.test", SECRET):
+            self.assertNotIn(fragment, response.text)
+
         # Unrelated task IDs outside course_selection tracker are rejected with 404
         self.tasks.snapshots["foreign-task"] = {
             "id": "foreign-task",

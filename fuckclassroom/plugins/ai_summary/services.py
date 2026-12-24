@@ -104,12 +104,17 @@ def sanitize_task_snapshot(config, snapshot: dict[str, object]) -> dict[str, obj
     secret = (config.ai_api_key or "").strip()
     if not secret:
         return snapshot
-    cleaned = dict(snapshot)
-    if isinstance(cleaned.get("error"), str):
-        cleaned["error"] = _redact_secret(cleaned["error"], secret)
-    if isinstance(cleaned.get("message"), str):
-        cleaned["message"] = _redact_secret(cleaned["message"], secret)
-    return cleaned
+
+    def redact(value):
+        if isinstance(value, str):
+            return _redact_secret(value, secret)
+        if isinstance(value, dict):
+            return {key: redact(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [redact(item) for item in value]
+        return value
+
+    return redact(snapshot)
 
 
 def _cached_lesson_index(context: PluginContext) -> dict[tuple[str, str], dict[str, str]]:

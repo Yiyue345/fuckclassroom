@@ -205,7 +205,12 @@ export const usePluginHostStore = defineStore('pluginHost', () => {
       let resolvedSearch = requestedSearch
       let activeSession: PluginHostSession | null = null
 
-      if (!options?.forceReload && existing && inPool && generationMatches) {
+      // An active child can change lessons internally without changing its launch URL.
+      // Rotate the view ticket on repeated explicit destinations, not sidebar restores.
+      const params = new URLSearchParams(requestedSearch)
+      const repeatDestination = existing?.lastSearch === requestedSearch &&
+        (params.has('lesson_id') || params.has('tab'))
+      if (!options?.forceReload && !repeatDestination && existing && inPool && generationMatches) {
         try {
           await pushViewTheme(pluginId, existing.viewId)
           activeSession = existing

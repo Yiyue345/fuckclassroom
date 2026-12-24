@@ -662,7 +662,7 @@ async function startSummary(): Promise<void> {
 
 async function goToLesson(
   target: 'ai_summary' | 'classroom',
-  tab?: 'downloads',
+  tab?: 'courses' | 'downloads',
   targetLesson?: { courseId: string; lessonId: string },
 ): Promise<void> {
   if (!client) return
@@ -672,7 +672,7 @@ async function goToLesson(
     await client.apiFetch('_navigate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ target, course_id: cid, lesson_id: lid, tab }),
+      body: JSON.stringify(tab === 'courses' ? { target } : { target, course_id: cid, lesson_id: lid, tab }),
     })
   } catch (error) {
     errorNotice.value = error instanceof Error ? error.message : '目标页面不可用'
@@ -1030,7 +1030,7 @@ onBeforeUnmount(() => {
           description="登录后即可按课程批量选择并提取课次文字。"
         >
           <template #action>
-            <FcButton variant="primary" @click="goToLesson('classroom')">
+            <FcButton variant="primary" @click="goToLesson('classroom', 'courses')">
               前往课程录播
             </FcButton>
           </template>

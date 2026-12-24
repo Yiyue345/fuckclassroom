@@ -36,8 +36,8 @@ const unsubscribeNavigation = runtime.subscribeEvents((event, transport) => {
   if (event.type === 'plugin.navigate' && data.from === route.params.pluginId &&
       typeof data.target === 'string' && pluginHost.hasPage(data.target) &&
       typeof data.course_id === 'string' && typeof data.lesson_id === 'string') {
-    const query = data.target === 'classroom' && data.tab === 'downloads'
-      ? { tab: 'downloads' }
+    const query = data.target === 'classroom' && (!data.course_id || data.tab === 'downloads')
+      ? { tab: data.tab === 'downloads' ? 'downloads' : 'courses' }
       : { course_id: data.course_id, lesson_id: data.lesson_id }
     void router.push({ path: '/plugin/' + data.target, query })
   }
