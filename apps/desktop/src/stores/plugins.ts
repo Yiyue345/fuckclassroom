@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { errorText } from '../bridge'
+import { errorText, isTimeoutError } from '../bridge'
 import type {
   EventEnvelope,
   PluginDeleteResponse,
@@ -16,7 +16,7 @@ import type {
 import { useRuntimeStore } from './runtime'
 import { useTasksStore } from './tasks'
 
-const REGISTRY_TIMEOUT_MS = 25000
+const REGISTRY_TIMEOUT_MS = 45000
 const MUTATION_TIMEOUT_MS = 20000
 
 export const usePluginsStore = defineStore('plugins', () => {
@@ -136,7 +136,9 @@ export const usePluginsStore = defineStore('plugins', () => {
         registryTaskIds.value = nextMap
       }
     } catch (error) {
-      registryError.value = errorText(error)
+      registryError.value = isTimeoutError(error)
+        ? '连接插件市场超时，请稍后重试'
+        : errorText(error)
     } finally {
       loadingRegistry.value = false
     }

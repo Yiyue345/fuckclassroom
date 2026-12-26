@@ -383,24 +383,27 @@ onMounted(() => {
                   <strong class="plugin-name">{{ plugin.name }}</strong>
                   <code class="plugin-version">v{{ plugin.version }}</code>
                   <code v-if="diagnostics" class="plugin-id">{{ plugin.id }}</code>
-                  <span class="status-pill tone-neutral">
-                    {{ plugin.builtin ? '内置' : (plugin.source_label || '外部') }}
-                  </span>
-                  <span v-if="diagnostics && plugin.isolated" class="status-pill tone-primary">进程隔离</span>
+                  <span v-if="plugin.builtin" class="plugin-tag tone-neutral">内置</span>
+                  <span v-if="diagnostics && plugin.isolated" class="plugin-tag tone-primary">进程隔离</span>
                   <span
                     v-if="plugin.sidecar_restart_required"
-                    class="status-pill tone-amber"
+                    class="plugin-tag tone-amber"
                     title="原生扩展已更新，重启后台服务后生效"
                   >
+                    <span class="plugin-tag-dot" aria-hidden="true" />
                     需重启服务
                   </span>
-                  <span v-else-if="plugin.restart_required" class="status-pill tone-amber">待生效</span>
+                  <span v-else-if="plugin.restart_required" class="plugin-tag tone-amber">
+                    <span class="plugin-tag-dot" aria-hidden="true" />
+                    待生效
+                  </span>
                   <span
                     v-if="!plugin.compatible || plugin.compatibility_severity === 'warning'"
-                    class="status-pill"
+                    class="plugin-tag"
                     :class="compatibilityTone(plugin.compatibility_severity)"
                     :title="plugin.compatibility_message"
                   >
+                    <span class="plugin-tag-dot" aria-hidden="true" />
                     {{ plugin.compatibility_label || (plugin.compatible ? '兼容提示' : '不兼容') }}
                   </span>
                 </div>
@@ -428,14 +431,16 @@ onMounted(() => {
                 >
                   <span
                     v-if="plugin.missing_required_dependencies.length"
-                    class="status-pill tone-red"
+                    class="plugin-tag tone-red"
                   >
+                    <span class="plugin-tag-dot" aria-hidden="true" />
                     缺少 {{ plugin.missing_required_dependencies.length }} 项必需依赖
                   </span>
                   <span
                     v-if="plugin.missing_optional_dependencies.length"
-                    class="status-pill tone-amber"
+                    class="plugin-tag tone-amber"
                   >
+                    <span class="plugin-tag-dot" aria-hidden="true" />
                     缺少 {{ plugin.missing_optional_dependencies.length }} 项可选依赖
                   </span>
                   <span
@@ -444,8 +449,9 @@ onMounted(() => {
                       !plugin.missing_required_dependencies.length &&
                       !plugin.missing_optional_dependencies.length
                     "
-                    class="status-pill tone-green"
+                    class="plugin-tag tone-green"
                   >
+                    <span class="plugin-tag-dot" aria-hidden="true" />
                     依赖已就绪 ({{ plugin.dependencies.length }})
                   </span>
 
@@ -591,7 +597,7 @@ onMounted(() => {
                   />
                   <strong>{{ dep.label }}</strong>
                   <code class="dep-req">{{ dep.requirement || dep.import_name }}</code>
-                  <span v-if="dep.optional" class="status-pill tone-neutral">可选</span>
+                  <span v-if="dep.optional" class="plugin-tag tone-neutral">可选</span>
                 </div>
                 <span class="dep-status-text">
                   {{
@@ -612,7 +618,8 @@ onMounted(() => {
       <div v-else class="plugins-tab-body">
         <div class="plugins-subbar">
           <div class="registry-source-info">
-            <span class="status-pill" :class="pluginsStore.includeBeta ? 'tone-amber' : 'tone-neutral'">
+            <span class="plugin-tag" :class="pluginsStore.includeBeta ? 'tone-amber' : 'tone-neutral'">
+              <span class="plugin-tag-dot" aria-hidden="true" />
               {{ pluginsStore.includeBeta ? '稳定 + Beta 通道' : '稳定版通道' }}
             </span>
             <code v-if="diagnostics && pluginsStore.registry?.registry_url" class="registry-url" :title="pluginsStore.registry.registry_url">
@@ -625,27 +632,16 @@ onMounted(() => {
         </div>
 
         <div v-if="pluginsStore.registryError" class="inline-alert" role="alert">
-          <span>加载插件市场目录失败：{{ pluginsStore.registryError }}</span>
+          <span>{{ pluginsStore.registryError }}</span>
           <button type="button" class="btn-ghost" @click="pluginsStore.fetchRegistry({ refresh: true })">重试</button>
         </div>
 
         <div v-if="pluginsStore.loadingRegistry && !pluginsStore.registryPlugins.length" class="empty-state">
           <h3>正在获取插件市场目录…</h3>
-
         </div>
 
         <div v-else-if="!filteredRegistry.length" class="empty-state">
-          <div class="empty-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
-              <line x1="3" y1="6" x2="21" y2="6" />
-              <path d="M16 10a4 4 0 0 1-8 0" />
-            </svg>
-          </div>
-          <h3>{{ searchQuery ? '没有匹配的市场插件' : '暂无可浏览的市场插件' }}</h3>
-          <p>
-            {{ searchQuery ? '请尝试调整搜索关键词。' : '点击“刷新目录”重新拉取插件市场索引，或检查网络连接。' }}
-          </p>
+          <h3>{{ searchQuery ? '没有匹配的插件' : '暂无可用插件' }}</h3>
         </div>
 
         <div v-else class="market-grid">
@@ -654,72 +650,71 @@ onMounted(() => {
             :key="item.id"
             class="market-card"
           >
-            <div class="market-card-head">
-              <div class="market-title-group">
+            <div class="market-row">
+              <div class="market-row-main">
                 <div class="plugin-title-line">
                   <strong class="plugin-name">{{ item.name }}</strong>
-                  <span v-if="item.official" class="status-pill tone-primary">官方</span>
-                  <span v-if="item.channel === 'beta'" class="status-pill tone-amber">Beta</span>
-                  <span v-if="item.signed" class="status-pill tone-green" title="签名有效">已签名</span>
+                  <code v-if="item.target_version" class="plugin-version">v{{ item.target_version }}</code>
+                  <span v-if="item.official" class="plugin-tag tone-primary">官方</span>
+                  <span v-if="item.channel === 'beta'" class="plugin-tag tone-amber">Beta</span>
                   <span
-                    v-if="item.ui_support === 'desktop'"
-                    class="status-pill tone-green"
-                    title="提供桌面原生 UI 页面或微插槽扩展"
+                    v-if="item.compatibility_label && (item.compatibility_severity !== 'info' || !item.target_version)"
+                    class="plugin-tag"
+                    :class="compatibilityTone(item.compatibility_severity)"
+                    :title="item.compatibility_message"
                   >
-                    桌面原生 UI
-                  </span>
-                  <span
-                    v-else-if="item.ui_support === 'headless_only'"
-                    class="status-pill tone-amber"
-                    title="此插件在后台运行"
-                  >
-                    仅无头服务
-                  </span>
-                  <span
-                    v-else-if="item.ui_support === 'web'"
-                    class="status-pill tone-neutral"
-                  >
-                    仅 Web 界面
+                    <span class="plugin-tag-dot" aria-hidden="true" />
+                    {{ item.compatibility_label }}
                   </span>
                 </div>
+
+                <p v-if="item.summary" class="market-summary">{{ item.summary }}</p>
+
                 <div class="market-subline">
+                  <span v-if="item.installed_version">已装 v{{ item.installed_version }}</span>
+                  <span v-if="item.publisher">{{ item.publisher }}</span>
+                  <span v-if="item.released_at">{{ item.released_at.slice(0, 10) }}</span>
+                  <span v-if="item.required_plugins.length">依赖 {{ item.required_plugins.join('、') }}</span>
                   <code v-if="diagnostics" class="plugin-id">{{ item.id }}</code>
-                  <span v-if="item.publisher">· {{ item.publisher }}</span>
-                  <span v-if="item.released_at">· {{ item.released_at.slice(0, 10) }}</span>
                 </div>
+
+                <p
+                  v-if="item.compatibility_severity !== 'info' && item.compatibility_message"
+                  class="market-compat-note"
+                  :class="item.compatibility_severity === 'error' ? 'tone-red' : 'tone-amber'"
+                >
+                  {{ item.compatibility_message }}
+                </p>
+
+                <p v-if="item.missing_plugin_dependencies.length" class="market-compat-note tone-amber">
+                  缺少前置插件：{{ item.missing_plugin_dependencies.join('、') }}
+                </p>
+              </div>
+
+              <div class="market-row-actions">
+                <button
+                  v-if="item.changelog_url && item.changelog_url.startsWith('https://')"
+                  type="button"
+                  class="btn-link-inline"
+                  @click="runtime.openExternalUrl(item.changelog_url)"
+                >
+                  更新日志 ↗
+                </button>
+                <button
+                  type="button"
+                  class="btn-compact"
+                  :class="item.action === 'install' || item.action === 'update' ? 'primary' : 'btn-subtle'"
+                  :disabled="!canInstallOrUpdate(item)"
+                  @click="pluginsStore.installFromRegistry(item)"
+                >
+                  {{
+                    isTaskRunning(pluginsStore.getRegistryTask(item.id))
+                      ? '安装中…'
+                      : registryActionLabel(item)
+                  }}
+                </button>
               </div>
             </div>
-
-            <p class="market-summary">{{ item.summary || '暂无功能简介' }}</p>
-
-            <div class="market-meta-strip">
-              <span v-if="item.target_version" class="market-ver">
-                目标 <code>v{{ item.target_version }}</code>
-              </span>
-              <span v-if="item.installed_version" class="market-ver">
-                已装 <code>v{{ item.installed_version }}</code>
-              </span>
-              <span
-                v-if="item.compatibility_label"
-                class="status-pill"
-                :class="compatibilityTone(item.compatibility_severity)"
-                :title="item.compatibility_message"
-              >
-                {{ item.compatibility_label }}
-              </span>
-            </div>
-
-            <p
-              v-if="item.compatibility_severity !== 'info' && item.compatibility_message"
-              class="market-compat-note"
-              :class="item.compatibility_severity === 'error' ? 'tone-red' : 'tone-amber'"
-            >
-              {{ item.compatibility_message }}
-            </p>
-
-            <p v-if="item.missing_plugin_dependencies.length" class="market-compat-note tone-amber">
-              需要前置插件：{{ item.missing_plugin_dependencies.join('、') }}
-            </p>
 
             <!-- Inline Registry Install Progress -->
             <div
@@ -755,36 +750,6 @@ onMounted(() => {
                 {{ pluginsStore.getRegistryTask(item.id)?.error }}
               </p>
             </div>
-
-            <div class="market-card-foot">
-              <div class="market-foot-left">
-                <button
-                  v-if="item.changelog_url && item.changelog_url.startsWith('https://')"
-                  type="button"
-                  class="btn-link-inline"
-                  @click="runtime.openExternalUrl(item.changelog_url)"
-                >
-                  更新日志 ↗
-                </button>
-                <span v-else-if="item.required_plugins.length" class="plugin-rel-tag">
-                  依赖：{{ item.required_plugins.join(', ') }}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                class="btn-compact"
-                :class="item.action === 'install' || item.action === 'update' ? 'primary' : 'btn-subtle'"
-                :disabled="!canInstallOrUpdate(item)"
-                @click="pluginsStore.installFromRegistry(item)"
-              >
-                {{
-                  isTaskRunning(pluginsStore.getRegistryTask(item.id))
-                    ? '安装中…'
-                    : registryActionLabel(item)
-                }}
-              </button>
-            </div>
           </article>
         </div>
       </div>
@@ -792,8 +757,8 @@ onMounted(() => {
 
     <ConfirmDialog
       :open="uninstallTarget !== null"
-      title="确认卸载插件"
-      :message="uninstallTarget ? `确定要卸载插件「${uninstallTarget.name}」吗？插件文件将被安全移除，用户数据目录不受影响。` : ''"
+      title="卸载插件"
+      :message="uninstallTarget ? `确定卸载「${uninstallTarget.name}」吗？用户数据不受影响。` : ''"
       :detail="uninstallDetail"
       confirm-text="确认卸载"
       cancel-text="取消"

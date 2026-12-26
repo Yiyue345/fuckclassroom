@@ -140,6 +140,7 @@ async function loadOverview(options: { refresh?: boolean; termId?: string } = {}
   if (!client.value) return false
   overviewLoading.value = true
   try {
+    const prevTermId = selectedTermId.value
     const requestedTermId = options.termId !== undefined ? options.termId : selectedTermId.value
     const data = await fetchOverview(client.value, {
       termId: requestedTermId || undefined,
@@ -153,7 +154,11 @@ async function loadOverview(options: { refresh?: boolean; termId?: string } = {}
     } else if (!selectedTermId.value && data.selected_term_id) {
       selectedTermId.value = data.selected_term_id
     }
-    courses.value = data.courses ?? []
+    const nextCourses = data.courses ?? []
+    const sameTerm = options.termId === undefined || options.termId === prevTermId
+    if (nextCourses.length > 0 || !data.course_error || !sameTerm || courses.value.length === 0) {
+      courses.value = nextCourses
+    }
     liveLessons.value = data.live_lessons ?? []
     recentTasks.value = data.recent_tasks ?? []
     runningTaskCount.value = data.running_task_count ?? 0
@@ -409,6 +414,8 @@ watch(
         completedTaskCount.value = status.completed_task_count
         if ((loginFinished || !wasLoggedIn) && status.session.is_logged_in) {
           await refreshAfterLogin()
+        } else if (loginFinished) {
+          await loadOverview({ refresh: false })
         }
         if (!runningTaskCount.value && !session.value?.is_logging_in) await loadDownloads()
       } catch (error) {
@@ -435,12 +442,15 @@ async function checkSessionOnWindowReturn(): Promise<void> {
   checkingSessionOnFocus = true
   try {
     const status = await fetchTaskStatus(client.value)
+    const loginFinished = Boolean(session.value?.is_logging_in) && !status.session.is_logging_in
     session.value = status.session
     recentTasks.value = status.recent_tasks
     runningTaskCount.value = status.running_task_count
     completedTaskCount.value = status.completed_task_count
     if (status.session.is_logged_in) {
       await refreshAfterLogin()
+    } else if (loginFinished) {
+      await loadOverview({ refresh: false })
     }
   } catch {
     // Silent background check
@@ -487,6 +497,7 @@ onMounted(() => {
       :live-count="liveLessons.length"
       :download-count="downloadedFiles.length || fileSummary.count"
       :selected-course-title="courseDetail?.course.title ?? null"
+      :from-cache="overviewFromCache"
       :connected="isConnected"
       :refreshing="isRefreshing"
       :auth-busy="authBusy"

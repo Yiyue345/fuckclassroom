@@ -13,6 +13,7 @@ const props = defineProps<{
   liveCount: number
   downloadCount: number
   selectedCourseTitle: string | null
+  fromCache?: boolean
   connected: boolean
   refreshing: boolean
   authBusy: 'login' | 'verify' | 'logout' | null
@@ -98,6 +99,7 @@ function onTermSelect(event: Event): void {
           <FcBadge v-else tone="neutral" dot size="sm">
             独立预览
           </FcBadge>
+          <span v-if="connected && fromCache" class="cr-cache-hint">本地缓存</span>
           <FcBadge
             v-if="liveCount > 0"
             tone="danger"

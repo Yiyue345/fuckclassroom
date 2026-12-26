@@ -295,30 +295,8 @@ class ClassroomDesktopService:
             raise ClassroomRequestError(404, "未找到指定学期")
         return None
 
-    def overview(self, *, term_id=None, refresh=False):
-        session = self.queries.auth.get_session_status()
+    def _cached_overview_response(self, *, session, term_id):
         term_data = {"terms": [], "default_term_id": self.config.default_term_id or None}
-        term = None
-        if session.is_logged_in:
-            snapshot = self.queries.terms(refresh=refresh)
-            term_data = self._terms_payload(snapshot)
-            term = self._select_term(snapshot, term_id)
-            data = self.queries.overview(term=term, refresh=refresh, session=session, allow_partial=False)
-            files = data.pop("files")
-            return {
-                **data, **term_data,
-                "from_cache": False,
-                "cache_updated_at": None,
-                "session": self._session_payload(session),
-                "selected_term_id": term.id if term else None,
-                "courses": [_public_fields(course, "raw") for course in data["courses"]],
-                "live_lessons": [asdict(lesson) for lesson in data["live_lessons"]],
-                "recent_tasks": [_task_summary(task) for task in data["recent_tasks"]],
-                "file_summary": {"count": len(files), "size_bytes": sum(file.size_bytes for file in files)},
-            }
-
-        if refresh:
-            self.require_session()
         snapshot = self.queries.semesters.load_cached()
         if snapshot is not None:
             term_data = self._terms_payload(snapshot)
@@ -326,16 +304,55 @@ class ClassroomDesktopService:
         cached_courses, has_cache, cache_updated_at = load_cached_courses(
             self.config, page=1, page_size=100, term=term,
         )
-        data = self.queries.overview(term=term, refresh=False, session=session, allow_partial=False)
+        files = self.queries.library.list_files()
+        tasks = self.queries.tasks
+        return {
+            **term_data,
+            "session": self._session_payload(session),
+            "courses": [_public_fields(course, "raw") for course in cached_courses],
+            "course_error": None,
+            "live_lessons": [],
+            "live_error": None,
+            "recent_tasks": [_task_summary(task) for task in tasks.list_recent(4)],
+            "running_task_count": tasks.count_by_status("running"),
+            "completed_task_count": tasks.count_by_status("succeeded"),
+            "file_summary": {"count": len(files), "size_bytes": sum(file.size_bytes for file in files)},
+            "from_cache": bool(has_cache or snapshot is not None),
+            "cache_updated_at": cache_updated_at or (snapshot.updated_at.isoformat() if snapshot is not None else None),
+            "selected_term_id": term.id if term else None,
+        }
+
+    def overview(self, *, term_id=None, refresh=False):
+        session = self.queries.auth.get_session_status()
+        if not refresh and (not session.is_logged_in or self._is_auth_busy()):
+            return self._cached_overview_response(session=session, term_id=term_id)
+        if not session.is_logged_in:
+            self.require_session()
+
+        try:
+            snapshot = self.queries.terms(refresh=refresh)
+            term_data = self._terms_payload(snapshot)
+            term = self._select_term(snapshot, term_id)
+            data = self.queries.overview(term=term, refresh=refresh, session=session, allow_partial=False)
+        except ClassroomClientError:
+            if not refresh:
+                try:
+                    cached = self._cached_overview_response(session=session, term_id=term_id)
+                except ClassroomRequestError:
+                    cached = None
+                if cached is not None and cached["from_cache"]:
+                    return cached
+            raise
+
         files = data.pop("files")
         return {
             **data, **term_data,
-            "from_cache": bool(has_cache or snapshot is not None),
-            "cache_updated_at": cache_updated_at or (snapshot.updated_at.isoformat() if snapshot is not None else None),
+            "from_cache": False,
+            "cache_updated_at": None,
             "session": self._session_payload(session),
             "selected_term_id": term.id if term else None,
-            "courses": [_public_fields(course, "raw") for course in cached_courses],
-            "live_lessons": [],
+            "courses": [_public_fields(course, "raw") for course in data["courses"]],
+            "live_lessons": [asdict(lesson) for lesson in data["live_lessons"]],
             "recent_tasks": [_task_summary(task) for task in data["recent_tasks"]],
             "file_summary": {"count": len(files), "size_bytes": sum(file.size_bytes for file in files)},
         }
@@ -392,17 +409,29 @@ class ClassroomDesktopService:
         return detail
 
     def course(self, course_id, refresh):
+        logged_in = self.queries.auth.get_session_status().is_logged_in
         from_cache = False
         cache_updated_at = None
-        if self.queries.auth.get_session_status().is_logged_in:
-            detail = self._course_detail(course_id, refresh=refresh, reconcile=True)
-        else:
-            if refresh:
-                self.require_session()
+        detail = None
+        if not refresh and (not logged_in or self._is_auth_busy()):
             detail, cache_updated_at = load_cached_course_detail(self.config, course_id)
-            if detail is None:
+            if detail is not None:
+                from_cache = True
+            elif not logged_in:
                 self.require_session()
-            from_cache = True
+        elif not logged_in:
+            self.require_session()
+
+        if detail is None:
+            try:
+                detail = self._course_detail(course_id, refresh=refresh, reconcile=True)
+            except ClassroomClientError:
+                if not refresh:
+                    detail, cache_updated_at = load_cached_course_detail(self.config, course_id)
+                    if detail is not None:
+                        from_cache = True
+                if detail is None:
+                    raise
         lessons = []
         for lesson in detail.lessons:
             resources = [

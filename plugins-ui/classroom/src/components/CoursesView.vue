@@ -94,24 +94,6 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
 
 <template>
   <div class="cr-stack">
-    <!-- Offline Cache Banner -->
-    <FcBanner
-      v-if="connected && !session?.is_logged_in && (fromCache || courses.length > 0)"
-      tone="info"
-      :title="isLoggingIn ? '正在登录，当前显示本地缓存' : '当前显示本地缓存'"
-    >
-      <template v-if="!isLoggingIn" #action>
-        <FcButton
-          variant="primary"
-          size="sm"
-          :loading="authBusy === 'login'"
-          @click="emit('auth-login')"
-        >
-          立即登录
-        </FcButton>
-      </template>
-    </FcBanner>
-
     <!-- Error Notices -->
     <FcBanner v-if="courseError" tone="warning" title="课程列表同步异常">
       {{ courseError }}

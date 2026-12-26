@@ -629,6 +629,19 @@ export function themeMessage(view: Bootstrap, theme: ThemeConfig): PluginConfig 
   return { ...theme, scopedToken: view.scoped_plugin_token }
 }
 
+export function isTimeoutError(error: unknown): boolean {
+  if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+    return true
+  }
+  if (error instanceof Error) {
+    if (error.name === 'TimeoutError' || error.name === 'AbortError') return true
+    const msg = error.message.toLowerCase()
+    if (msg.includes('signal timed out') || msg.includes('timed out')) return true
+  }
+  return false
+}
+
 export function errorText(error: unknown): string {
+  if (isTimeoutError(error)) return '请求超时，请稍后重试'
   return error instanceof Error ? error.message : String(error)
 }

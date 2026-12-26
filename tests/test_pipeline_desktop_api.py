@@ -1094,6 +1094,112 @@ class PipelineDesktopApiTests(unittest.TestCase):
             self.api("POST", "processing", LESSON + "/extract", 409)
             self.api("POST", "processing", "/batch/extract", 409, json={"items": [self.lesson_params()]})
 
+    def test_processing_auth_busy_and_network_error_fall_back_to_cache(self):
+        auth = self.services.get("auth_service")
+        semesters_path = self.services.get("semester_sync").cache_path
+        semesters_path.parent.mkdir(parents=True, exist_ok=True)
+        semesters_path.write_text(json.dumps({
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "current_term_id": "term-1",
+            "terms": [{
+                "id": "term-1",
+                "name": "2026-20271",
+                "year": "2026-2027",
+                "season": "1",
+                "begin_date": "2026-09-01",
+                "end_date": "2027-01-20",
+                "current": True,
+                "raw": {},
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+
+        course_start = int(datetime(2026, 9, 5, 8, 0, tzinfo=timezone.utc).timestamp())
+        course_end = int(datetime(2027, 1, 10, 18, 0, tzinfo=timezone.utc).timestamp())
+        classroom_cache = JsonCache(self.config.cache_dir / "classroom")
+        classroom_cache.set("courses_page_1_size_100", {
+            "params": {
+                "result": {
+                    "data": [{
+                        "Id": "course-1",
+                        "Title": "Cached Course",
+                        "Teacher": "Teacher",
+                        "StartAt": course_start,
+                        "EndAt": course_end,
+                    }],
+                },
+            },
+        })
+        classroom_cache.set("course_detail_course-1", {
+            "params": {
+                "result": {
+                    "Id": "course-1",
+                    "Title": "Cached Course",
+                    "Teacher": "Teacher",
+                    "StartAt": course_start,
+                    "EndAt": course_end,
+                    "subject": [{
+                        "id": "lesson-1",
+                        "title": "Cached Lesson",
+                        "status_label": "直播中",
+                        "start_at": "2026-09-10 08:00:00",
+                        "end_at": "2026-09-10 09:40:00",
+                        "duration": 120,
+                        "lecturer_name": "Teacher",
+                        "content": {
+                            "file_list": [
+                                {"file_name": "https://example.invalid/lesson.mp4", "file_type": "mp4"},
+                            ],
+                        },
+                    }],
+                },
+            },
+        })
+
+        # 1) While startup auth recovery task is running, return cache immediately with zero network calls.
+        startup_task = self.tasks.create_external("恢复课程录播登录")
+        try:
+            with (
+                patch.object(auth, "get_session_status", return_value=Mock(is_logged_in=True)),
+                patch.object(self.services.get("semester_sync"), "sync", side_effect=AssertionError("must not sync while auth busy")),
+                patch.object(self.services.get("classroom_client"), "list_courses", side_effect=AssertionError("must not call list_courses while auth busy")),
+                patch.object(self.services.get("classroom_client"), "get_course_detail", side_effect=AssertionError("must not call get_course_detail while auth busy")),
+            ):
+                courses = self.api("GET", "processing", "/courses")
+                self.assertTrue(courses["logged_in"])
+                self.assertTrue(courses["from_cache"])
+                self.assertEqual([c["id"] for c in courses["courses"]], ["course-1"])
+                self.assertEqual(courses["courses"][0]["title"], "Cached Course")
+
+                lessons = self.api("GET", "processing", "/courses/course-1/lessons")
+                self.assertTrue(lessons["logged_in"])
+                self.assertTrue(lessons["from_cache"])
+                self.assertEqual(lessons["course_title"], "Cached Course")
+                self.assertEqual(lessons["lessons"][0]["title"], "Cached Lesson")
+        finally:
+            self.tasks.complete_external(startup_task.id)
+
+        # 2) When logged in and network raises ClassroomClientError, refresh=False falls back to cache; refresh=True fails.
+        with (
+            patch.object(auth, "get_session_status", return_value=Mock(is_logged_in=True)),
+            patch.object(self.services.get("classroom_client"), "list_courses", side_effect=ClassroomClientError("network unavailable")),
+            patch.object(self.services.get("classroom_client"), "get_course_detail", side_effect=ClassroomClientError("network unavailable")),
+            patch.object(self.services.get("classroom_client"), "refresh_course_detail", side_effect=ClassroomClientError("network unavailable")),
+        ):
+            courses = self.api("GET", "processing", "/courses")
+            self.assertTrue(courses["logged_in"])
+            self.assertTrue(courses["from_cache"])
+            self.assertEqual([c["id"] for c in courses["courses"]], ["course-1"])
+
+            lessons = self.api("GET", "processing", "/courses/course-1/lessons")
+            self.assertTrue(lessons["logged_in"])
+            self.assertTrue(lessons["from_cache"])
+            self.assertEqual(lessons["course_title"], "Cached Course")
+            self.assertFalse(lessons["lessons"][0]["is_live"])
+
+            self.api("GET", "processing", "/courses?refresh=true", 502)
+            self.api("GET", "processing", "/courses/course-1/lessons?refresh=true", 502)
+            self.api("GET", "processing", "/courses/uncached-course/lessons", 502)
+
     def test_settings_and_config_bound_prefetch_and_ocr_concurrency(self):
         from fuckclassroom.core.settings import AppSettings, SettingsStore
 

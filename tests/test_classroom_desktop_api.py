@@ -758,6 +758,104 @@ class ClassroomDesktopApiTests(unittest.TestCase):
         self.list_courses.assert_not_called()
         self.live_list.assert_not_called()
 
+    def _seed_local_classroom_cache(self):
+        semesters_path = self.config.cache_dir / "classroom" / "semesters.json"
+        semesters_path.parent.mkdir(parents=True, exist_ok=True)
+        semesters_path.write_text(
+            '{"updated_at":"2026-10-01T00:00:00+00:00","current_term_id":"term-1","terms":['
+            '{"id":"term-1","name":"2026-20271","year":"2026-2027","season":"1","begin_date":"2026-09-01","end_date":"2027-01-31","current":true}'
+            ']}',
+            encoding="utf-8",
+        )
+        cache = ClassroomClient(self.config).cache
+        cache.set("courses_page_1_size_100", {
+            "params": {"result": {"data": [{
+                "id": "course-1",
+                "title": "Cached Course",
+                "teacher": "Teacher",
+                "start_at": int(datetime(2026, 9, 10, 8, 0, tzinfo=timezone.utc).timestamp()),
+                "end_at": int(datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc).timestamp()),
+            }]}},
+        })
+        cache.set("course_detail_course-1", {
+            "params": {"result": {
+                "id": "course-1",
+                "title": "Cached Course",
+                "teacher": "Teacher",
+                "subject": [{
+                    "id": "lesson-1",
+                    "title": "Cached Lesson",
+                    "status_label": "直播中",
+                    "content": {
+                        "file_list": [
+                            {"file_name": "https://classroom.guet.edu.cn/play/recording.mp4", "file_type": "mp4"},
+                        ],
+                    },
+                }],
+            }},
+        })
+
+    def test_startup_auth_task_serves_cached_overview_and_course_without_network(self):
+        self._seed_local_classroom_cache()
+        startup_task = self.tasks.create_external(AUTH_TASK_TITLES["startup"])
+        try:
+            for logged_in in (True, False):
+                with self.subTest(logged_in=logged_in):
+                    self.sessions.return_value = SessionStatus(logged_in, "recovering")
+                    overview = self.api("GET", "/overview").json()
+                    self.assertEqual(overview["session"]["is_logged_in"], logged_in)
+                    self.assertTrue(overview["session"]["is_logging_in"])
+                    self.assertTrue(overview["from_cache"])
+                    self.assertIsNotNone(overview["cache_updated_at"])
+                    self.assertEqual([c["id"] for c in overview["courses"]], ["course-1"])
+                    self.assertEqual(overview["courses"][0]["title"], "Cached Course")
+                    self.assertEqual(overview["live_lessons"], [])
+                    self.assertIsNone(overview["course_error"])
+                    self.assertIsNone(overview["live_error"])
+
+                    detail = self.api("GET", "/courses/course-1").json()
+                    self.assertTrue(detail["from_cache"])
+                    self.assertFalse(detail["needs_refresh"])
+                    self.assertEqual(detail["course"]["title"], "Cached Course")
+                    self.assertFalse(detail["lessons"][0]["is_live"])
+        finally:
+            self.tasks.complete_external(startup_task.id)
+
+        self.semesters.assert_not_called()
+        self.list_courses.assert_not_called()
+        self.get_detail.assert_not_called()
+        self.refresh_detail.assert_not_called()
+        self.live_list.assert_not_called()
+
+    def test_logged_in_overview_and_course_fall_back_to_cache_on_network_error(self):
+        self._seed_local_classroom_cache()
+        self.sessions.return_value = SessionStatus(True, "saved", "private-url", "today", 2)
+        self.list_courses.side_effect = ClassroomClientError("network unavailable")
+        self.get_detail.side_effect = ClassroomClientError("network unavailable")
+        self.refresh_detail.side_effect = ClassroomClientError("network unavailable")
+
+        overview = self.api("GET", "/overview").json()
+        self.assertTrue(overview["session"]["is_logged_in"])
+        self.assertTrue(overview["from_cache"])
+        self.assertIsNotNone(overview["cache_updated_at"])
+        self.assertEqual([c["id"] for c in overview["courses"]], ["course-1"])
+        self.assertEqual(overview["courses"][0]["title"], "Cached Course")
+        self.assertEqual(overview["live_lessons"], [])
+        self.assertIsNone(overview["course_error"])
+        self.assertIsNone(overview["live_error"])
+
+        self.api("GET", "/overview?refresh=true", 502)
+
+        detail = self.api("GET", "/courses/course-1").json()
+        self.assertTrue(detail["from_cache"])
+        self.assertFalse(detail["needs_refresh"])
+        self.assertIsNotNone(detail["cache_updated_at"])
+        self.assertEqual(detail["course"]["title"], "Cached Course")
+        self.assertFalse(detail["lessons"][0]["is_live"])
+
+        self.api("GET", "/courses/course-1?refresh=true", 502)
+        self.api("GET", "/courses/uncached-course", 502)
+
 
 if __name__ == "__main__":
     unittest.main()

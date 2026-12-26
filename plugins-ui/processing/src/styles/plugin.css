@@ -122,6 +122,36 @@ body {
   max-width: 240px;
 }
 
+.proc-cache-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.proc-inline-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.proc-inline-link:hover {
+  text-decoration: underline;
+}
+
+.proc-inline-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: 2px;
+}
+
 .filter-toggle {
   height: 32px;
   padding: 0 11px;

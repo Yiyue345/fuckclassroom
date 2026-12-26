@@ -3367,8 +3367,59 @@ button.list-row + button { border-top:1px solid var(--border); }
   border:0; border-radius:0; background:transparent; padding:14px 16px;
 }
 .task-list .task-item { cursor:pointer; }
-.task-list .task-item:hover, .plugin-list .plugin-card:hover { background:var(--surface-hover); }
+.task-list .task-item:hover, .plugin-list .plugin-card:hover, .market-grid .market-card:hover { background:var(--surface-hover); }
 :is(.task-list,.plugin-list,.market-grid) > * + * { border-top:1px solid var(--border) !important; }
+
+.plugin-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.plugin-tag.tone-primary { color: var(--primary); }
+.plugin-tag.tone-green { color: var(--green); }
+.plugin-tag.tone-amber { color: var(--amber); }
+.plugin-tag.tone-red { color: var(--red); }
+
+.plugin-tag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.market-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.market-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.market-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.market-subline > span + span::before {
+  content: '·';
+  margin-right: 6px;
+  color: var(--text-muted);
+}
 .modal-dialog { background:var(--acrylic); backdrop-filter:blur(32px); box-shadow:var(--shadow-dialog); }
 
 .welcome-leave-active { transition:opacity 180ms var(--ease-exit), transform 180ms var(--ease-exit); }
@@ -3379,4 +3430,5 @@ button.list-row + button { border-top:1px solid var(--border); }
 .live-strip .live-state { color:var(--red); margin-right:8px; }
 .overview-progress { width:min(24%,180px); }
 .overview-progress .task-progress-track, .overview-progress .task-progress-fill { display:block; margin:0; }
+.overview-cache-hint { margin-right:auto; font-size:12px; font-weight:400; color:var(--text-muted); }
 .titlebar:has(#plugin-actions:not(:empty)) { grid-template-columns: minmax(206px,1fr) minmax(150px,400px) minmax(360px,1fr); }

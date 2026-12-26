@@ -446,15 +446,6 @@ watch(selectedLocalPath, () => {
 
     <!-- Course Detail Split Workspace -->
     <template v-else>
-      <FcBanner
-        v-if="isOffline"
-        tone="info"
-        :title="isLoggingIn ? '正在登录，当前显示本地缓存' : '当前显示本地缓存，在线下载与直播需先登录'"
-      >
-        <template v-if="!isLoggingIn" #action>
-          <FcButton variant="primary" size="sm" @click="emit('auth-login')">立即登录</FcButton>
-        </template>
-      </FcBanner>
       <FcBanner v-if="error" tone="warning" title="更新失败，当前显示上次的课次" />
       <!-- Course Sub-header -->
       <section class="cr-detail-header">
@@ -468,9 +459,12 @@ watch(selectedLocalPath, () => {
             返回课程
           </FcButton>
           <div class="cr-detail-header__info">
-            <h2 class="cr-detail-header__title">
-              {{ detail?.course.title || '正在加载课程…' }}
-            </h2>
+            <div class="cr-detail-header__title-row">
+              <h2 class="cr-detail-header__title">
+                {{ detail?.course.title || '正在加载课程…' }}
+              </h2>
+              <span v-if="detail?.from_cache" class="cr-cache-hint">本地缓存</span>
+            </div>
             <div v-if="detail" class="cr-detail-header__meta">
               <span>教师：{{ detail.course.teacher || '未标注' }}</span>
               <span v-if="detail.course.type">{{ detail.course.type }}</span>

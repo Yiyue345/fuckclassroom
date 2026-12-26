@@ -69,6 +69,15 @@ body {
   color: var(--text);
 }
 
+.cr-cache-hint {
+  font-size: 12px;
+  color: var(--fc-text-muted, var(--text-muted));
+  font-weight: 400;
+  margin-left: 2px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .cr-header__subtitle {
   margin: 4px 0 0;
   font-size: var(--font-xs);
@@ -672,6 +681,13 @@ body {
 }
 
 .cr-detail-header__info {
+  min-width: 0;
+}
+
+.cr-detail-header__title-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
   min-width: 0;
 }
 

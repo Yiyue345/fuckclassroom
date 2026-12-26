@@ -986,18 +986,6 @@ onBeforeUnmount(() => {
       {{ successNotice }}
     </FcBanner>
 
-    <FcBanner
-      v-if="!loggedIn && isConnected && (courses.length > 0 || hadCachedCourses)"
-      tone="info"
-      title="当前显示本地缓存"
-    >
-      <template #action>
-        <FcButton size="sm" variant="primary" @click="goToLesson('classroom', 'courses')">
-          前往登录
-        </FcButton>
-      </template>
-    </FcBanner>
-
     <FcTabs
       :items="workspaceTabs"
       :model-value="workspaceTab"
@@ -1172,6 +1160,20 @@ onBeforeUnmount(() => {
           >
             刷新
           </FcButton>
+
+          <span
+            v-if="!loggedIn && isConnected && (courses.length > 0 || hadCachedCourses)"
+            class="proc-cache-hint"
+          >
+            本地缓存 ·
+            <button
+              type="button"
+              class="proc-inline-link"
+              @click="goToLesson('classroom', 'courses')"
+            >
+              登录
+            </button>
+          </span>
         </div>
 
         <div class="batch-surface">

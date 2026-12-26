@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import logging
 import json
 import os
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Mapping
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener, getproxies
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -79,7 +80,236 @@ class _ValidatedRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+_KEEPALIVE_LOCK = threading.Lock()
+_KEEPALIVE_POOL: dict[tuple[str, str, int, str], list[tuple[http.client.HTTPConnection, float]]] = {}
+_KEEPALIVE_MAX_PER_HOST = 4
+_KEEPALIVE_IDLE_SECONDS = 45.0
+_SSL_CONTEXT = ssl.create_default_context()
+
+
+def _proxy_for(scheme: str, host: str) -> str | None:
+    from urllib.request import proxy_bypass
+
+    if proxy_bypass(host):
+        return None
+    proxies = getproxies()
+    raw = proxies.get(scheme) or proxies.get("all")
+    if not raw:
+        return None
+    return raw.strip()
+
+
+def _checkout_connection(
+    scheme: str, host: str, port: int, proxy_url: str, timeout: float,
+) -> tuple[http.client.HTTPConnection, bool]:
+    key = (scheme, host, port, proxy_url)
+    now = time.monotonic()
+    with _KEEPALIVE_LOCK:
+        bucket = _KEEPALIVE_POOL.get(key)
+        while bucket:
+            conn, ts = bucket.pop()
+            if now - ts <= _KEEPALIVE_IDLE_SECONDS and conn.sock is not None:
+                try:
+                    conn.sock.settimeout(timeout)
+                    conn.timeout = timeout
+                    return conn, True
+                except OSError:
+                    pass
+            try:
+                conn.close()
+            except OSError:
+                pass
+    if proxy_url:
+        parsed_proxy = urlparse(proxy_url if "://" in proxy_url else f"http://{proxy_url}")
+        proxy_host = parsed_proxy.hostname or ""
+        proxy_port = parsed_proxy.port or 80
+        tunnel_headers: dict[str, str] = {}
+        if parsed_proxy.username is not None:
+            creds = f"{parsed_proxy.username}:{parsed_proxy.password or ''}".encode("utf-8")
+            tunnel_headers["Proxy-Authorization"] = "Basic " + base64.b64encode(creds).decode("ascii")
+        if scheme == "https":
+            conn = http.client.HTTPSConnection(proxy_host, proxy_port, timeout=timeout, context=_SSL_CONTEXT)
+            conn.set_tunnel(host, port, headers=tunnel_headers or None)
+            return conn, False
+        conn = http.client.HTTPConnection(proxy_host, proxy_port, timeout=timeout)
+        return conn, False
+    if scheme == "https":
+        return http.client.HTTPSConnection(host, port, timeout=timeout, context=_SSL_CONTEXT), False
+    return http.client.HTTPConnection(host, port, timeout=timeout), False
+
+
+def _checkin_connection(key: tuple[str, str, int, str], conn: http.client.HTTPConnection) -> None:
+    if conn.sock is None:
+        return
+    with _KEEPALIVE_LOCK:
+        bucket = _KEEPALIVE_POOL.setdefault(key, [])
+        if len(bucket) < _KEEPALIVE_MAX_PER_HOST:
+            bucket.append((conn, time.monotonic()))
+            return
+    try:
+        conn.close()
+    except OSError:
+        pass
+
+
+class _PooledHTTPResponse:
+    """File-like wrapper returning a keep-alive HTTPConnection to the pool on close."""
+
+    def __init__(
+        self,
+        url: str,
+        key: tuple[str, str, int, str],
+        conn: http.client.HTTPConnection,
+        response: http.client.HTTPResponse,
+        reusable: bool,
+    ) -> None:
+        self._url = url
+        self._key = key
+        self._conn = conn
+        self._response = response
+        self._reusable = reusable
+        self._closed = False
+        self.headers = response.headers
+
+    def geturl(self) -> str:
+        return self._url
+
+    def read(self, amt: int | None = None) -> bytes:
+        try:
+            return self._response.read(amt)
+        except Exception:
+            self._reusable = False
+            raise
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            can_reuse = (
+                self._reusable
+                and not self._response.will_close
+                and self._response.isclosed()
+                and self._conn.sock is not None
+            )
+            if can_reuse:
+                _checkin_connection(self._key, self._conn)
+            else:
+                self._response.close()
+                self._conn.close()
+        except OSError:
+            try:
+                self._conn.close()
+            except OSError:
+                pass
+
+    def __enter__(self) -> "_PooledHTTPResponse":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is not None:
+            self._reusable = False
+        self.close()
+
+
+def _pooled_urlopen(request: _RegistryRequest, *, timeout: float) -> _PooledHTTPResponse:
+    url = request.full_url
+    base_headers = dict(request.header_items())
+    base_headers.setdefault("Connection", "keep-alive")
+    base_headers.setdefault("Accept-Encoding", "identity")
+    method = request.get_method()
+
+    for _hop in range(6):
+        parsed = urlparse(url)
+        scheme = parsed.scheme.lower()
+        host = parsed.hostname or ""
+        port = parsed.port or (443 if scheme == "https" else 80)
+        proxy_url = _proxy_for(scheme, host) or ""
+        if proxy_url:
+            proxy_scheme = urlparse(proxy_url if "://" in proxy_url else f"http://{proxy_url}").scheme.lower()
+            if proxy_scheme != "http":
+                return build_opener(_ValidatedRedirect(request.validate_redirect)).open(request, timeout=timeout)
+        headers = dict(base_headers)
+        if proxy_url and scheme == "http":
+            req_target = url
+            parsed_proxy = urlparse(proxy_url if "://" in proxy_url else f"http://{proxy_url}")
+            if parsed_proxy.username is not None:
+                creds = f"{parsed_proxy.username}:{parsed_proxy.password or ''}".encode("utf-8")
+                headers["Proxy-Authorization"] = "Basic " + base64.b64encode(creds).decode("ascii")
+        else:
+            req_target = parsed.path or "/"
+            if parsed.query:
+                req_target = f"{req_target}?{parsed.query}"
+        key = (scheme, host, port, proxy_url)
+
+        for retry_stale in range(2):
+            conn, reused = _checkout_connection(scheme, host, port, proxy_url, timeout)
+            try:
+                conn.request(method, req_target, headers=headers)
+                resp = conn.getresponse()
+                break
+            except (
+                http.client.RemoteDisconnected,
+                http.client.BadStatusLine,
+                http.client.CannotSendRequest,
+                ConnectionResetError,
+                BrokenPipeError,
+            ) as exc:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                if reused and retry_stale == 0:
+                    continue
+                raise URLError(exc) from exc
+            except OSError as exc:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                raise URLError(exc) from exc
+
+        status = resp.status
+        if status in (301, 302, 303, 307, 308):
+            location = resp.getheader("Location")
+            try:
+                resp.read()
+                resp.close()
+                if not resp.will_close:
+                    _checkin_connection(key, conn)
+                else:
+                    conn.close()
+            except OSError:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+            if not location:
+                raise HTTPError(url, status, resp.reason, resp.headers, None)
+            next_url = urljoin(url, location)
+            request.validate_redirect(next_url)
+            url = next_url
+            continue
+
+        if status >= 400:
+            try:
+                resp.read(4096)
+                resp.close()
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+            raise HTTPError(url, status, resp.reason, resp.headers, None)
+
+        return _PooledHTTPResponse(url, key, conn, resp, reusable=not resp.will_close)
+
+    raise URLError("重定向次数过多")
+
+
 def urlopen(request: _RegistryRequest, *, timeout: float):
+    if urlparse(request.full_url).scheme.lower() in {"http", "https"}:
+        return _pooled_urlopen(request, timeout=timeout)
     return build_opener(_ValidatedRedirect(request.validate_redirect)).open(request, timeout=timeout)
 
 
@@ -905,7 +1135,7 @@ class PluginRegistryClient:
             return "handshake_timeout"
         if isinstance(reason, TimeoutError) or "timed out" in detail or "timeout" in detail:
             return "timeout"
-        if isinstance(reason, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+        if isinstance(reason, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, ssl.SSLEOFError)):
             return "connection"
         return "network"
 

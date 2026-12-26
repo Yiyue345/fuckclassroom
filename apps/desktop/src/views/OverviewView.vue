@@ -19,13 +19,53 @@ type Overview = {
   live_lessons:{course_id:string;lesson_id:string;course_title:string;lesson_title:string}[]
   file_summary:{count:number}
   session:{is_logged_in:boolean}
+  from_cache?: boolean
 }
+const CLASSROOM_AUTH_TASK_TITLES = new Set([
+  '恢复课程录播登录',
+  '课程录播登录',
+  '验证课程录播会话',
+])
 const running = computed(() => tasks.tasks.filter(task => task.status === 'running'))
+const hasRunningClassroomAuth = computed(() =>
+  tasks.tasks.some(task => task.status === 'running' && CLASSROOM_AUTH_TASK_TITLES.has(task.title)),
+)
 const overview = ref<Overview>()
 const overviewError = ref('')
 const active = ref(false)
+let overviewAbort: AbortController | undefined
+
 onActivated(() => { active.value = true })
-onDeactivated(() => { active.value = false })
+onDeactivated(() => {
+  active.value = false
+  overviewAbort?.abort()
+})
+
+async function loadOverview(abort?: AbortController) {
+  overviewAbort?.abort()
+  const controller = abort ?? new AbortController()
+  overviewAbort = controller
+  overviewError.value = ''
+  try {
+    const result = await runtime.request<Overview>('/api/v1/plugins/classroom/overview', {
+      signal: controller.signal,
+    })
+    if (!controller.signal.aborted) {
+      overview.value = result
+      overviewError.value = ''
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      if (!overview.value?.courses.length) {
+        overviewError.value = errorText(error)
+      }
+    }
+  } finally {
+    if (overviewAbort === controller) {
+      overviewAbort = undefined
+    }
+  }
+}
 
 watch(
   [active, () => runtime.ready, () => runtime.generation, () => plugins.hasPage('classroom')],
@@ -34,15 +74,17 @@ watch(
     if (!visible || !ready || !enabled) return
     const abort = new AbortController()
     cleanup(() => abort.abort())
-    overviewError.value = ''
-    try {
-      const result = await runtime.request<Overview>('/api/v1/plugins/classroom/overview', { signal: abort.signal })
-      if (!abort.signal.aborted) overview.value = result
-    } catch (error) {
-      if (!abort.signal.aborted) overviewError.value = errorText(error)
-    }
+    await loadOverview(abort)
   },
 )
+
+watch(hasRunningClassroomAuth, (runningNow, wasRunning, cleanup) => {
+  if (!wasRunning || runningNow) return
+  if (!active.value || !runtime.ready || !plugins.hasPage('classroom')) return
+  const abort = new AbortController()
+  cleanup(() => abort.abort())
+  void loadOverview(abort)
+})
 
 const busyAction = ref<string>('')
 const actionError = ref('')
@@ -148,9 +190,10 @@ async function openDir(kind: ManagedDirKind) {
       </div>
       <div v-if="overview?.courses.length" class="sec-head">
         <h2 class="sec-title">我的课程</h2>
+        <span v-if="overview?.from_cache" class="overview-cache-hint">本地缓存</span>
       </div>
-      <p v-if="overviewError" class="inline-alert">{{ overviewError }}</p>
-      <div class="course-grid">
+      <p v-if="overviewError && !overview?.courses.length" class="inline-alert">{{ overviewError }}</p>
+      <div v-if="overview?.courses.length" class="course-grid">
         <button v-for="course in overview?.courses.slice(0,8)" :key="course.id" class="course-tile"
           @click="router.push({path:'/plugin/classroom',query:{course_id:course.id}})">
           <strong class="course-name">{{ course.title }}</strong><span v-if="course.teacher" class="course-meta">{{ course.teacher }}</span>
