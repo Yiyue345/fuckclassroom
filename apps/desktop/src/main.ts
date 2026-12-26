@@ -20,7 +20,7 @@ const router = createRouter({
     { path: '/overview', component: OverviewView },
     { path: '/plugins', component: PluginsView },
     { path: '/tasks', component: TasksView },
-    { path: '/about', component: () => import('./views/AboutView.vue') },
+    { path: '/about', redirect: { path: '/settings', query: { section: 'about' } } },
     { path: '/settings', component: SettingsView },
     { path: '/accounts', component: AccountsView },
     { path: '/plugin/:pluginId', component: PluginHostView },

@@ -358,6 +358,14 @@ body {
   background: transparent;
 }
 
+.batch-row--disabled {
+  cursor: default;
+}
+
+.batch-row--disabled:hover {
+  background: transparent;
+}
+
 .batch-row--done .batch-row__title {
   color: var(--text-soft);
 }

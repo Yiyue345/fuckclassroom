@@ -24,6 +24,10 @@ onMounted(async () => {
       headers: { Authorization: 'Bearer ' + props.client.getScopedToken() },
       signal: controller.signal, credentials: 'omit', redirect: 'error',
     })
+    if (response.status === 409) {
+      status.value = '未登录且本地未缓存课件'
+      return
+    }
     if (!response.ok) throw new Error('读取失败')
     const buffer = await response.arrayBuffer()
     if (controller.signal.aborted) return

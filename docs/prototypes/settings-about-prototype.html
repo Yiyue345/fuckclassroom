@@ -1,0 +1,2945 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FuckClassroom — 设置与关于界面原型</title>
+  <style>
+    /* =========================================================================
+     * 1. Exact Fluent 2 Design Tokens (from packages/ui-kit/src/styles/tokens.css)
+     * ========================================================================= */
+    :root {
+      color-scheme: light;
+
+      --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+      --font-display: var(--font-sans);
+      --font-mono: "Cascadia Code", Consolas, "Courier New", monospace;
+
+      --bg: #f3f3f3;
+      --surface: rgba(255, 255, 255, 0.78);
+      --surface-subtle: rgba(255, 255, 255, 0.48);
+      --surface-hover: rgba(0, 0, 0, 0.036);
+      --surface-pressed: rgba(0, 0, 0, 0.022);
+      --surface-solid: #ffffff;
+      --canvas-bg: rgba(255, 255, 255, 0.62);
+      --acrylic: rgba(252, 252, 252, 0.90);
+
+      --text: #1a1a1a;
+      --text-soft: #5c5c5c;
+      --text-muted: #787878;
+
+      --border: rgba(0, 0, 0, 0.068);
+      --border-strong: rgba(0, 0, 0, 0.145);
+      --stroke-hairline: rgba(0, 0, 0, 0.06);
+      --stroke-bottom: rgba(0, 0, 0, 0.22);
+
+      --primary: #005fb8;
+      --primary-on: #ffffff;
+      --primary-soft: rgba(0, 95, 184, 0.09);
+      --primary-hover: #00529e;
+
+      --green: #0f7b0f;
+      --green-soft: #dff6dd;
+      --amber: #9d5d00;
+      --amber-soft: #fff4ce;
+      --red: #c42b1c;
+      --red-soft: #fde7e9;
+
+      --shadow-flyout: 0 8px 24px rgba(0, 0, 0, 0.11), 0 1px 4px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.06);
+      --focus-ring: 0 0 0 2px var(--primary-soft);
+
+      --radius-xs: 4px;
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+
+      --ease-in-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+      --titlebar-h: 42px;
+      --sidebar-w: 214px;
+      --proto-bar-h: 44px;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+
+      --bg: #202020;
+      --surface: rgba(255, 255, 255, 0.052);
+      --surface-subtle: rgba(255, 255, 255, 0.028);
+      --surface-hover: rgba(255, 255, 255, 0.058);
+      --surface-pressed: rgba(255, 255, 255, 0.032);
+      --surface-solid: #2b2b2e;
+      --canvas-bg: rgba(38, 38, 41, 0.56);
+      --acrylic: rgba(42, 42, 46, 0.90);
+
+      --text: #f5f5f5;
+      --text-soft: rgba(255, 255, 255, 0.74);
+      --text-muted: rgba(255, 255, 255, 0.48);
+
+      --border: rgba(255, 255, 255, 0.075);
+      --border-strong: rgba(255, 255, 255, 0.155);
+      --stroke-hairline: rgba(255, 255, 255, 0.07);
+      --stroke-bottom: rgba(255, 255, 255, 0.24);
+
+      --primary: #60cdff;
+      --primary-on: #001f2e;
+      --primary-soft: rgba(96, 205, 255, 0.13);
+      --primary-hover: #7ad5ff;
+
+      --green: #6ccb5f;
+      --green-soft: rgba(108, 203, 95, 0.15);
+      --amber: #fce100;
+      --amber-soft: rgba(252, 225, 0, 0.14);
+      --red: #ff99a4;
+      --red-soft: rgba(255, 153, 164, 0.15);
+
+      --shadow-flyout: 0 12px 28px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.085);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      color: var(--text);
+      background: var(--bg);
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    /* =========================================================================
+     * 2. Top Prototype Control Strip (Cleanly separated above desktop window)
+     * ========================================================================= */
+    .proto-strip {
+      height: var(--proto-bar-h);
+      padding: 0 14px;
+      background: var(--surface-solid);
+      border-bottom: 1px solid var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      user-select: none;
+      overflow-x: auto;
+      scrollbar-width: none;
+      position: relative;
+      z-index: 60;
+    }
+    .proto-strip::-webkit-scrollbar { display: none; }
+
+    .proto-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .proto-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      padding-left: 8px;
+      border-left: 3px solid var(--primary);
+      white-space: nowrap;
+    }
+
+    .proto-divider {
+      width: 1px;
+      height: 18px;
+      background: var(--border-strong);
+      flex-shrink: 0;
+    }
+
+    .proto-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .proto-select {
+      height: 28px;
+      padding: 0 26px 0 9px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      outline: none;
+      appearance: none;
+      background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
+                        linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+      background-position: calc(100% - 12px) 11px, calc(100% - 8px) 11px;
+      background-size: 4px 4px, 4px 4px;
+      background-repeat: no-repeat;
+    }
+    .proto-select:hover { border-color: var(--text-muted); }
+    .proto-select:focus-visible { box-shadow: var(--focus-ring); border-color: var(--primary); }
+
+    .proto-switch-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--text-soft);
+      white-space: nowrap;
+    }
+
+    /* =========================================================================
+     * 3. Shared Fluent 2 Controls (Buttons, Segmented, Switch, Inputs)
+     * ========================================================================= */
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+    }
+    .segmented-item {
+      height: 26px;
+      padding: 0 10px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-xs);
+      background: transparent;
+      color: var(--text-soft);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+    }
+    .segmented-item:hover:not(.active) {
+      color: var(--text);
+      background: var(--surface-hover);
+    }
+    .segmented-item.active {
+      background: var(--surface-solid);
+      border-color: var(--border);
+      color: var(--text);
+      font-weight: 600;
+    }
+    .segmented--compact .segmented-item {
+      height: 24px;
+      padding: 0 9px;
+      font-size: 12px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 13px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-strong);
+      border-bottom-color: var(--stroke-bottom);
+      background: var(--surface-solid);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 110ms ease, border-color 110ms ease, color 110ms ease, opacity 110ms ease;
+    }
+    .btn:hover:not(:disabled) { background: var(--surface-hover); }
+    .btn:active:not(:disabled) { background: var(--surface-pressed); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      border-bottom-color: var(--primary-hover);
+      color: var(--primary-on);
+      font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-soft);
+    }
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .btn-danger-outline {
+      background: transparent;
+      border-color: color-mix(in srgb, var(--red) 42%, var(--border));
+      color: var(--red);
+    }
+    .btn-danger-outline:hover:not(:disabled) {
+      background: var(--red-soft);
+      border-color: color-mix(in srgb, var(--red) 60%, var(--border));
+    }
+
+    .btn-sm {
+      height: 28px;
+      padding: 0 10px;
+      font-size: 12.5px;
+    }
+
+    /* Fluent 2 Toggle Switch */
+    .switch {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      width: 38px;
+      height: 20px;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .switch input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .switch-track {
+      width: 38px;
+      height: 20px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-subtle);
+      position: relative;
+      transition: background 150ms var(--ease-in-out), border-color 150ms var(--ease-in-out);
+    }
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      left: 3px;
+      top: 3px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--text-soft);
+      transition: transform 160ms var(--ease-in-out), background 150ms ease;
+    }
+    .switch:hover .switch-track {
+      border-color: var(--text-muted);
+    }
+    .switch input:checked + .switch-track {
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+    .switch input:checked + .switch-track::after {
+      transform: translateX(18px);
+      background: var(--primary-on);
+    }
+    .switch input:focus-visible + .switch-track {
+      box-shadow: var(--focus-ring);
+    }
+    .switch--sm {
+      width: 32px;
+      height: 18px;
+    }
+    .switch--sm .switch-track {
+      width: 32px;
+      height: 18px;
+      border-radius: 9px;
+    }
+    .switch--sm .switch-track::after {
+      width: 10px;
+      height: 10px;
+      left: 3px;
+      top: 3px;
+    }
+    .switch--sm input:checked + .switch-track::after {
+      transform: translateX(14px);
+    }
+
+    /* Text / Select / Textarea Inputs */
+    .text-input,
+    .select-input,
+    .textarea-input {
+      width: 100%;
+      border: 1px solid var(--border-strong);
+      border-bottom-color: var(--stroke-bottom);
+      border-radius: var(--radius-xs);
+      background: var(--surface-solid);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 110ms ease, background 110ms ease, box-shadow 110ms ease;
+    }
+    .text-input,
+    .select-input {
+      height: 32px;
+      padding: 0 10px;
+    }
+    .select-input {
+      padding-right: 28px;
+      cursor: pointer;
+      appearance: none;
+      background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
+                        linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+      background-position: calc(100% - 14px) 13px, calc(100% - 10px) 13px;
+      background-size: 4px 4px, 4px 4px;
+      background-repeat: no-repeat;
+    }
+    .textarea-input {
+      padding: 8px 10px;
+      resize: vertical;
+      min-height: 82px;
+      line-height: 1.5;
+      font-family: var(--font-sans);
+    }
+    .text-input:hover,
+    .select-input:hover,
+    .textarea-input:hover {
+      border-color: var(--text-muted);
+    }
+    .text-input:focus,
+    .select-input:focus,
+    .textarea-input:focus {
+      border-color: var(--border-strong);
+      border-bottom: 2px solid var(--primary);
+      box-shadow: var(--focus-ring);
+    }
+    .text-input-num {
+      width: 112px;
+      font-variant-numeric: tabular-nums;
+    }
+    .text-input-mono {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+    }
+
+    /* Non-pill inline status indicator */
+    .inline-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .inline-status .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+    .inline-status.tone-green { color: var(--green); }
+    .inline-status.tone-primary { color: var(--primary); }
+    .inline-status.tone-amber { color: var(--amber); }
+    .inline-status.tone-red { color: var(--red); }
+
+    .dirty-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--primary);
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .spinner {
+      display: inline-block;
+      width: 13px;
+      height: 13px;
+      border: 1.8px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: spin 720ms linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* =========================================================================
+     * 4. Realistic Desktop App Shell (Matches App.vue + desktop.css)
+     * ========================================================================= */
+    .desktop-shell {
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - var(--proto-bar-h));
+      background: var(--bg);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .titlebar {
+      height: var(--titlebar-h);
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: minmax(206px, 1fr) minmax(180px, 390px) minmax(200px, 1fr);
+      align-items: center;
+      padding-left: 8px;
+      user-select: none;
+      z-index: 30;
+    }
+    .tb-left, .tb-right {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      height: 100%;
+      min-width: 0;
+    }
+    .tb-right { justify-content: flex-end; }
+
+    .icon-btn {
+      width: 34px;
+      height: 30px;
+      border-radius: var(--radius-xs);
+      border: none;
+      background: transparent;
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 110ms ease, opacity 110ms ease;
+    }
+    .icon-btn:hover:not(:disabled) { background: var(--surface-hover); }
+    .icon-btn:active:not(:disabled) { background: var(--surface-pressed); }
+    .icon-btn:disabled { opacity: 0.3; cursor: default; }
+
+    .tb-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 6px;
+      min-width: 0;
+    }
+    .app-mark {
+      width: 20px;
+      height: 20px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .app-mark svg { display: block; width: 20px; height: 20px; }
+    .tb-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .tb-search {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      border-bottom-color: var(--stroke-bottom);
+      background: var(--surface);
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .tb-search:hover {
+      background: var(--surface-solid);
+      border-color: var(--border-strong);
+      color: var(--text-soft);
+    }
+    .tb-search span:first-of-type {
+      flex: 1;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .kbd {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    .captions {
+      display: flex;
+      height: 100%;
+      margin-left: 6px;
+    }
+    .cap-btn {
+      width: 46px;
+      height: 100%;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 90ms ease, color 90ms ease;
+    }
+    .cap-btn:hover { background: var(--surface-hover); }
+    .cap-btn.close:hover { background: #c42b1c; color: #ffffff; }
+
+    /* Body Split: Left App Navigation + Layer-1 Canvas */
+    .body-split {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+    }
+
+    .nav {
+      width: var(--sidebar-w);
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 4px 8px 10px;
+      transition: width 220ms var(--ease-in-out);
+      overflow: hidden;
+      user-select: none;
+    }
+    .nav.compact { width: 52px; }
+
+    .nav-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      scrollbar-width: thin;
+    }
+    .nav-sep {
+      height: 1px;
+      background: var(--border);
+      margin: 7px 10px;
+      flex-shrink: 0;
+    }
+    .nav-item {
+      position: relative;
+      height: 36px;
+      padding: 0 10px 0 11px;
+      border-radius: var(--radius-xs);
+      border: none;
+      background: transparent;
+      color: var(--text-soft);
+      font-size: 13.5px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 110ms ease, color 110ms ease;
+    }
+    .nav-item:hover { background: var(--surface-hover); color: var(--text); }
+    .nav-item.active {
+      background: var(--surface-hover);
+      color: var(--text);
+      font-weight: 600;
+    }
+    .nav-item.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 10px;
+      width: 3px;
+      height: 16px;
+      border-radius: 2px;
+      background: var(--primary);
+    }
+    .nav-ico {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+    }
+    .nav-item.active .nav-ico { color: var(--primary); }
+    .nav-lbl {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .nav.compact .nav-lbl { display: none; }
+    .nav-footer {
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    /* Layer-1 Workspace Canvas */
+    .canvas {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      background: var(--canvas-bg);
+      border-top-left-radius: 8px;
+      border-top: 1px solid var(--stroke-hairline);
+      border-left: 1px solid var(--stroke-hairline);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .canvas-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 24px 36px 88px;
+      scroll-behavior: smooth;
+    }
+
+    .settings-shell {
+      max-width: 1020px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .page-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .page-title {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+      color: var(--text);
+    }
+
+    /* =========================================================================
+     * 5. Layout A (Left Category Picker) & Layout B (Flat All + Right TOC)
+     * ========================================================================= */
+    .settings-grid-a {
+      display: grid;
+      grid-template-columns: 188px minmax(0, 1fr);
+      gap: 28px;
+      align-items: start;
+    }
+
+    .settings-cat-nav {
+      position: sticky;
+      top: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      user-select: none;
+    }
+
+    .cat-btn {
+      position: relative;
+      height: 34px;
+      padding: 0 10px 0 12px;
+      border: none;
+      border-radius: var(--radius-xs);
+      background: transparent;
+      color: var(--text-soft);
+      font-size: 13.5px;
+      font-weight: 400;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      transition: background 110ms ease, color 110ms ease;
+    }
+    .cat-btn:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+    .cat-btn.active {
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+    }
+    .cat-btn.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 9px;
+      width: 3px;
+      height: 16px;
+      border-radius: 2px;
+      background: var(--primary);
+    }
+    .cat-btn-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    .cat-btn-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cat-ico {
+      width: 15px;
+      height: 15px;
+      color: var(--text-muted);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .cat-btn.active .cat-ico { color: var(--primary); }
+
+    .cat-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 8px 6px;
+    }
+
+    .settings-pane-a {
+      min-width: 0;
+      max-width: 760px;
+      animation: pane-in 160ms var(--ease-in-out);
+    }
+    @keyframes pane-in {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Layout B: Full flat scroll + quiet right-hand jump TOC */
+    .settings-grid-b {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 168px;
+      gap: 32px;
+      align-items: start;
+    }
+
+    .settings-flat-stack {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    .settings-toc {
+      position: sticky;
+      top: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      border-left: 1px solid var(--border);
+      padding-left: 0;
+      user-select: none;
+    }
+
+    .toc-item {
+      position: relative;
+      border: none;
+      background: transparent;
+      padding: 6px 8px 6px 13px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      transition: color 110ms ease, background 110ms ease;
+    }
+    .toc-item:hover {
+      color: var(--text);
+      background: var(--surface-hover);
+    }
+    .toc-item.active {
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .toc-item.active::before {
+      content: "";
+      position: absolute;
+      left: -1px;
+      top: 5px;
+      bottom: 5px;
+      width: 2px;
+      background: var(--primary);
+    }
+    .toc-sep {
+      height: 1px;
+      background: var(--border);
+      margin: 6px 8px 6px 12px;
+    }
+
+    /* =========================================================================
+     * 6. Flat Settings Section & Rows (ZERO nested cards, ZERO expanders)
+     * ========================================================================= */
+    .setting-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      scroll-margin-top: 12px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 24px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+
+    .flat-group {
+      background: var(--surface);
+      border: 1px solid var(--stroke-hairline);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+
+    .s-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(220px, 310px);
+      gap: 12px 24px;
+      align-items: center;
+      padding: 13px 18px;
+      border-bottom: 1px solid var(--border);
+      min-height: 54px;
+    }
+    .s-row:last-child { border-bottom: none; }
+    .s-row.align-top { align-items: start; padding-top: 15px; padding-bottom: 15px; }
+    .s-row.is-switch { grid-template-columns: minmax(0, 1fr) auto; }
+    .s-row.is-action { grid-template-columns: minmax(0, 1fr) auto; }
+    .s-row.is-kv { grid-template-columns: 124px minmax(0, 1fr) auto; gap: 12px 16px; min-height: 48px; }
+
+    .s-label-col {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .s-label-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .s-label {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text);
+      line-height: 1.35;
+    }
+
+    .s-hint {
+      margin: 0;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+
+    .s-error {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--red);
+    }
+
+    .s-control {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+    .s-control-inline {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+    .s-control-input-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Flat Storage Metrics (No nested boxes) */
+    .cache-metrics {
+      display: flex;
+      align-items: baseline;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .cache-metric {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 7px;
+    }
+    .cache-metric-k {
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+    .cache-metric-v {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Inline confirm strip inside cache row */
+    .inline-confirm {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .inline-confirm-text {
+      font-size: 12.5px;
+      color: var(--red);
+      margin-right: 2px;
+    }
+
+    /* Model recommendation inline meta */
+    .model-meta-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 2px;
+    }
+    .text-link-btn {
+      border: none;
+      background: transparent;
+      padding: 0;
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .text-link-btn:hover { text-decoration: underline; }
+
+    /* =========================================================================
+     * 7. Migration & About Views (Clean, flat, zero nested cards)
+     * ========================================================================= */
+    .progress-track {
+      width: 100%;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--border-strong);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--primary);
+      border-radius: 2px;
+      transition: width 220ms var(--ease-in-out);
+    }
+    .progress-fill.tone-green { background: var(--green); }
+
+    .migration-progress-row {
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: var(--surface-subtle);
+    }
+    .migration-progress-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--text-soft);
+    }
+
+    /* About Header Row */
+    .about-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 18px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .about-brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+    .about-logo {
+      width: 36px;
+      height: 36px;
+      flex-shrink: 0;
+      display: block;
+    }
+    .about-brand-text {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .about-name {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: -0.015em;
+    }
+    .about-version {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+    .about-update-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* Update inline status strip inside About surface (flat, left 3px accent bar) */
+    .update-strip {
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      border-left: 3px solid var(--primary);
+      background: var(--primary-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .update-strip.tone-green {
+      border-left-color: var(--green);
+      background: var(--green-soft);
+    }
+    .update-strip-main {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+      flex: 1;
+    }
+    .update-strip-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .update-strip-sub {
+      font-size: 12px;
+      color: var(--text-soft);
+    }
+    .update-strip-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .kv-label {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .kv-value {
+      font-size: 13px;
+      color: var(--text);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .kv-value.mono {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text-soft);
+    }
+
+    .about-footnote {
+      margin: 12px 2px 0;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+
+    /* =========================================================================
+     * 8. Sticky Bottom Save Bar & Non-Pill Fluent Toast
+     * ========================================================================= */
+    .save-bar-anchor {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 0 36px 18px;
+      pointer-events: none;
+      display: flex;
+      justify-content: center;
+      z-index: 40;
+    }
+    .save-bar {
+      width: min(1020px, 100%);
+      padding: 11px 16px;
+      border-radius: var(--radius-md);
+      background: var(--acrylic);
+      backdrop-filter: blur(24px) saturate(150%);
+      border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--border-strong));
+      box-shadow: var(--shadow-flyout);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      pointer-events: auto;
+      transform: translateY(18px);
+      opacity: 0;
+      visibility: hidden;
+      transition: transform 200ms var(--ease-in-out), opacity 180ms ease, visibility 180ms ease;
+    }
+    .save-bar.visible {
+      transform: translateY(0);
+      opacity: 1;
+      visibility: visible;
+    }
+    .save-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      color: var(--text-soft);
+    }
+    .save-bar-left strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+    .save-bar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Toast container (bottom-right, crisp 8px radius, 3px left accent, ZERO pills) */
+    .toast-host {
+      position: fixed;
+      right: 22px;
+      bottom: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 90;
+      pointer-events: none;
+    }
+    .toast {
+      min-width: 210px;
+      max-width: 360px;
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      background: var(--surface-solid);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--primary);
+      box-shadow: var(--shadow-flyout);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.4;
+      pointer-events: auto;
+      animation: toast-in 190ms var(--ease-in-out);
+    }
+    .toast.tone-success { border-left-color: var(--green); }
+    .toast.tone-warning { border-left-color: var(--amber); }
+    .toast.tone-error { border-left-color: var(--red); }
+    @keyframes toast-in {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (max-width: 980px) {
+      .canvas-scroll { padding: 20px 22px 84px; }
+      .settings-grid-a { grid-template-columns: 164px minmax(0, 1fr); gap: 20px; }
+      .settings-grid-b { grid-template-columns: minmax(0, 1fr); }
+      .settings-toc { display: none; }
+      .s-row { grid-template-columns: 1fr; gap: 8px; }
+      .s-row.is-switch, .s-row.is-action { grid-template-columns: minmax(0, 1fr) auto; }
+      .s-row.is-kv { grid-template-columns: 100px minmax(0, 1fr) auto; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- =======================================================================
+       TOP PROTOTYPE CONTROL STRIP
+       ======================================================================= -->
+  <div class="proto-strip" role="region" aria-label="原型对比控制条">
+    <div class="proto-group">
+      <span class="proto-mark">设置原型</span>
+      <div class="segmented segmented--compact" role="tablist" aria-label="设置布局对比">
+        <button type="button" class="segmented-item active" id="btn-layout-a" data-layout="a">
+          方案 A：左侧分类直选（推荐）
+        </button>
+        <button type="button" class="segmented-item" id="btn-layout-b" data-layout="b">
+          方案 B：全量平铺 + 右侧目录
+        </button>
+      </div>
+    </div>
+
+    <div class="proto-group">
+      <div class="segmented segmented--compact" role="group" aria-label="主题切换">
+        <button type="button" class="segmented-item active" id="proto-theme-light" data-proto-theme="light">浅色</button>
+        <button type="button" class="segmented-item" id="proto-theme-dark" data-proto-theme="dark">深色</button>
+      </div>
+
+      <span class="proto-divider"></span>
+
+      <label class="proto-switch-wrap">
+        <span>开发者诊断</span>
+        <span class="switch switch--sm">
+          <input type="checkbox" id="proto-diag-toggle" />
+          <span class="switch-track"></span>
+        </span>
+      </label>
+
+      <span class="proto-divider"></span>
+
+      <span class="proto-label">更新状态</span>
+      <select class="proto-select" id="proto-update-state" aria-label="模拟更新状态">
+        <option value="latest">已是最新</option>
+        <option value="available">发现新版本 v0.3.1</option>
+        <option value="downloading">下载中 64%</option>
+        <option value="ready">就绪待重启</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       REALISTIC DESKTOP APP SHELL
+       ======================================================================= -->
+  <div class="desktop-shell">
+    <!-- Titlebar -->
+    <header class="titlebar">
+      <div class="tb-left">
+        <button type="button" class="icon-btn" id="btn-back" title="返回" disabled>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="btn-nav-toggle" title="折叠导航栏">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
+        </button>
+        <div class="tb-brand">
+          <div class="app-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 128 128" fill="none" shape-rendering="geometricPrecision">
+              <rect x="4" y="4" width="120" height="120" rx="24" fill="#375BD2" />
+              <rect x="33" y="33" width="63" height="10" fill="#FFFFFF" />
+              <rect x="33" y="60" width="52" height="10" fill="#FFFFFF" />
+              <rect x="33" y="87" width="39" height="10" fill="#FFFFFF" />
+            </svg>
+          </div>
+          <span class="tb-title">FuckClassroom</span>
+        </div>
+      </div>
+
+      <button type="button" class="tb-search" id="btn-search">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.8"/><path d="M10.8 10.8L14 14" stroke-linecap="round"/></svg>
+        <span>搜索课程、笔记或功能</span>
+        <span class="kbd">Ctrl K</span>
+      </button>
+
+      <div class="tb-right">
+        <button type="button" class="icon-btn" id="btn-titlebar-theme" title="切换深浅主题" aria-label="切换深浅主题"></button>
+        <button type="button" class="icon-btn" id="btn-more" title="更多">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.15"/><circle cx="8" cy="8" r="1.15"/><circle cx="12.5" cy="8" r="1.15"/></svg>
+        </button>
+        <div class="captions">
+          <button type="button" class="cap-btn" title="最小化" data-cap="最小化">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.1"/></svg>
+          </button>
+          <button type="button" class="cap-btn" title="最大化" data-cap="最大化">
+            <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+          </button>
+          <button type="button" class="cap-btn close" title="关闭" data-cap="关闭">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.8 1.8l6.4 6.4M8.2 1.8l-6.4 6.4" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Body Split -->
+    <div class="body-split">
+      <!-- App Sidebar -->
+      <aside class="nav" id="app-nav">
+        <nav class="nav-scroll">
+          <button type="button" class="nav-item" data-nav-mock="总览">
+            <span class="nav-ico"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"><path d="M2.5 7.2L8 2.5l5.5 4.7V13.5h-3.8V9.8H6.3v3.7H2.5V7.2z"/></svg></span>
+            <span class="nav-lbl">总览</span>
+          </button>
+          <button type="button" class="nav-item" data-nav-mock="课程录播">
+            <span class="nav-ico"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><rect x="2" y="3" width="12" height="8.5" rx="1.5"/><path d="M6.8 5.6l3 1.7-3 1.7V5.6z" fill="currentColor" stroke="none"/><path d="M5.5 13.5h5" stroke-linecap="round"/></svg></span>
+            <span class="nav-lbl">课程录播</span>
+          </button>
+          <button type="button" class="nav-item" data-nav-mock="课次文字提取">
+            <span class="nav-ico"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M4 2.5h5.5L12.5 5.5v8H4v-11z"/><path d="M6 8h4M6 10.5h3"/></svg></span>
+            <span class="nav-lbl">课次文字提取</span>
+          </button>
+          <button type="button" class="nav-item" data-nav-mock="AI 课程总结">
+            <span class="nav-ico"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"><path d="M8 2.2l1.4 4.1 4.1 1.7-4.1 1.4L8 13.8l-1.4-4.4-4.1-1.4 4.1-1.7L8 2.2z"/></svg></span>
+            <span class="nav-lbl">AI 课程总结</span>
+          </button>
+          <button type="button" class="nav-item" data-nav-mock="本科选课">
+            <span class="nav-ico"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="2.2" y="3" width="11.6" height="10.5" rx="1.5"/><path d="M2.2 6.5h11.6M5.5 9.8l1.6 1.5 3.3-3.2"/></svg></span>
+            <span class="nav-lbl">本科选课</span>
+          </button>
+          <button type="button" class="nav-item" data-nav-mock="实验选课">
+            <span class="nav-ico"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h4M7 2.5v3.8L3.4 12.2a1 1 0 0 0 .9 1.5h7.4a1 1 0 0 0 .9-1.5L9 6.3V2.5"/></svg></span>
+            <span class="nav-lbl">实验选课</span>
+          </button>
+
+          <div class="nav-sep"></div>
+
+          <button type="button" class="nav-item" data-nav-mock="插件">
+            <span class="nav-ico"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><rect x="2.5" y="2.5" width="4.8" height="4.8" rx="1.1"/><rect x="8.7" y="2.5" width="4.8" height="4.8" rx="1.1"/><rect x="2.5" y="8.7" width="4.8" height="4.8" rx="1.1"/><rect x="8.7" y="8.7" width="4.8" height="4.8" rx="1.1"/></svg></span>
+            <span class="nav-lbl">插件</span>
+          </button>
+          <button type="button" class="nav-item" data-nav-mock="任务">
+            <span class="nav-ico"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M2.5 4.5h11M2.5 8h7.5M2.5 11.5h5"/><circle cx="12.2" cy="11.2" r="2.1"/></svg></span>
+            <span class="nav-lbl">任务</span>
+          </button>
+          <button type="button" class="nav-item" data-nav-mock="账户">
+            <span class="nav-ico"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><circle cx="8" cy="5.5" r="2.6"/><path d="M3.2 13.5c.8-2.3 2.5-3.4 4.8-3.4s4 1.1 4.8 3.4" stroke-linecap="round"/></svg></span>
+            <span class="nav-lbl">账户</span>
+          </button>
+        </nav>
+
+        <div class="nav-footer">
+          <button type="button" class="nav-item active" id="nav-settings">
+            <span class="nav-ico"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1" stroke-linecap="round"/></svg></span>
+            <span class="nav-lbl">设置</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Layer-1 Workspace Canvas -->
+      <main class="canvas">
+        <div class="canvas-scroll" id="canvas-scroll">
+          <div class="settings-shell">
+            <div class="page-head">
+              <h1 class="page-title">设置</h1>
+            </div>
+            <div id="settings-mount"></div>
+          </div>
+        </div>
+
+        <!-- Sticky Unsaved Changes Bar -->
+        <div class="save-bar-anchor">
+          <div class="save-bar" id="save-bar" role="region" aria-label="未保存设置操作栏">
+            <div class="save-bar-left">
+              <span class="dirty-dot"></span>
+              <span>共有 <strong id="dirty-count">0</strong> 项未保存更改</span>
+            </div>
+            <div class="save-bar-actions">
+              <button type="button" class="btn btn-sm" id="btn-discard">放弃更改</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-save">保存设置</button>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Toast Host -->
+  <div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* =====================================================================
+       * State & Real Settings Model
+       * ===================================================================== */
+      const CATEGORIES = [
+        { id: 'appearance',       label: '外观与常规',   group: 'main', icon: 'palette' },
+        { id: 'storage',          label: '存储与缓存',   group: 'main', icon: 'storage' },
+        { id: 'classroom',        label: '课程录播',     group: 'main', icon: 'classroom' },
+        { id: 'processing',       label: '课次文字提取', group: 'main', icon: 'processing' },
+        { id: 'transcription',    label: '语音转写',     group: 'main', icon: 'mic' },
+        { id: 'ocr',              label: '课件文字识别', group: 'main', icon: 'ocr' },
+        { id: 'ai',               label: 'AI 服务',      group: 'main', icon: 'spark' },
+        { id: 'course_selection', label: '本科选课',     group: 'main', icon: 'select' },
+        { id: 'migration',        label: '数据导入',     group: 'meta', icon: 'import' },
+        { id: 'about',            label: '关于',         group: 'meta', icon: 'info' },
+      ];
+
+      const FIELD_TO_CATEGORY = {
+        default_term_id: 'classroom',
+        batch_audio_prefetch_count: 'processing',
+        auto_summarize_after_extract: 'processing',
+        auto_open_outputs_after_extract: 'processing',
+        asr_model: 'transcription',
+        asr_device: 'transcription',
+        asr_compute_type: 'transcription',
+        asr_max_concurrent_tasks: 'transcription',
+        audio_prefetch_queue_size: 'transcription',
+        asr_simplified_chinese: 'transcription',
+        ocr_engine: 'ocr',
+        ocr_max_concurrent_tasks: 'ocr',
+        ocr_workers: 'ocr',
+        ocr_onnx_threads: 'ocr',
+        ocr_max_side: 'ocr',
+        ocr_cache_enabled: 'ocr',
+        ai_base_url: 'ai',
+        ai_model: 'ai',
+        ai_api_key: 'ai',
+        auto_selection_retry_seconds: 'course_selection',
+        auto_selection_capacity_retry_seconds: 'course_selection',
+        catalog_lesson_name_targets: 'course_selection',
+        hy2_enabled: 'course_selection',
+      };
+
+      const NUMBER_BOUNDS = {
+        batch_audio_prefetch_count: { min: 0, max: 8 },
+        asr_max_concurrent_tasks: { min: 1, max: 8 },
+        audio_prefetch_queue_size: { min: 1, max: 8 },
+        ocr_max_concurrent_tasks: { min: 1, max: 4 },
+        ocr_workers: { min: 1, max: 16 },
+        ocr_onnx_threads: { min: 1, max: 16 },
+        ocr_max_side: { min: 512, max: 4096 },
+        auto_selection_retry_seconds: { min: 5, max: 3600 },
+        auto_selection_capacity_retry_seconds: { min: 15, max: 3600 },
+      };
+
+      const ASR_MODELS = [
+        { value: 'large-v3', label: 'large-v3', recommended: true, installed: true },
+        { value: 'turbo',    label: 'turbo',    recommended: false, installed: true },
+        { value: 'medium',   label: 'medium',   recommended: false, installed: false },
+        { value: 'small',    label: 'small',    recommended: false, installed: true },
+      ];
+
+      const COMPUTE_TYPES = {
+        cuda: ['float16', 'int8_float16', 'int8'],
+        cpu: ['int8', 'float32'],
+      };
+
+      const state = {
+        layout: 'a', // 'a' | 'b'
+        activeCategory: 'appearance',
+        themeMode: 'light', // 'system' | 'light' | 'dark'
+        resolvedTheme: 'light', // 'light' | 'dark'
+        minimizeToTray: true,
+        diagnostics: false,
+
+        // Cache mock state
+        cacheFiles: 148,
+        cacheBytes: 405168128, // ~386.4 MB
+        confirmingClearCache: false,
+
+        // Secrets UI state
+        hasAiApiKey: true,
+        revealApiKey: false,
+
+        // Migration mock state
+        migrationPath: 'C:\\Users\\MR\\AppData\\Local\\FuckClassroom-v0.2\\data',
+        migrationKeepConfig: true,
+        migrationStatus: 'idle', // 'idle' | 'running' | 'done'
+        migrationProgress: 0,
+
+        // Update mock state
+        updateState: 'latest', // 'latest' | 'checking' | 'available' | 'downloading' | 'ready'
+        downloadPct: 64,
+        lastCheckedLabel: '',
+        updateTimer: null,
+
+        // Validation errors
+        errors: {},
+
+        // Saved & Draft schema values
+        saved: {
+          default_term_id: '',
+          batch_audio_prefetch_count: 2,
+          auto_summarize_after_extract: false,
+          auto_open_outputs_after_extract: true,
+          asr_model: 'large-v3',
+          asr_device: 'auto',
+          asr_compute_type: 'float16',
+          asr_max_concurrent_tasks: 2,
+          audio_prefetch_queue_size: 4,
+          asr_simplified_chinese: true,
+          ocr_engine: 'auto',
+          ocr_max_concurrent_tasks: 2,
+          ocr_workers: 4,
+          ocr_onnx_threads: 4,
+          ocr_max_side: 2048,
+          ocr_cache_enabled: true,
+          ai_base_url: 'https://api.openai.com/v1',
+          ai_model: 'gpt-4o-mini',
+          ai_api_key: '',
+          auto_selection_retry_seconds: 15,
+          auto_selection_capacity_retry_seconds: 30,
+          catalog_lesson_name_targets: '大学物理(1)-03班\n计算机网络-01班',
+          hy2_enabled: false,
+        },
+        draft: null,
+      };
+      state.draft = Object.assign({}, state.saved);
+
+      /* =====================================================================
+       * Helpers
+       * ===================================================================== */
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function formatBytes(bytes) {
+        if (!bytes || bytes <= 0) return '0 B';
+        const units = ['B', 'KB', 'MB', 'GB'];
+        let v = bytes;
+        let i = 0;
+        while (v >= 1024 && i < units.length - 1) {
+          v /= 1024;
+          i++;
+        }
+        return (i === 0 ? Math.round(v) : v.toFixed(1)) + ' ' + units[i];
+      }
+
+      function countLines(str) {
+        return String(str || '')
+          .split(/\r?\n/)
+          .map(function (s) { return s.trim(); })
+          .filter(Boolean).length;
+      }
+
+      function isFieldDirty(name) {
+        if (name === 'ai_api_key') {
+          return String(state.draft.ai_api_key || '').trim().length > 0;
+        }
+        return String(state.draft[name]) !== String(state.saved[name]);
+      }
+
+      function getDirtyFields() {
+        return Object.keys(FIELD_TO_CATEGORY).filter(isFieldDirty);
+      }
+
+      function isCategoryDirty(catId) {
+        return Object.keys(FIELD_TO_CATEGORY).some(function (name) {
+          return FIELD_TO_CATEGORY[name] === catId && isFieldDirty(name);
+        });
+      }
+
+      function showToast(message, tone) {
+        const host = document.getElementById('toast-host');
+        const el = document.createElement('div');
+        el.className = 'toast' + (tone ? ' tone-' + tone : '');
+        el.textContent = message;
+        host.appendChild(el);
+        setTimeout(function () {
+          el.style.opacity = '0';
+          el.style.transform = 'translateY(6px)';
+          el.style.transition = 'opacity 160ms ease, transform 160ms ease';
+          setTimeout(function () { el.remove(); }, 180);
+        }, 2600);
+      }
+
+      function catIconSvg(name) {
+        const icons = {
+          palette: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11" stroke-linecap="round"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11" fill="currentColor" fill-opacity="0.16" stroke="none"/></svg>',
+          storage: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><ellipse cx="8" cy="4.2" rx="5" ry="2"/><path d="M3 4.2v7.6c0 1.1 2.24 2 5 2s5-.9 5-2V4.2"/><path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg>',
+          classroom: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><rect x="2" y="3" width="12" height="8.5" rx="1.5"/><path d="M6.8 5.6l3 1.7-3 1.7V5.6z" fill="currentColor" stroke="none"/><path d="M5.5 13.5h5" stroke-linecap="round"/></svg>',
+          processing: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M4 2.5h5.5L12.5 5.5v8H4v-11z"/><path d="M6 8h4M6 10.5h3"/></svg>',
+          mic: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="6" y="2.2" width="4" height="6.8" rx="2"/><path d="M3.8 7.5a4.2 4.2 0 0 0 8.4 0M8 11.7v2.1M5.8 13.8h4.4"/></svg>',
+          ocr: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M2.5 5.2V3.5a1 1 0 0 1 1-1h1.7M10.8 2.5h1.7a1 1 0 0 1 1 1v1.7M13.5 10.8v1.7a1 1 0 0 1-1 1h-1.7M5.2 13.5H3.5a1 1 0 0 1-1-1v-1.7"/><path d="M5 8h6"/></svg>',
+          spark: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"><path d="M8 2.2l1.4 4.1 4.1 1.7-4.1 1.4L8 13.8l-1.4-4.4-4.1-1.4 4.1-1.7L8 2.2z"/></svg>',
+          select: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="2.2" y="3" width="11.6" height="10.5" rx="1.5"/><path d="M2.2 6.5h11.6M5.5 9.8l1.6 1.5 3.3-3.2"/></svg>',
+          import: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5m0 0l-2.8-2.8M8 10l2.8-2.8"/><path d="M2.8 11.2v1.3a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.3"/></svg>',
+          info: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><circle cx="8" cy="8" r="5.8"/><path d="M8 7.2v3.6"/><circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none"/></svg>',
+        };
+        return icons[name] || '';
+      }
+
+      /* =====================================================================
+       * Theme Sync
+       * ===================================================================== */
+      function applyTheme(mode, silent) {
+        state.themeMode = mode;
+        if (mode === 'system') {
+          const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          state.resolvedTheme = prefersDark ? 'dark' : 'light';
+        } else {
+          state.resolvedTheme = mode;
+        }
+        document.documentElement.setAttribute('data-theme', state.resolvedTheme);
+
+        // Sync prototype strip buttons
+        document.getElementById('proto-theme-light').classList.toggle('active', state.resolvedTheme === 'light');
+        document.getElementById('proto-theme-dark').classList.toggle('active', state.resolvedTheme === 'dark');
+
+        // Sync titlebar sun/moon icon
+        const tbThemeBtn = document.getElementById('btn-titlebar-theme');
+        if (state.resolvedTheme === 'dark') {
+          tbThemeBtn.title = '切换为浅色主题';
+          tbThemeBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3" /><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06" /></svg>';
+        } else {
+          tbThemeBtn.title = '切换为深色主题';
+          tbThemeBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.6A5.2 5.2 0 1 1 6.4 2.8a4.2 4.2 0 0 0 6.8 6.8Z" /></svg>';
+        }
+
+        // Sync appearance segmented control if mounted
+        document.querySelectorAll('[data-theme-mode]').forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-theme-mode') === state.themeMode);
+        });
+
+        if (!silent) {
+          const labels = { system: '跟随系统', light: '浅色主题', dark: '深色主题' };
+          showToast('已切换为' + labels[mode]);
+        }
+      }
+
+      /* =====================================================================
+       * Section Renderers (Flat, Zero Expanders, Zero Nested Cards)
+       * ===================================================================== */
+      function renderDirtyDot(fieldName) {
+        return isFieldDirty(fieldName) ? '<span class="dirty-dot" title="未保存更改"></span>' : '';
+      }
+
+      function renderSection(id) {
+        switch (id) {
+          case 'appearance': return renderAppearance();
+          case 'storage': return renderStorage();
+          case 'classroom': return renderClassroom();
+          case 'processing': return renderProcessing();
+          case 'transcription': return renderTranscription();
+          case 'ocr': return renderOcr();
+          case 'ai': return renderAi();
+          case 'course_selection': return renderCourseSelection();
+          case 'migration': return renderMigration();
+          case 'about': return renderAbout();
+          default: return '';
+        }
+      }
+
+      function renderAppearance() {
+        return `
+          <section class="setting-section" id="sec-appearance" data-sec="appearance">
+            <div class="section-head"><h2 class="section-title">外观与常规</h2></div>
+            <div class="flat-group">
+              <div class="s-row is-action">
+                <div class="s-label-col">
+                  <span class="s-label">界面主题</span>
+                </div>
+                <div class="segmented" role="group" aria-label="界面主题">
+                  <button type="button" class="segmented-item ${state.themeMode === 'system' ? 'active' : ''}" data-theme-mode="system">跟随系统</button>
+                  <button type="button" class="segmented-item ${state.themeMode === 'light' ? 'active' : ''}" data-theme-mode="light">浅色</button>
+                  <button type="button" class="segmented-item ${state.themeMode === 'dark' ? 'active' : ''}" data-theme-mode="dark">深色</button>
+                </div>
+              </div>
+              <div class="s-row is-switch">
+                <div class="s-label-col">
+                  <label class="s-label" for="pref-tray">关闭窗口时留在后台</label>
+                  <p class="s-hint">最小化到系统托盘，保持后台任务继续运行</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="pref-tray" data-immediate="minimizeToTray" ${state.minimizeToTray ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderStorage() {
+        const clearControl = state.confirmingClearCache
+          ? `<div class="inline-confirm">
+               <span class="inline-confirm-text">确认清除？</span>
+               <button type="button" class="btn btn-sm btn-danger-outline" data-action="confirm-clear-cache">确认</button>
+               <button type="button" class="btn btn-sm btn-ghost" data-action="cancel-clear-cache">取消</button>
+             </div>`
+          : `<button type="button" class="btn btn-sm btn-danger-outline" data-action="ask-clear-cache" ${state.cacheBytes === 0 ? 'disabled' : ''}>清除缓存</button>`;
+
+        const diagRows = state.diagnostics
+          ? `<div class="s-row is-kv">
+               <span class="kv-label">配置路径</span>
+               <span class="kv-value mono">%LOCALAPPDATA%\\FuckClassroom\\data\\settings.json</span>
+               <button type="button" class="btn btn-sm btn-ghost" data-action="copy-text" data-copy="%LOCALAPPDATA%\\FuckClassroom\\data\\settings.json">复制</button>
+             </div>`
+          : '';
+
+        return `
+          <section class="setting-section" id="sec-storage" data-sec="storage">
+            <div class="section-head"><h2 class="section-title">存储与缓存</h2></div>
+            <div class="flat-group">
+              <div class="s-row is-action">
+                <div class="s-label-col">
+                  <span class="s-label">本地缓存占用</span>
+                  <div class="cache-metrics" style="margin-top:4px;">
+                    <span class="cache-metric"><span class="cache-metric-k">文件</span><span class="cache-metric-v">${state.cacheFiles.toLocaleString()} 个</span></span>
+                    <span class="cache-metric"><span class="cache-metric-k">大小</span><span class="cache-metric-v">${formatBytes(state.cacheBytes)}</span></span>
+                  </div>
+                </div>
+                <div class="s-control-inline">
+                  <button type="button" class="btn btn-sm" data-action="open-dir" data-dir="data">打开数据目录</button>
+                  ${clearControl}
+                </div>
+              </div>
+              <div class="s-row is-switch">
+                <div class="s-label-col">
+                  <label class="s-label" for="pref-diag">开发者诊断入口</label>
+                  <p class="s-hint">在关于与存储中显示接口版本及运行环境信息</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="pref-diag" data-immediate="diagnostics" ${state.diagnostics ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              ${diagRows}
+            </div>
+          </section>
+        `;
+      }
+
+      function renderClassroom() {
+        const val = state.draft.default_term_id;
+        return `
+          <section class="setting-section" id="sec-classroom" data-sec="classroom">
+            <div class="section-head"><h2 class="section-title">课程录播</h2></div>
+            <div class="flat-group">
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-default_term_id">默认学期</label>
+                    ${renderDirtyDot('default_term_id')}
+                  </div>
+                </div>
+                <div class="s-control">
+                  <select class="select-input" id="f-default_term_id" data-field="default_term_id">
+                    <option value="" ${val === '' ? 'selected' : ''}>当前学期</option>
+                    <option value="__all__" ${val === '__all__' ? 'selected' : ''}>全部学期</option>
+                    <option value="2026-1" ${val === '2026-1' ? 'selected' : ''}>2026-2027 第 1 学期</option>
+                    <option value="2025-2" ${val === '2025-2' ? 'selected' : ''}>2025-2026 第 2 学期</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderProcessing() {
+        const err = state.errors.batch_audio_prefetch_count || '';
+        return `
+          <section class="setting-section" id="sec-processing" data-sec="processing">
+            <div class="section-head"><h2 class="section-title">课次文字提取</h2></div>
+            <div class="flat-group">
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-batch_audio_prefetch_count">录播预下载缓冲</label>
+                    ${renderDirtyDot('batch_audio_prefetch_count')}
+                  </div>
+                  <p class="s-hint">范围 0–8，0 表示不提前下载</p>
+                </div>
+                <div class="s-control">
+                  <input type="number" class="text-input text-input-num" id="f-batch_audio_prefetch_count"
+                    data-field="batch_audio_prefetch_count" data-type="number" min="0" max="8"
+                    value="${escapeHtml(state.draft.batch_audio_prefetch_count)}" />
+                  ${err ? `<p class="s-error">${escapeHtml(err)}</p>` : ''}
+                </div>
+              </div>
+              <div class="s-row is-switch">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-auto_summarize_after_extract">提取完成后自动生成 AI 总结</label>
+                    ${renderDirtyDot('auto_summarize_after_extract')}
+                  </div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="f-auto_summarize_after_extract" data-field="auto_summarize_after_extract" data-type="boolean"
+                    ${state.draft.auto_summarize_after_extract ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="s-row is-switch">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-auto_open_outputs_after_extract">提取完成后自动打开结果页</label>
+                    ${renderDirtyDot('auto_open_outputs_after_extract')}
+                  </div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="f-auto_open_outputs_after_extract" data-field="auto_open_outputs_after_extract" data-type="boolean"
+                    ${state.draft.auto_open_outputs_after_extract ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderTranscription() {
+        const curModel = ASR_MODELS.find(function (m) { return m.value === state.draft.asr_model; }) || ASR_MODELS[0];
+        const useCuda = state.draft.asr_device === 'cuda' || state.draft.asr_device === 'auto';
+        const precisionList = COMPUTE_TYPES[useCuda ? 'cuda' : 'cpu'];
+        const curPrecision = precisionList.includes(state.draft.asr_compute_type) ? state.draft.asr_compute_type : precisionList[0];
+
+        const modelOptions = ASR_MODELS.map(function (m) {
+          const suffix = m.recommended ? '（推荐）' : '';
+          return `<option value="${m.value}" ${state.draft.asr_model === m.value ? 'selected' : ''}>${m.label}${suffix}</option>`;
+        }).join('');
+
+        const modelStatusHtml = curModel.recommended
+          ? `<span class="inline-status tone-primary"><span class="status-dot"></span>推荐 · ${curModel.installed ? '已安装' : '未安装'}</span>`
+          : `<span class="inline-status ${curModel.installed ? 'tone-green' : ''}"><span class="status-dot"></span>${curModel.installed ? '已安装' : '未安装'}</span>`;
+
+        const precOptions = precisionList.map(function (p) {
+          return `<option value="${p}" ${curPrecision === p ? 'selected' : ''}>${p}</option>`;
+        }).join('');
+
+        return `
+          <section class="setting-section" id="sec-transcription" data-sec="transcription">
+            <div class="section-head"><h2 class="section-title">语音转写</h2></div>
+            <div class="flat-group">
+              <div class="s-row align-top">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-asr_model">转写模型</label>
+                    ${renderDirtyDot('asr_model')}
+                  </div>
+                </div>
+                <div class="s-control">
+                  <select class="select-input" id="f-asr_model" data-field="asr_model">
+                    ${modelOptions}
+                  </select>
+                  <div class="model-meta-line">
+                    ${modelStatusHtml}
+                    <button type="button" class="text-link-btn" data-action="mock-nav" data-target="模型管理">管理模型</button>
+                  </div>
+                </div>
+              </div>
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-asr_device">运行设备</label>
+                    ${renderDirtyDot('asr_device')}
+                  </div>
+                </div>
+                <div class="s-control">
+                  <select class="select-input" id="f-asr_device" data-field="asr_device">
+                    <option value="auto" ${state.draft.asr_device === 'auto' ? 'selected' : ''}>auto（优先 CUDA）</option>
+                    <option value="cuda" ${state.draft.asr_device === 'cuda' ? 'selected' : ''}>cuda</option>
+                    <option value="cpu" ${state.draft.asr_device === 'cpu' ? 'selected' : ''}>cpu</option>
+                  </select>
+                </div>
+              </div>
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-asr_compute_type">计算精度</label>
+                    ${renderDirtyDot('asr_compute_type')}
+                  </div>
+                </div>
+                <div class="s-control">
+                  <select class="select-input" id="f-asr_compute_type" data-field="asr_compute_type">
+                    ${precOptions}
+                  </select>
+                </div>
+              </div>
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-asr_max_concurrent_tasks">最大并发转写课次</label>
+                    ${renderDirtyDot('asr_max_concurrent_tasks')}
+                  </div>
+                  <p class="s-hint">范围 1–8</p>
+                </div>
+                <div class="s-control">
+                  <input type="number" class="text-input text-input-num" id="f-asr_max_concurrent_tasks"
+                    data-field="asr_max_concurrent_tasks" data-type="number" min="1" max="8"
+                    value="${escapeHtml(state.draft.asr_max_concurrent_tasks)}" />
+                  ${state.errors.asr_max_concurrent_tasks ? `<p class="s-error">${escapeHtml(state.errors.asr_max_concurrent_tasks)}</p>` : ''}
+                </div>
+              </div>
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-audio_prefetch_queue_size">单课分段解码预取队列</label>
+                    ${renderDirtyDot('audio_prefetch_queue_size')}
+                  </div>
+                  <p class="s-hint">范围 1–8</p>
+                </div>
+                <div class="s-control">
+                  <input type="number" class="text-input text-input-num" id="f-audio_prefetch_queue_size"
+                    data-field="audio_prefetch_queue_size" data-type="number" min="1" max="8"
+                    value="${escapeHtml(state.draft.audio_prefetch_queue_size)}" />
+                  ${state.errors.audio_prefetch_queue_size ? `<p class="s-error">${escapeHtml(state.errors.audio_prefetch_queue_size)}</p>` : ''}
+                </div>
+              </div>
+              <div class="s-row is-switch">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-asr_simplified_chinese">中文转写自动转换为简体</label>
+                    ${renderDirtyDot('asr_simplified_chinese')}
+                  </div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="f-asr_simplified_chinese" data-field="asr_simplified_chinese" data-type="boolean"
+                    ${state.draft.asr_simplified_chinese ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderOcr() {
+        return `
+          <section class="setting-section" id="sec-ocr" data-sec="ocr">
+            <div class="section-head"><h2 class="section-title">课件文字识别</h2></div>
+            <div class="flat-group">
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-ocr_engine">OCR 引擎</label>
+                    ${renderDirtyDot('ocr_engine')}
+                  </div>
+                </div>
+                <div class="s-control">
+                  <select class="select-input" id="f-ocr_engine" data-field="ocr_engine">
+                    <option value="auto" ${state.draft.ocr_engine === 'auto' ? 'selected' : ''}>auto</option>
+                    <option value="rapidocr" ${state.draft.ocr_engine === 'rapidocr' ? 'selected' : ''}>rapidocr</option>
+                    <option value="tesseract" ${state.draft.ocr_engine === 'tesseract' ? 'selected' : ''}>tesseract</option>
+                    <option value="ai" ${state.draft.ocr_engine === 'ai' ? 'selected' : ''}>ai</option>
+                  </select>
+                </div>
+              </div>
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-ocr_max_concurrent_tasks">同时 OCR 课次数</label>
+                    ${renderDirtyDot('ocr_max_concurrent_tasks')}
+                  </div>
+                  <p class="s-hint">范围 1–4</p>
+                </div>
+                <div class="s-control">
+                  <input type="number" class="text-input text-input-num" id="f-ocr_max_concurrent_tasks"
+                    data-field="ocr_max_concurrent_tasks" data-type="number" min="1" max="4"
+                    value="${escapeHtml(state.draft.ocr_max_concurrent_tasks)}" />
+                  ${state.errors.ocr_max_concurrent_tasks ? `<p class="s-error">${escapeHtml(state.errors.ocr_max_concurrent_tasks)}</p>` : ''}
+                </div>
+              </div>
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-ocr_workers">图片推理并发</label>
+                    ${renderDirtyDot('ocr_workers')}
+                  </div>
+                  <p class="s-hint">范围 1–16</p>
+                </div>
+                <div class="s-control">
+                  <input type="number" class="text-input text-input-num" id="f-ocr_workers"
+                    data-field="ocr_workers" data-type="number" min="1" max="16"
+                    value="${escapeHtml(state.draft.ocr_workers)}" />
+                  ${state.errors.ocr_workers ? `<p class="s-error">${escapeHtml(state.errors.ocr_workers)}</p>` : ''}
+                </div>
+              </div>
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-ocr_onnx_threads">ONNX 线程数</label>
+                    ${renderDirtyDot('ocr_onnx_threads')}
+                  </div>
+                  <p class="s-hint">范围 1–16</p>
+                </div>
+                <div class="s-control">
+                  <input type="number" class="text-input text-input-num" id="f-ocr_onnx_threads"
+                    data-field="ocr_onnx_threads" data-type="number" min="1" max="16"
+                    value="${escapeHtml(state.draft.ocr_onnx_threads)}" />
+                  ${state.errors.ocr_onnx_threads ? `<p class="s-error">${escapeHtml(state.errors.ocr_onnx_threads)}</p>` : ''}
+                </div>
+              </div>
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-ocr_max_side">最大边长</label>
+                    ${renderDirtyDot('ocr_max_side')}
+                  </div>
+                  <p class="s-hint">范围 512–4096 像素</p>
+                </div>
+                <div class="s-control">
+                  <input type="number" class="text-input text-input-num" id="f-ocr_max_side"
+                    data-field="ocr_max_side" data-type="number" min="512" max="4096"
+                    value="${escapeHtml(state.draft.ocr_max_side)}" />
+                  ${state.errors.ocr_max_side ? `<p class="s-error">${escapeHtml(state.errors.ocr_max_side)}</p>` : ''}
+                </div>
+              </div>
+              <div class="s-row is-switch">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-ocr_cache_enabled">启用 OCR 缓存</label>
+                    ${renderDirtyDot('ocr_cache_enabled')}
+                  </div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="f-ocr_cache_enabled" data-field="ocr_cache_enabled" data-type="boolean"
+                    ${state.draft.ocr_cache_enabled ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderAi() {
+        const keyStatus = state.hasAiApiKey
+          ? '<span class="inline-status tone-green"><span class="status-dot"></span>已配置</span>'
+          : '<span class="inline-status"><span class="status-dot"></span>未配置</span>';
+
+        return `
+          <section class="setting-section" id="sec-ai" data-sec="ai">
+            <div class="section-head"><h2 class="section-title">AI 服务</h2></div>
+            <div class="flat-group">
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-ai_base_url">接口地址</label>
+                    ${renderDirtyDot('ai_base_url')}
+                  </div>
+                </div>
+                <div class="s-control">
+                  <input type="text" class="text-input text-input-mono" id="f-ai_base_url" data-field="ai_base_url"
+                    value="${escapeHtml(state.draft.ai_base_url)}" placeholder="https://api.openai.com/v1" />
+                </div>
+              </div>
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-ai_model">模型名称</label>
+                    ${renderDirtyDot('ai_model')}
+                  </div>
+                </div>
+                <div class="s-control">
+                  <input type="text" class="text-input text-input-mono" id="f-ai_model" data-field="ai_model"
+                    value="${escapeHtml(state.draft.ai_model)}" placeholder="gpt-4o-mini" />
+                </div>
+              </div>
+              <div class="s-row align-top">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-ai_api_key">API Key</label>
+                    ${renderDirtyDot('ai_api_key')}
+                    ${keyStatus}
+                  </div>
+                  <p class="s-hint">留空保留当前已保存的密钥</p>
+                </div>
+                <div class="s-control">
+                  <div class="s-control-input-row">
+                    <input type="${state.revealApiKey ? 'text' : 'password'}" class="text-input text-input-mono"
+                      id="f-ai_api_key" data-field="ai_api_key" autocomplete="off"
+                      value="${escapeHtml(state.draft.ai_api_key)}"
+                      placeholder="${state.hasAiApiKey ? '••••••••（留空不变）' : '请输入 API Key'}" />
+                    <button type="button" class="btn btn-sm" data-action="toggle-api-key">
+                      ${state.revealApiKey ? '隐藏' : '显示'}
+                    </button>
+                  </div>
+                  ${state.hasAiApiKey ? '<div><button type="button" class="text-link-btn" data-action="clear-api-key">清除已保存密钥</button></div>' : ''}
+                </div>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderCourseSelection() {
+        const targetCount = countLines(state.draft.catalog_lesson_name_targets);
+        return `
+          <section class="setting-section" id="sec-course_selection" data-sec="course_selection">
+            <div class="section-head"><h2 class="section-title">本科选课</h2></div>
+            <div class="flat-group">
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-auto_selection_retry_seconds">刷新间隔（秒）</label>
+                    ${renderDirtyDot('auto_selection_retry_seconds')}
+                  </div>
+                  <p class="s-hint">范围 5–3600</p>
+                </div>
+                <div class="s-control">
+                  <input type="number" class="text-input text-input-num" id="f-auto_selection_retry_seconds"
+                    data-field="auto_selection_retry_seconds" data-type="number" min="5" max="3600"
+                    value="${escapeHtml(state.draft.auto_selection_retry_seconds)}" />
+                  ${state.errors.auto_selection_retry_seconds ? `<p class="s-error">${escapeHtml(state.errors.auto_selection_retry_seconds)}</p>` : ''}
+                </div>
+              </div>
+              <div class="s-row">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-auto_selection_capacity_retry_seconds">满课人数监测（秒）</label>
+                    ${renderDirtyDot('auto_selection_capacity_retry_seconds')}
+                  </div>
+                  <p class="s-hint">范围 15–3600</p>
+                </div>
+                <div class="s-control">
+                  <input type="number" class="text-input text-input-num" id="f-auto_selection_capacity_retry_seconds"
+                    data-field="auto_selection_capacity_retry_seconds" data-type="number" min="15" max="3600"
+                    value="${escapeHtml(state.draft.auto_selection_capacity_retry_seconds)}" />
+                  ${state.errors.auto_selection_capacity_retry_seconds ? `<p class="s-error">${escapeHtml(state.errors.auto_selection_capacity_retry_seconds)}</p>` : ''}
+                </div>
+              </div>
+              <div class="s-row align-top">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-catalog_lesson_name_targets">目标教学班列表</label>
+                    ${renderDirtyDot('catalog_lesson_name_targets')}
+                    <span class="inline-status" id="target-line-count">共 ${targetCount} 项</span>
+                  </div>
+                  <p class="s-hint">每行输入一个教学班名称，最多 20 个</p>
+                </div>
+                <div class="s-control">
+                  <textarea class="textarea-input" id="f-catalog_lesson_name_targets" data-field="catalog_lesson_name_targets"
+                    rows="4" placeholder="每行输入一个教学班名称">${escapeHtml(state.draft.catalog_lesson_name_targets)}</textarea>
+                </div>
+              </div>
+              <div class="s-row is-switch">
+                <div class="s-label-col">
+                  <div class="s-label-line">
+                    <label class="s-label" for="f-hy2_enabled">启用 Hy2 教务代理</label>
+                    ${renderDirtyDot('hy2_enabled')}
+                  </div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="f-hy2_enabled" data-field="hy2_enabled" data-type="boolean"
+                    ${state.draft.hy2_enabled ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderMigration() {
+        let progressRow = '';
+        if (state.migrationStatus === 'running') {
+          progressRow = `
+            <div class="migration-progress-row">
+              <div class="migration-progress-head">
+                <span>正在导入课程记录与转写文稿…</span>
+                <span>${state.migrationProgress}%</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" style="width:${state.migrationProgress}%"></div></div>
+            </div>
+          `;
+        } else if (state.migrationStatus === 'done') {
+          progressRow = `
+            <div class="migration-progress-row">
+              <div class="migration-progress-head">
+                <span class="inline-status tone-green"><span class="status-dot"></span>已导入 12 门课程记录、34 份转写文稿，现有凭据未覆盖</span>
+                <button type="button" class="text-link-btn" data-action="reset-migration">清除提示</button>
+              </div>
+            </div>
+          `;
+        }
+
+        return `
+          <section class="setting-section" id="sec-migration" data-sec="migration">
+            <div class="section-head"><h2 class="section-title">数据导入</h2></div>
+            <div class="flat-group">
+              <div class="s-row align-top">
+                <div class="s-label-col">
+                  <label class="s-label" for="migration-path-input">旧版数据目录</label>
+                  <p class="s-hint">从 v0.2 数据目录无损导入课程与文稿</p>
+                </div>
+                <div class="s-control">
+                  <div class="s-control-input-row">
+                    <input type="text" class="text-input text-input-mono" id="migration-path-input"
+                      data-migration="path" value="${escapeHtml(state.migrationPath)}" />
+                    <button type="button" class="btn btn-sm" data-action="pick-migration-dir">选择目录</button>
+                  </div>
+                </div>
+              </div>
+              <div class="s-row is-switch">
+                <div class="s-label-col">
+                  <label class="s-label" for="migration-keep">保留当前已有设置与凭据</label>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="migration-keep" data-migration="keep" ${state.migrationKeepConfig ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              ${progressRow}
+              <div class="s-row is-action">
+                <div class="s-label-col">
+                  <span class="s-label">执行导入</span>
+                  <p class="s-hint">源目录文件仅读取，不会被修改或删除</p>
+                </div>
+                <div class="s-control-inline">
+                  <button type="button" class="btn btn-primary btn-sm" data-action="start-migration"
+                    ${state.migrationStatus === 'running' ? 'disabled' : ''}>
+                    ${state.migrationStatus === 'running' ? '<span class="spinner"></span>导入中…' : '开始导入'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderAbout() {
+        let headerAction = '';
+        let updateStrip = '';
+
+        if (state.updateState === 'checking') {
+          headerAction = `
+            <button type="button" class="btn btn-sm" disabled>
+              <span class="spinner"></span>正在检查…
+            </button>
+          `;
+        } else if (state.updateState === 'latest') {
+          headerAction = `
+            <span class="inline-status tone-green"><span class="status-dot"></span>${state.lastCheckedLabel ? '已是最新 · ' + state.lastCheckedLabel : '已是最新版本'}</span>
+            <button type="button" class="btn btn-sm" data-action="check-update">检查更新</button>
+          `;
+        } else if (state.updateState === 'available') {
+          headerAction = `
+            <span class="inline-status tone-primary"><span class="status-dot"></span>有可用更新</span>
+            <button type="button" class="btn btn-sm" data-action="check-update">重新检查</button>
+          `;
+          updateStrip = `
+            <div class="update-strip">
+              <div class="update-strip-main">
+                <span class="update-strip-title">发现新版本 v0.3.1</span>
+                <span class="update-strip-sub">设置页平铺重构，修复录播批量提取偶发超时问题。</span>
+              </div>
+              <div class="update-strip-actions">
+                <button type="button" class="btn btn-primary btn-sm" data-action="download-update">下载更新</button>
+              </div>
+            </div>
+          `;
+        } else if (state.updateState === 'downloading') {
+          headerAction = `
+            <span class="inline-status tone-primary"><span class="spinner"></span>下载中 ${state.downloadPct}%</span>
+          `;
+          updateStrip = `
+            <div class="update-strip">
+              <div class="update-strip-main">
+                <span class="update-strip-title">正在下载 v0.3.1（${state.downloadPct}%）</span>
+                <div class="progress-track" style="margin-top:4px; max-width:340px;">
+                  <div class="progress-fill" style="width:${state.downloadPct}%"></div>
+                </div>
+              </div>
+              <div class="update-strip-actions">
+                <button type="button" class="btn btn-sm" data-action="cancel-download">取消</button>
+              </div>
+            </div>
+          `;
+        } else if (state.updateState === 'ready') {
+          headerAction = `
+            <span class="inline-status tone-green"><span class="status-dot"></span>v0.3.1 就绪</span>
+          `;
+          updateStrip = `
+            <div class="update-strip tone-green">
+              <div class="update-strip-main">
+                <span class="update-strip-title">v0.3.1 已下载完成，等待重启安装</span>
+                <span class="update-strip-sub">重启期间会安全保存当前设置并恢复后台服务。</span>
+              </div>
+              <div class="update-strip-actions">
+                <button type="button" class="btn btn-primary btn-sm" data-action="install-update">重启并更新</button>
+              </div>
+            </div>
+          `;
+        }
+
+        const diagAboutRows = state.diagnostics
+          ? `
+            <div class="s-row is-kv">
+              <span class="kv-label">接口版本</span>
+              <span class="kv-value mono">Plugin API v1 · RPC API v1</span>
+              <span></span>
+            </div>
+            <div class="s-row is-kv">
+              <span class="kv-label">运行环境</span>
+              <span class="kv-value mono">Sidecar 运行中 · Python 3.12</span>
+              <span></span>
+            </div>
+          `
+          : '';
+
+        return `
+          <section class="setting-section" id="sec-about" data-sec="about">
+            <div class="section-head"><h2 class="section-title">关于</h2></div>
+            <div class="flat-group">
+              <div class="about-header">
+                <div class="about-brand">
+                  <svg class="about-logo" width="36" height="36" viewBox="0 0 128 128" fill="none" shape-rendering="geometricPrecision" aria-hidden="true">
+                    <rect x="4" y="4" width="120" height="120" rx="24" fill="#375BD2" />
+                    <rect x="33" y="33" width="63" height="10" fill="#FFFFFF" />
+                    <rect x="33" y="60" width="52" height="10" fill="#FFFFFF" />
+                    <rect x="33" y="87" width="39" height="10" fill="#FFFFFF" />
+                  </svg>
+                  <div class="about-brand-text">
+                    <h3 class="about-name">FuckClassroom</h3>
+                    <span class="about-version">v0.3.0-alpha.1</span>
+                  </div>
+                </div>
+                <div class="about-update-actions">
+                  ${headerAction}
+                </div>
+              </div>
+
+              ${updateStrip}
+
+              <div class="s-row is-kv">
+                <span class="kv-label">项目仓库</span>
+                <span class="kv-value mono">github.com/Yiyue345/fuckclassroom</span>
+                <button type="button" class="btn btn-sm btn-ghost" data-action="open-repo">打开 ↗</button>
+              </div>
+              <div class="s-row is-kv">
+                <span class="kv-label">本地数据目录</span>
+                <span class="kv-value mono">%LOCALAPPDATA%\\FuckClassroom\\data</span>
+                <button type="button" class="btn btn-sm btn-ghost" data-action="open-dir" data-dir="data">打开目录</button>
+              </div>
+              <div class="s-row is-kv">
+                <span class="kv-label">运行日志目录</span>
+                <span class="kv-value mono">%LOCALAPPDATA%\\FuckClassroom\\logs</span>
+                <button type="button" class="btn btn-sm btn-ghost" data-action="open-dir" data-dir="logs">打开目录</button>
+              </div>
+              <div class="s-row is-kv">
+                <span class="kv-label">已安装插件</span>
+                <span class="kv-value">8 个已启用</span>
+                <button type="button" class="btn btn-sm btn-ghost" data-action="mock-nav" data-target="插件管理">插件管理</button>
+              </div>
+              ${diagAboutRows}
+            </div>
+            <p class="about-footnote">开源本地学业助手，凭据、转写与识别数据均仅保存在本机。</p>
+          </section>
+        `;
+      }
+
+      /* =====================================================================
+       * Main Render & Save Bar Sync
+       * ===================================================================== */
+      function renderMount() {
+        const mount = document.getElementById('settings-mount');
+
+        if (state.layout === 'a') {
+          let navHtml = '';
+          CATEGORIES.forEach(function (cat, idx) {
+            if (idx > 0 && cat.group !== CATEGORIES[idx - 1].group) {
+              navHtml += '<div class="cat-divider"></div>';
+            }
+            const active = state.activeCategory === cat.id ? ' active' : '';
+            const dirty = isCategoryDirty(cat.id) ? '<span class="dirty-dot" title="有未保存更改"></span>' : '';
+            navHtml += `
+              <button type="button" class="cat-btn${active}" data-cat="${cat.id}">
+                <span class="cat-btn-left">
+                  <span class="cat-ico">${catIconSvg(cat.icon)}</span>
+                  <span class="cat-btn-label">${cat.label}</span>
+                </span>
+                ${dirty}
+              </button>
+            `;
+          });
+
+          mount.innerHTML = `
+            <div class="settings-grid-a">
+              <nav class="settings-cat-nav" aria-label="设置分类">${navHtml}</nav>
+              <div class="settings-pane-a">${renderSection(state.activeCategory)}</div>
+            </div>
+          `;
+        } else {
+          let sectionsHtml = '';
+          let tocHtml = '';
+          CATEGORIES.forEach(function (cat, idx) {
+            if (idx > 0 && cat.group !== CATEGORIES[idx - 1].group) {
+              tocHtml += '<div class="toc-sep"></div>';
+            }
+            const active = state.activeCategory === cat.id ? ' active' : '';
+            const dirty = isCategoryDirty(cat.id) ? '<span class="dirty-dot" title="有未保存更改"></span>' : '';
+            tocHtml += `
+              <button type="button" class="toc-item${active}" data-toc="${cat.id}">
+                <span>${cat.label}</span>
+                ${dirty}
+              </button>
+            `;
+            sectionsHtml += renderSection(cat.id);
+          });
+
+          mount.innerHTML = `
+            <div class="settings-grid-b">
+              <div class="settings-flat-stack">${sectionsHtml}</div>
+              <nav class="settings-toc" aria-label="本页目录">${tocHtml}</nav>
+            </div>
+          `;
+        }
+
+        syncDirtyIndicators();
+      }
+
+      function syncDirtyIndicators() {
+        const dirtyFields = getDirtyFields();
+        const saveBar = document.getElementById('save-bar');
+        document.getElementById('dirty-count').textContent = String(dirtyFields.length);
+        saveBar.classList.toggle('visible', dirtyFields.length > 0);
+
+        // Update nav / TOC dirty dots without re-rendering inputs mid-typing
+        CATEGORIES.forEach(function (cat) {
+          const isDirty = isCategoryDirty(cat.id);
+          const navBtn = document.querySelector('[data-cat="' + cat.id + '"], [data-toc="' + cat.id + '"]');
+          if (!navBtn) return;
+          const existing = navBtn.querySelector('.dirty-dot');
+          if (isDirty && !existing) {
+            const dot = document.createElement('span');
+            dot.className = 'dirty-dot';
+            dot.title = '有未保存更改';
+            navBtn.appendChild(dot);
+          } else if (!isDirty && existing) {
+            existing.remove();
+          }
+        });
+      }
+
+      function syncFieldDirtyDot(fieldName) {
+        const input = document.getElementById('f-' + fieldName);
+        if (!input) return;
+        const row = input.closest('.s-row');
+        if (!row) return;
+        const line = row.querySelector('.s-label-line');
+        if (!line) return;
+        const existing = line.querySelector('.dirty-dot');
+        const dirty = isFieldDirty(fieldName);
+        if (dirty && !existing) {
+          const dot = document.createElement('span');
+          dot.className = 'dirty-dot';
+          dot.title = '未保存更改';
+          const label = line.querySelector('.s-label');
+          if (label && label.nextSibling) {
+            line.insertBefore(dot, label.nextSibling);
+          } else {
+            line.appendChild(dot);
+          }
+        } else if (!dirty && existing) {
+          existing.remove();
+        }
+      }
+
+      /* =====================================================================
+       * Update Simulation Flow
+       * ===================================================================== */
+      function clearUpdateTimer() {
+        if (state.updateTimer) {
+          clearInterval(state.updateTimer);
+          clearTimeout(state.updateTimer);
+          state.updateTimer = null;
+        }
+      }
+
+      function setUpdateState(nextState, fromStrip) {
+        clearUpdateTimer();
+        state.updateState = nextState;
+        if (nextState === 'downloading') {
+          state.downloadPct = 64;
+        }
+        const sel = document.getElementById('proto-update-state');
+        if (sel && ['latest', 'available', 'downloading', 'ready'].includes(nextState)) {
+          sel.value = nextState;
+        }
+        if (fromStrip && state.layout === 'a' && state.activeCategory !== 'about') {
+          state.activeCategory = 'about';
+          document.getElementById('canvas-scroll').scrollTop = 0;
+        }
+        renderMount();
+        if (fromStrip && state.layout === 'b') {
+          const aboutSec = document.getElementById('sec-about');
+          if (aboutSec) aboutSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+
+      function runCheckUpdate() {
+        clearUpdateTimer();
+        state.updateState = 'checking';
+        renderMount();
+        state.updateTimer = setTimeout(function () {
+          state.updateState = 'available';
+          document.getElementById('proto-update-state').value = 'available';
+          renderMount();
+          showToast('发现新版本 v0.3.1');
+        }, 850);
+      }
+
+      function runDownloadUpdate() {
+        clearUpdateTimer();
+        state.updateState = 'downloading';
+        state.downloadPct = 14;
+        document.getElementById('proto-update-state').value = 'downloading';
+        renderMount();
+        state.updateTimer = setInterval(function () {
+          state.downloadPct = Math.min(100, state.downloadPct + 22);
+          if (state.downloadPct >= 100) {
+            clearUpdateTimer();
+            state.updateState = 'ready';
+            document.getElementById('proto-update-state').value = 'ready';
+            renderMount();
+            showToast('v0.3.1 已准备就绪', 'success');
+          } else {
+            renderMount();
+          }
+        }, 380);
+      }
+
+      /* =====================================================================
+       * Validation & Save / Discard
+       * ===================================================================== */
+      function validateAll() {
+        const errs = {};
+        Object.keys(NUMBER_BOUNDS).forEach(function (name) {
+          const bounds = NUMBER_BOUNDS[name];
+          const num = Number(state.draft[name]);
+          if (state.draft[name] === '' || !Number.isInteger(num)) {
+            errs[name] = '请输入整数';
+          } else if (num < bounds.min || num > bounds.max) {
+            errs[name] = '须在 ' + bounds.min + ' – ' + bounds.max + ' 之间';
+          }
+        });
+        state.errors = errs;
+        return Object.keys(errs).length === 0;
+      }
+
+      function saveSettings() {
+        if (!validateAll()) {
+          renderMount();
+          showToast('部分数值超出允许范围，请检查后重试', 'error');
+          return;
+        }
+        Object.keys(NUMBER_BOUNDS).forEach(function (name) {
+          state.draft[name] = Number(state.draft[name]);
+        });
+        if (String(state.draft.ai_api_key || '').trim().length > 0) {
+          state.hasAiApiKey = true;
+          state.draft.ai_api_key = '';
+          state.revealApiKey = false;
+        }
+        state.saved = Object.assign({}, state.draft);
+        state.errors = {};
+        renderMount();
+        showToast('设置已保存', 'success');
+      }
+
+      function discardSettings() {
+        state.draft = Object.assign({}, state.saved);
+        state.errors = {};
+        renderMount();
+        showToast('已放弃未保存更改');
+      }
+
+      /* =====================================================================
+       * Event Delegation
+       * ===================================================================== */
+      document.getElementById('settings-mount').addEventListener('click', function (e) {
+        const catBtn = e.target.closest('[data-cat]');
+        if (catBtn) {
+          const next = catBtn.getAttribute('data-cat');
+          if (next !== state.activeCategory) {
+            state.activeCategory = next;
+            state.confirmingClearCache = false;
+            renderMount();
+            document.getElementById('canvas-scroll').scrollTop = 0;
+          }
+          return;
+        }
+
+        const tocBtn = e.target.closest('[data-toc]');
+        if (tocBtn) {
+          const targetId = tocBtn.getAttribute('data-toc');
+          state.activeCategory = targetId;
+          document.querySelectorAll('[data-toc]').forEach(function (el) {
+            el.classList.toggle('active', el.getAttribute('data-toc') === targetId);
+          });
+          const sec = document.getElementById('sec-' + targetId);
+          if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+
+        const themeBtn = e.target.closest('[data-theme-mode]');
+        if (themeBtn) {
+          applyTheme(themeBtn.getAttribute('data-theme-mode'));
+          return;
+        }
+
+        const actBtn = e.target.closest('[data-action]');
+        if (!actBtn) return;
+        const action = actBtn.getAttribute('data-action');
+
+        if (action === 'ask-clear-cache') {
+          state.confirmingClearCache = true;
+          renderMount();
+        } else if (action === 'cancel-clear-cache') {
+          state.confirmingClearCache = false;
+          renderMount();
+        } else if (action === 'confirm-clear-cache') {
+          state.cacheFiles = 0;
+          state.cacheBytes = 0;
+          state.confirmingClearCache = false;
+          renderMount();
+          showToast('缓存已清除', 'success');
+        } else if (action === 'open-dir') {
+          const dir = actBtn.getAttribute('data-dir');
+          showToast(dir === 'logs' ? '已打开运行日志目录' : '已打开本地数据目录');
+        } else if (action === 'copy-text') {
+          const text = actBtn.getAttribute('data-copy');
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).catch(function () {});
+          }
+          showToast('已复制路径');
+        } else if (action === 'toggle-api-key') {
+          state.revealApiKey = !state.revealApiKey;
+          renderMount();
+        } else if (action === 'clear-api-key') {
+          state.hasAiApiKey = false;
+          state.draft.ai_api_key = '';
+          renderMount();
+          showToast('已清除保存的 API Key');
+        } else if (action === 'pick-migration-dir') {
+          state.migrationPath = 'D:\\Backup\\FuckClassroom-0.2.4\\data';
+          renderMount();
+          showToast('已选择旧版数据目录');
+        } else if (action === 'start-migration') {
+          state.migrationStatus = 'running';
+          state.migrationProgress = 25;
+          renderMount();
+          setTimeout(function () {
+            state.migrationProgress = 68;
+            renderMount();
+            setTimeout(function () {
+              state.migrationProgress = 100;
+              state.migrationStatus = 'done';
+              renderMount();
+              showToast('旧版数据导入完成', 'success');
+            }, 420);
+          }, 360);
+        } else if (action === 'reset-migration') {
+          state.migrationStatus = 'idle';
+          state.migrationProgress = 0;
+          renderMount();
+        } else if (action === 'check-update') {
+          runCheckUpdate();
+        } else if (action === 'download-update') {
+          runDownloadUpdate();
+        } else if (action === 'cancel-download') {
+          clearUpdateTimer();
+          state.updateState = 'available';
+          document.getElementById('proto-update-state').value = 'available';
+          renderMount();
+          showToast('已取消下载');
+        } else if (action === 'install-update') {
+          clearUpdateTimer();
+          state.updateState = 'latest';
+          state.lastCheckedLabel = '刚刚更新';
+          document.getElementById('proto-update-state').value = 'latest';
+          renderMount();
+          showToast('已模拟重启并更新到最新版本', 'success');
+        } else if (action === 'open-repo') {
+          showToast('已打开 github.com/Yiyue345/fuckclassroom');
+        } else if (action === 'mock-nav') {
+          showToast('原型交互：将跳转至「' + actBtn.getAttribute('data-target') + '」');
+        }
+      });
+
+      document.getElementById('settings-mount').addEventListener('input', function (e) {
+        const field = e.target.getAttribute('data-field');
+        if (field) {
+          const type = e.target.getAttribute('data-type');
+          if (type === 'boolean') return;
+          state.draft[field] = e.target.value;
+          if (state.errors[field]) {
+            delete state.errors[field];
+          }
+          if (field === 'catalog_lesson_name_targets') {
+            const cnt = document.getElementById('target-line-count');
+            if (cnt) cnt.textContent = '共 ' + countLines(e.target.value) + ' 项';
+          }
+          syncFieldDirtyDot(field);
+          syncDirtyIndicators();
+          return;
+        }
+        const mig = e.target.getAttribute('data-migration');
+        if (mig === 'path') {
+          state.migrationPath = e.target.value;
+        }
+      });
+
+      document.getElementById('settings-mount').addEventListener('change', function (e) {
+        const imm = e.target.getAttribute('data-immediate');
+        if (imm === 'minimizeToTray') {
+          state.minimizeToTray = e.target.checked;
+          showToast(state.minimizeToTray ? '关闭窗口时将留在后台' : '关闭窗口时将直接退出');
+          return;
+        }
+        if (imm === 'diagnostics') {
+          state.diagnostics = e.target.checked;
+          document.getElementById('proto-diag-toggle').checked = state.diagnostics;
+          renderMount();
+          showToast(state.diagnostics ? '已开启开发者诊断信息' : '已隐藏开发者诊断信息');
+          return;
+        }
+
+        const mig = e.target.getAttribute('data-migration');
+        if (mig === 'keep') {
+          state.migrationKeepConfig = e.target.checked;
+          return;
+        }
+
+        const field = e.target.getAttribute('data-field');
+        if (!field) return;
+        const type = e.target.getAttribute('data-type');
+        if (type === 'boolean') {
+          state.draft[field] = e.target.checked;
+          syncFieldDirtyDot(field);
+          syncDirtyIndicators();
+        } else if (field === 'asr_device' || field === 'asr_model') {
+          state.draft[field] = e.target.value;
+          if (field === 'asr_device') {
+            const useCuda = e.target.value === 'cuda' || e.target.value === 'auto';
+            const list = COMPUTE_TYPES[useCuda ? 'cuda' : 'cpu'];
+            if (!list.includes(state.draft.asr_compute_type)) {
+              state.draft.asr_compute_type = list[0];
+            }
+          }
+          renderMount();
+        } else {
+          state.draft[field] = e.target.value;
+          syncFieldDirtyDot(field);
+          syncDirtyIndicators();
+        }
+      });
+
+      /* Scroll spy for Layout B */
+      document.getElementById('canvas-scroll').addEventListener('scroll', function () {
+        if (state.layout !== 'b') return;
+        const scroller = this;
+        const top = scroller.getBoundingClientRect().top;
+        const sections = scroller.querySelectorAll('.setting-section');
+        let current = CATEGORIES[0].id;
+        sections.forEach(function (sec) {
+          const rect = sec.getBoundingClientRect();
+          if (rect.top - top <= 80) {
+            current = sec.getAttribute('data-sec');
+          }
+        });
+        if (current !== state.activeCategory) {
+          state.activeCategory = current;
+          document.querySelectorAll('[data-toc]').forEach(function (el) {
+            el.classList.toggle('active', el.getAttribute('data-toc') === current);
+          });
+        }
+      });
+
+      /* Top Prototype Control Strip bindings */
+      document.querySelectorAll('[data-layout]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const next = btn.getAttribute('data-layout');
+          if (next === state.layout) return;
+          state.layout = next;
+          document.getElementById('btn-layout-a').classList.toggle('active', next === 'a');
+          document.getElementById('btn-layout-b').classList.toggle('active', next === 'b');
+          renderMount();
+          document.getElementById('canvas-scroll').scrollTop = 0;
+        });
+      });
+
+      document.querySelectorAll('[data-proto-theme]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          applyTheme(btn.getAttribute('data-proto-theme'));
+        });
+      });
+
+      document.getElementById('proto-diag-toggle').addEventListener('change', function (e) {
+        state.diagnostics = e.target.checked;
+        renderMount();
+        showToast(state.diagnostics ? '已开启开发者诊断信息' : '已隐藏开发者诊断信息');
+      });
+
+      document.getElementById('proto-update-state').addEventListener('change', function (e) {
+        setUpdateState(e.target.value, true);
+      });
+
+      /* Titlebar & Shell bindings */
+      document.getElementById('btn-titlebar-theme').addEventListener('click', function () {
+        applyTheme(state.resolvedTheme === 'dark' ? 'light' : 'dark');
+      });
+
+      document.getElementById('btn-nav-toggle').addEventListener('click', function () {
+        const nav = document.getElementById('app-nav');
+        nav.classList.toggle('compact');
+        this.title = nav.classList.contains('compact') ? '展开导航栏' : '折叠导航栏';
+      });
+
+      document.getElementById('btn-search').addEventListener('click', function () {
+        showToast('快捷键 Ctrl K 可快速搜索课程或设置项');
+      });
+
+      document.getElementById('btn-more').addEventListener('click', function () {
+        if (state.layout === 'a') {
+          state.activeCategory = 'about';
+          renderMount();
+        } else {
+          const sec = document.getElementById('sec-about');
+          if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        showToast('已定位到「关于」');
+      });
+
+      document.querySelectorAll('[data-cap]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          showToast('窗口操作：' + btn.getAttribute('data-cap'));
+        });
+      });
+
+      document.querySelectorAll('[data-nav-mock]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          showToast('当前原型聚焦「设置」与「关于」视图');
+        });
+      });
+
+      document.getElementById('btn-save').addEventListener('click', saveSettings);
+      document.getElementById('btn-discard').addEventListener('click', discardSettings);
+
+      /* Initial mount */
+      applyTheme('light', true);
+      renderMount();
+    })();
+  </script>
+</body>
+</html>

@@ -76,6 +76,7 @@ const workspaceTab = ref<'batch' | 'reader'>('batch')
 
 // Batch processing state
 const loggedIn = ref(true)
+const hadCachedCourses = ref(false)
 const terms = ref<TermSummary[]>([])
 const selectedTermId = ref('')
 const courses = ref<CourseSummary[]>([])
@@ -198,7 +199,7 @@ function isLessonDone(lesson: LessonSummary): boolean {
 }
 
 function isLessonSelectable(lesson: LessonSummary): boolean {
-  return lesson.has_video && !isLessonDone(lesson) && !isLessonBusy(lesson)
+  return loggedIn.value && lesson.has_video && !isLessonDone(lesson) && !isLessonBusy(lesson)
 }
 
 const visibleLessons = computed<LessonSummary[]>(() => {
@@ -280,7 +281,7 @@ const canSubmitLesson = computed(
 
 const canExtractLesson = computed(() => {
   const data = outputsData.value
-  return canSubmitLesson.value && !loadingOutputs.value && data?.has_video &&
+  return loggedIn.value && canSubmitLesson.value && !loadingOutputs.value && data?.has_video &&
     data.course_id === courseId.value.trim() && data.lesson_id === lessonId.value.trim()
 })
 
@@ -491,17 +492,24 @@ async function loadCourses(refresh = false): Promise<void> {
       selectedTermId.value = data.selected_term_id
     }
     courses.value = data.courses
-    if (!data.logged_in) {
-      selectedCourseId.value = ''
-      lessons.value = []
-      return
+    if (data.logged_in) {
+      hadCachedCourses.value = false
+    } else {
+      selectedMap.value = {}
+      if (data.courses.length > 0) {
+        hadCachedCourses.value = true
+      } else {
+        selectedCourseId.value = ''
+        lessons.value = []
+        return
+      }
     }
     const stillExists = courses.value.some((item) => item.id === selectedCourseId.value)
     if (!stillExists) {
       selectedCourseId.value = courses.value[0]?.id ?? ''
     }
     if (selectedCourseId.value) {
-      await loadLessons(selectedCourseId.value, refresh)
+      await loadLessons(selectedCourseId.value, data.logged_in ? refresh : false)
     } else {
       lessons.value = []
     }
@@ -509,6 +517,52 @@ async function loadCourses(refresh = false): Promise<void> {
     errorNotice.value = extractErrorMessage(error, '加载课程列表失败')
   } finally {
     loadingCourses.value = false
+  }
+}
+
+let checkingLogin = false
+
+async function checkLoginStatusSilently(): Promise<void> {
+  if (!client || !isConnected.value || loggedIn.value || loadingCourses.value || checkingLogin) return
+  checkingLogin = true
+  try {
+    const params = new URLSearchParams()
+    if (selectedTermId.value) params.set('term_id', selectedTermId.value)
+    const query = params.toString()
+    const data = await client.apiFetch<ProcessingCoursesResponse>(
+      query ? `courses?${query}` : 'courses',
+    )
+    if (!data.logged_in) return
+    loggedIn.value = true
+    hadCachedCourses.value = false
+    terms.value = data.terms
+    if (!selectedTermId.value && data.selected_term_id) {
+      selectedTermId.value = data.selected_term_id
+    }
+    courses.value = data.courses
+    const stillExists = courses.value.some((item) => item.id === selectedCourseId.value)
+    if (!stillExists) {
+      selectedCourseId.value = courses.value[0]?.id ?? ''
+    }
+    if (selectedCourseId.value) {
+      await loadLessons(selectedCourseId.value, false)
+    } else {
+      lessons.value = []
+    }
+  } catch {
+    // Non-blocking silent refresh
+  } finally {
+    checkingLogin = false
+  }
+}
+
+function onWindowFocus(): void {
+  void checkLoginStatusSilently()
+}
+
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'visible') {
+    void checkLoginStatusSilently()
   }
 }
 
@@ -857,6 +911,9 @@ onMounted(async () => {
   currentTheme.value = handle.theme
   unsubscribeTheme = handle.unsubscribeTheme
 
+  window.addEventListener('focus', onWindowFocus)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+
   if (handle.mode === 'connected') {
     if (isValidLessonIdentifier(courseId.value) && isValidLessonIdentifier(lessonId.value)) {
       selectedCourseId.value = courseId.value
@@ -868,6 +925,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('focus', onWindowFocus)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   window.clearTimeout(copyResetTimer)
   stopTaskPolling()
   unsubscribeTheme?.()
@@ -925,6 +984,18 @@ onBeforeUnmount(() => {
       @dismiss="successNotice = ''"
     >
       {{ successNotice }}
+    </FcBanner>
+
+    <FcBanner
+      v-if="!loggedIn && isConnected && (courses.length > 0 || hadCachedCourses)"
+      tone="info"
+      title="当前显示本地缓存"
+    >
+      <template #action>
+        <FcButton size="sm" variant="primary" @click="goToLesson('classroom', 'courses')">
+          前往登录
+        </FcButton>
+      </template>
     </FcBanner>
 
     <FcTabs
@@ -1024,7 +1095,7 @@ onBeforeUnmount(() => {
 
     <!-- Batch Processing Workspace -->
     <section v-if="workspaceTab === 'batch'" class="batch-shell">
-      <div v-if="!loggedIn && isConnected" class="batch-surface">
+      <div v-if="!loggedIn && isConnected && courses.length === 0 && !hadCachedCourses" class="batch-surface">
         <FcEmptyState
           title="请先登录课程录播"
           description="登录后即可按课程批量选择并提取课次文字。"
@@ -1096,7 +1167,7 @@ onBeforeUnmount(() => {
             size="sm"
             variant="ghost"
             :loading="loadingCourses || loadingLessons"
-            :disabled="!isConnected"
+            :disabled="!isConnected || !loggedIn"
             @click="loadCourses(true)"
           >
             刷新
@@ -1172,7 +1243,10 @@ onBeforeUnmount(() => {
                 class="batch-count"
                 :class="{ 'batch-count--active': totalSelectedCount > 0 }"
               >
-                <template v-if="visibleLessons.length > 0 && visibleLessons.every(isLessonDone)">
+                <template v-if="!loggedIn">
+                  共 {{ visibleLessons.length }} 节
+                </template>
+                <template v-else-if="visibleLessons.length > 0 && visibleLessons.every(isLessonDone)">
                   全部已提取
                 </template>
                 <template v-else>
@@ -1185,18 +1259,18 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="batch-commandbar__right">
-              <FcSwitch v-model="startPaused" label="暂停排队" :disabled="batchExtracting || !isConnected" />
+              <FcSwitch v-model="startPaused" label="暂停排队" :disabled="batchExtracting || !isConnected || !loggedIn" />
               <FcSwitch
                 v-model="runOcr"
                 label="识别课件文字"
-                :disabled="!isConnected"
+                :disabled="!isConnected || !loggedIn"
               />
 
               <FcButton
                 variant="primary"
                 size="sm"
                 :loading="batchExtracting"
-                :disabled="!isConnected || totalSelectedCount === 0"
+                :disabled="!isConnected || !loggedIn || totalSelectedCount === 0"
                 @click="startBatchExtraction"
               >
                 {{ totalSelectedCount > 0 ? `批量提取 (${totalSelectedCount})` : '批量提取' }}
@@ -1219,6 +1293,7 @@ onBeforeUnmount(() => {
                 'batch-row--queued': lessonBatchState(lesson)?.status === 'queued',
                 'batch-row--selected': isLessonSelectable(lesson) && isLessonSelected(lesson.id),
                 'batch-row--done': isLessonDone(lesson),
+                'batch-row--disabled': !isLessonSelectable(lesson) && !isLessonDone(lesson) && !isLessonBusy(lesson),
               }"
               @click="toggleLesson(lesson)"
             >

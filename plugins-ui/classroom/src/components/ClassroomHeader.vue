@@ -164,7 +164,8 @@ function onTermSelect(event: Event): void {
         <FcButton
           variant="secondary"
           size="sm"
-          :disabled="!connected"
+          :disabled="!connected || (!session?.is_logged_in && activeTab !== 'downloads')"
+          :title="!session?.is_logged_in && activeTab !== 'downloads' ? '请先登录课程录播' : '刷新'"
           :loading="refreshing"
           @click="emit('refresh')"
         >

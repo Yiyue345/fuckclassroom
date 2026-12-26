@@ -20,6 +20,7 @@ import type {
   DownloadedFileItem,
   LessonItem,
   LessonResourceItem,
+  SessionStatus,
   TaskSummary,
 } from '../types/classroom'
 import {
@@ -35,6 +36,7 @@ import LiveHlsPlayer from './LiveHlsPlayer.vue'
 
 const props = defineProps<{
   client: PluginUiClient | null
+  session?: SessionStatus | null
   detail: CourseDetailResponse | null
   initialLessonId: string | null
   downloadedFiles: DownloadedFileItem[]
@@ -46,9 +48,13 @@ const emit = defineEmits<{
   (e: 'back'): void
   (e: 'refresh'): void
   (e: 'open-downloads'): void
+  (e: 'auth-login'): void
   (e: 'task-started', task: TaskSummary): void
   (e: 'notify', payload: { tone: 'info' | 'success' | 'warning' | 'danger'; title: string; detail?: string }): void
 }>()
+
+const isOffline = computed(() => Boolean(props.session && !props.session.is_logged_in))
+const isLoggingIn = computed(() => Boolean(props.session?.is_logging_in))
 
 const lessonSearch = ref('')
 const lessonFilter = ref<'all' | 'live' | 'downloadable'>('all')
@@ -413,7 +419,6 @@ watch(selectedLocalPath, () => {
     <FcCard v-if="!detail && !loading && !error">
       <FcEmptyState
         title="尚未选择课程"
-        description="请在「课程与直播」中点击任意课程卡片，即可浏览全部课次、观看 HLS 实时直播或下载录播与课件。"
       >
         <template #action>
           <FcButton variant="primary" @click="emit('back')">前往课程列表</FcButton>
@@ -422,18 +427,34 @@ watch(selectedLocalPath, () => {
     </FcCard>
 
     <!-- Error State -->
-    <FcBanner v-else-if="error && !detail" tone="danger" title="加载课程详情失败">
-      {{ error }}
+    <FcBanner
+      v-else-if="error && !detail"
+      :tone="isOffline ? 'info' : 'danger'"
+      :title="isOffline ? error : '加载课程详情失败'"
+    >
+      <template v-if="!isOffline">{{ error }}</template>
       <template #action>
         <div class="cr-inline-actions">
           <FcButton variant="secondary" size="sm" @click="emit('back')">返回列表</FcButton>
-          <FcButton variant="primary" size="sm" @click="emit('refresh')">重新加载</FcButton>
+          <FcButton v-if="isOffline" variant="primary" size="sm" :disabled="isLoggingIn" @click="emit('auth-login')">
+            {{ isLoggingIn ? '登录中…' : '立即登录' }}
+          </FcButton>
+          <FcButton v-else variant="primary" size="sm" @click="emit('refresh')">重新加载</FcButton>
         </div>
       </template>
     </FcBanner>
 
     <!-- Course Detail Split Workspace -->
     <template v-else>
+      <FcBanner
+        v-if="isOffline"
+        tone="info"
+        :title="isLoggingIn ? '正在登录，当前显示本地缓存' : '当前显示本地缓存，在线下载与直播需先登录'"
+      >
+        <template v-if="!isLoggingIn" #action>
+          <FcButton variant="primary" size="sm" @click="emit('auth-login')">立即登录</FcButton>
+        </template>
+      </FcBanner>
       <FcBanner v-if="error" tone="warning" title="更新失败，当前显示上次的课次" />
       <!-- Course Sub-header -->
       <section class="cr-detail-header">
@@ -457,7 +478,14 @@ watch(selectedLocalPath, () => {
             </div>
           </div>
         </div>
-        <FcButton variant="secondary" size="sm" :loading="loading" @click="emit('refresh')">
+        <FcButton
+          variant="secondary"
+          size="sm"
+          :disabled="isOffline"
+          :title="isOffline ? '请先登录课程录播' : undefined"
+          :loading="loading"
+          @click="emit('refresh')"
+        >
           刷新课次
         </FcButton>
       </section>
@@ -602,7 +630,7 @@ watch(selectedLocalPath, () => {
 
               <!-- Live HLS + PPT Workspace -->
               <LiveHlsPlayer
-                v-if="currentLesson.is_live && client && detail"
+                v-if="currentLesson.is_live && !isOffline && client && detail"
                 :client="client"
                 :course-id="detail.course.id"
                 :lesson-id="currentLesson.id"
@@ -613,11 +641,7 @@ watch(selectedLocalPath, () => {
               <!-- Recorded / Local Downloaded Media Player -->
               <div v-else class="replay-grid">
                 <div class="cr-local-player">
-                <template v-if="onlineRecording && !selectedLocalFile">
-                  <a :href="onlineRecording" target="_blank" rel="noopener noreferrer">新窗口打开录像</a>
-                  <video :key="onlineRecording" controls preload="metadata" class="cr-video-el" :src="onlineRecording" />
-                </template>
-                <template v-else-if="selectedLocalFile">
+                <template v-if="selectedLocalFile">
                   <div class="cr-local-player__bar">
                     <div class="cr-local-player__meta">
                       <FcBadge tone="primary" size="sm">本地录播播放</FcBadge>
@@ -684,6 +708,27 @@ watch(selectedLocalPath, () => {
                     <span>正在准备播放…</span>
                   </div>
                 </template>
+                <template v-else-if="!isOffline && onlineRecording">
+                  <a :href="onlineRecording" target="_blank" rel="noopener noreferrer">新窗口打开录像</a>
+                  <video :key="onlineRecording" controls preload="metadata" class="cr-video-el" :src="onlineRecording" />
+                </template>
+
+                <FcEmptyState
+                  v-else-if="isOffline"
+                  title="未下载本地录像"
+                  compact
+                >
+                  <template #action>
+                    <div class="cr-inline-actions">
+                      <FcButton variant="primary" size="sm" :disabled="isLoggingIn" @click="emit('auth-login')">
+                        {{ isLoggingIn ? '登录中…' : '立即登录' }}
+                      </FcButton>
+                      <FcButton variant="secondary" size="sm" @click="emit('open-downloads')">
+                        查看已下载文件
+                      </FcButton>
+                    </div>
+                  </template>
+                </FcEmptyState>
 
                 <FcEmptyState
                   v-else
@@ -709,7 +754,7 @@ watch(selectedLocalPath, () => {
                 </FcEmptyState>
                 </div>
                 <ReplaySlides v-if="client && detail && currentLesson.resources.some(r => r.kind === 'ppt')"
-                  :key="detail.course.id + '/' + currentLesson.id" :client="client"
+                  :key="`${detail.course.id}/${currentLesson.id}/${session?.is_logged_in ? 1 : 0}`" :client="client"
                   :course-id="detail.course.id" :lesson-id="currentLesson.id" />
               </div>
             </FcCard>
@@ -732,8 +777,8 @@ watch(selectedLocalPath, () => {
 
             <!-- Lesson Resources & Download Actions Card -->
             <FcCard
-              title="课次资源与下载"
-              :subtitle="`共 ${currentLesson.resources.length} 项资源，其中 ${downloadableResources.length} 项可直接下载`"
+              title="课次资源"
+              :subtitle="`共 ${currentLesson.resources.length} 项`"
             >
               <template #actions>
                 <div class="cr-inline-actions">
@@ -741,7 +786,7 @@ watch(selectedLocalPath, () => {
                   <FcButton v-if="canOpenAiSummary" variant="secondary" size="sm" @click="viewAiSummary">AI 总结</FcButton>
                   <FcButton
                     v-if="extractAction"
-                    :disabled="!onlineRecording"
+                    :disabled="isOffline || !onlineRecording"
                     variant="ghost"
                     size="sm"
                     :loading="extracting"
@@ -753,7 +798,7 @@ watch(selectedLocalPath, () => {
                     v-if="downloadableResources.length > 0"
                     variant="secondary"
                     size="sm"
-                    :disabled="selectedResourceIds.length === 0 || downloadingKey !== null"
+                    :disabled="isOffline || selectedResourceIds.length === 0 || downloadingKey !== null"
                     :loading="downloadingKey === 'selected'"
                     @click="handleDownloadSelected"
                   >
@@ -763,7 +808,7 @@ watch(selectedLocalPath, () => {
                     v-if="downloadableResources.length > 0"
                     variant="primary"
                     size="sm"
-                    :disabled="downloadingKey !== null"
+                    :disabled="isOffline || downloadingKey !== null"
                     :loading="downloadingKey === 'all'"
                     @click="handleDownloadAll"
                   >
@@ -783,6 +828,7 @@ watch(selectedLocalPath, () => {
                   <label class="cr-checkbox-label">
                     <input
                       type="checkbox"
+                      :disabled="isOffline"
                       :checked="selectedResourceIds.length === downloadableResources.length"
                       :indeterminate="
                         selectedResourceIds.length > 0
@@ -807,6 +853,7 @@ watch(selectedLocalPath, () => {
                     <input
                       v-if="resource.is_downloadable"
                       type="checkbox"
+                      :disabled="isOffline"
                       :checked="selectedResourceIds.includes(resource.id)"
                       :aria-label="`选择 ${resource.title || resourceKindLabel(resource.kind)}`"
                       @change="toggleResource(resource.id)"
@@ -837,7 +884,7 @@ watch(selectedLocalPath, () => {
                       v-if="resource.is_downloadable"
                       variant="secondary"
                       size="sm"
-                      :disabled="downloadingKey !== null"
+                      :disabled="isOffline || downloadingKey !== null"
                       :loading="downloadingKey === `single:${resource.id}`"
                       @click="handleDownloadSingle(resource)"
                     >

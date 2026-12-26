@@ -634,6 +634,130 @@ class ClassroomDesktopApiTests(unittest.TestCase):
         self.assertEqual((by_name[f"录像_1_{key}.mp4"]["course_id"], by_name[f"录像_1_{key}.mp4"]["lesson_id"]), ("course-1", "lesson-1"))
         self.assertEqual((by_name["note.txt"]["course_id"], by_name["note.txt"]["lesson_id"]), (None, None))
 
+    def test_signed_out_browses_cached_terms_courses_detail_and_ppt_without_network(self):
+        self.sessions.return_value = SessionStatus(False, "signed out")
+        semesters_path = self.config.cache_dir / "classroom" / "semesters.json"
+        semesters_path.parent.mkdir(parents=True, exist_ok=True)
+        semesters_path.write_text(
+            '{"updated_at":"2026-10-01T00:00:00+00:00","current_term_id":"term-1","terms":['
+            '{"id":"term-1","name":"2026-20271","year":"2026-2027","season":"1","begin_date":"2026-09-01","end_date":"2027-01-31","current":true},'
+            '{"id":"term-2","name":"2025-20262","year":"2025-2026","season":"2","begin_date":"2026-02-01","end_date":"2026-07-01","current":false}'
+            ']}',
+            encoding="utf-8",
+        )
+        cache = ClassroomClient(self.config).cache
+        cache.set("courses_page_1_size_100", {
+            "params": {"result": {"data": [
+                {
+                    "id": "course-1",
+                    "title": "Course",
+                    "teacher": "Teacher",
+                    "start_at": int(datetime(2026, 9, 10, 8, 0, tzinfo=timezone.utc).timestamp()),
+                    "end_at": int(datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc).timestamp()),
+                },
+                {
+                    "id": "course-old",
+                    "title": "Old Course",
+                    "teacher": "Teacher",
+                    "start_at": int(datetime(2026, 3, 1, 8, 0, tzinfo=timezone.utc).timestamp()),
+                    "end_at": int(datetime(2026, 6, 1, 10, 0, tzinfo=timezone.utc).timestamp()),
+                },
+            ]}},
+        })
+        cache.set("course_detail_course-1", {
+            "params": {"result": {
+                "id": "course-1",
+                "title": "Course",
+                "teacher": "Teacher",
+                "subject": [{
+                    "id": "lesson-1",
+                    "title": "Lesson",
+                    "status_label": "直播中",
+                    "content": {
+                        "api_pass": {"ppt": "secret-token", "ppt_status": "running"},
+                        "file_list": [
+                            {"file_name": "https://classroom.guet.edu.cn/play/recording.mp4", "file_type": "mp4"},
+                        ],
+                    },
+                }],
+            }},
+        })
+        self.file("Course/Lesson/Course_Lesson_课件.pptx", b"offline-pptx-bytes")
+
+        overview = self.api("GET", "/overview").json()
+        self.assertFalse(overview["session"]["is_logged_in"])
+        self.assertTrue(overview["from_cache"])
+        self.assertIsNotNone(overview["cache_updated_at"])
+        self.assertEqual(overview["live_lessons"], [])
+        self.assertEqual(overview["selected_term_id"], "term-1")
+        self.assertEqual([c["id"] for c in overview["courses"]], ["course-1"])
+        self.assertEqual([t["name"] for t in overview["terms"]], ["2026-2027 第 1 学期", "2025-2026 第 2 学期"])
+
+        all_overview = self.api("GET", "/overview?term_id=__all__").json()
+        self.assertIsNone(all_overview["selected_term_id"])
+        self.assertEqual([c["id"] for c in all_overview["courses"]], ["course-1", "course-old"])
+        self.api("GET", "/overview?term_id=unknown", 404)
+
+        terms = self.api("GET", "/terms").json()
+        self.assertTrue(terms["from_cache"])
+        self.assertEqual([t["id"] for t in terms["terms"]], ["term-1", "term-2"])
+
+        courses = self.api("GET", "/courses?term_id=term-1").json()
+        self.assertTrue(courses["from_cache"])
+        self.assertEqual([c["id"] for c in courses["courses"]], ["course-1"])
+
+        detail = self.api("GET", "/courses/course-1").json()
+        self.assertTrue(detail["from_cache"])
+        self.assertFalse(detail["needs_refresh"])
+        self.assertFalse(detail["lessons"][0]["is_live"])
+        self.assertEqual(detail["lessons"][0]["status_label"], "录播已生成")
+        self.api("GET", "/courses/course-uncached", 409)
+
+        with patch.object(self.classroom, "download_lesson_export") as export_mock:
+            ppt_resp = self.api("GET", LESSON + "/ppt")
+            self.assertEqual(ppt_resp.content, b"offline-pptx-bytes")
+            export_mock.assert_not_called()
+            self.api("GET", "/courses/course-1/lessons/lesson-missing/ppt", 409)
+
+        self.semesters.assert_not_called()
+        self.list_courses.assert_not_called()
+        self.get_detail.assert_not_called()
+        self.refresh_detail.assert_not_called()
+        self.live_list.assert_not_called()
+
+        for path in (
+            "/overview?refresh=true",
+            "/terms?refresh=true",
+            "/courses?refresh=true",
+            "/courses/course-1?refresh=true",
+            LESSON + "/live",
+        ):
+            self.api("GET", path, 409)
+        self.api("POST", LESSON + "/download", 409)
+
+    def test_signed_out_falls_back_to_cached_course_details_when_course_list_cache_missing(self):
+        self.sessions.return_value = SessionStatus(False, "signed out")
+        ClassroomClient(self.config).cache.set("course_detail_course-1", {
+            "params": {"result": {
+                "id": "course-1",
+                "title": "Fallback Course",
+                "teacher": "Teacher",
+                "subject": [{"id": "lesson-1", "title": "Lesson 1", "content": {"file_list": []}}],
+            }},
+        })
+        overview = self.api("GET", "/overview").json()
+        self.assertTrue(overview["from_cache"])
+        self.assertEqual([c["id"] for c in overview["courses"]], ["course-1"])
+        self.assertEqual(overview["courses"][0]["title"], "Fallback Course")
+        self.assertEqual(overview["live_lessons"], [])
+
+        courses = self.api("GET", "/courses").json()
+        self.assertTrue(courses["from_cache"])
+        self.assertEqual([c["id"] for c in courses["courses"]], ["course-1"])
+        self.semesters.assert_not_called()
+        self.list_courses.assert_not_called()
+        self.live_list.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

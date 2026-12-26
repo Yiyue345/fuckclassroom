@@ -74,6 +74,7 @@ export interface OverviewResponse {
   current_term_id?: string | null
   updated_at?: string
   from_cache?: boolean
+  cache_updated_at?: string | null
   stale?: boolean
   error?: string | null
   selected_term_id: string | null
@@ -92,6 +93,8 @@ export interface CoursesResponse {
   term_id: string | null
   page: number
   page_size: number
+  from_cache?: boolean
+  cache_updated_at?: string | null
 }
 
 export interface LessonResourceItem {
@@ -128,6 +131,8 @@ export interface LessonItem {
 
 export interface CourseDetailResponse {
   needs_refresh?: boolean
+  from_cache?: boolean
+  cache_updated_at?: string | null
   ai_summary_enabled?: boolean
   course: CourseItem
   lessons: LessonItem[]

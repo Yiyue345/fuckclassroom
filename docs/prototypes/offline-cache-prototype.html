@@ -1,0 +1,4113 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FuckClassroom — 离线缓存与登录自动同步交互原型</title>
+  <style>
+    /* =========================================================================
+     * Fluent 2 Canonical Design Tokens (1:1 parity with @fuckclassroom/ui-kit)
+     * ========================================================================= */
+    :root {
+      color-scheme: light;
+      --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      --font-display: var(--font-sans);
+      --font-mono: "Cascadia Code", Consolas, monospace;
+
+      --bg: #f3f3f3;
+      --surface: rgba(255, 255, 255, 0.78);
+      --surface-subtle: rgba(255, 255, 255, 0.45);
+      --surface-hover: rgba(0, 0, 0, 0.036);
+      --surface-pressed: rgba(0, 0, 0, 0.022);
+      --surface-solid: #ffffff;
+      --canvas-bg: rgba(255, 255, 255, 0.62);
+      --acrylic: rgba(252, 252, 252, 0.92);
+
+      --text: #1a1a1a;
+      --text-soft: #5c5c5c;
+      --text-muted: #787878;
+
+      --border: rgba(0, 0, 0, 0.064);
+      --border-strong: rgba(0, 0, 0, 0.14);
+      --stroke-hairline: rgba(0, 0, 0, 0.058);
+      --stroke-bottom: rgba(0, 0, 0, 0.155);
+
+      --primary: #005fb8;
+      --primary-on: #ffffff;
+      --primary-soft: rgba(0, 95, 184, 0.09);
+      --primary-hover: #00529e;
+
+      --green: #0f7b0f;
+      --green-soft: #dff6dd;
+      --amber: #9d5d00;
+      --amber-soft: #fff4ce;
+      --red: #c42b1c;
+      --red-soft: #fde7e9;
+
+      --backdrop: rgba(15, 23, 36, 0.28);
+      --shadow-flyout: 0 8px 24px rgba(0, 0, 0, 0.11), 0 1px 4px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.06);
+      --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.20), 0 2px 10px rgba(0, 0, 0, 0.07), 0 0 0 1px rgba(0, 0, 0, 0.07);
+      --focus-ring: 0 0 0 3px var(--primary-soft);
+
+      --radius-xs: 4px;
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 10px;
+      --ease-in-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+      --font-xs: 12px;
+      --font-sm: 13px;
+      --font-md: 14px;
+      --font-lg: 16px;
+      --font-xl: 20px;
+
+      --titlebar-h: 42px;
+      --sidebar-w: 212px;
+      --control-h-sm: 30px;
+      --control-h: 32px;
+
+      --proto-bar-bg: #1e2430;
+      --proto-bar-border: rgba(255, 255, 255, 0.1);
+      --proto-bar-text: #e6ebf5;
+      --proto-bar-muted: #98a4b8;
+      --proto-chip-bg: rgba(255, 255, 255, 0.07);
+      --proto-chip-hover: rgba(255, 255, 255, 0.13);
+      --proto-chip-active: #375bd2;
+      --outer-desk: #dde3ec;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #202020;
+      --surface: rgba(255, 255, 255, 0.052);
+      --surface-subtle: rgba(255, 255, 255, 0.028);
+      --surface-hover: rgba(255, 255, 255, 0.058);
+      --surface-pressed: rgba(255, 255, 255, 0.032);
+      --surface-solid: #2b2b2e;
+      --canvas-bg: rgba(38, 38, 41, 0.56);
+      --acrylic: rgba(42, 42, 46, 0.92);
+
+      --text: #f5f5f5;
+      --text-soft: rgba(255, 255, 255, 0.74);
+      --text-muted: rgba(255, 255, 255, 0.48);
+
+      --border: rgba(255, 255, 255, 0.072);
+      --border-strong: rgba(255, 255, 255, 0.145);
+      --stroke-hairline: rgba(255, 255, 255, 0.068);
+      --stroke-bottom: rgba(255, 255, 255, 0.09);
+
+      --primary: #60cdff;
+      --primary-on: #001f2e;
+      --primary-soft: rgba(96, 205, 255, 0.13);
+      --primary-hover: #7ad5ff;
+
+      --green: #6ccb5f;
+      --green-soft: rgba(108, 203, 95, 0.15);
+      --amber: #fce100;
+      --amber-soft: rgba(252, 225, 0, 0.14);
+      --red: #ff99a4;
+      --red-soft: rgba(255, 153, 164, 0.15);
+
+      --backdrop: rgba(0, 0, 0, 0.54);
+      --shadow-flyout: 0 12px 28px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.085);
+      --shadow-dialog: 0 28px 68px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.10);
+
+      --proto-bar-bg: #14171f;
+      --outer-desk: #111318;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: var(--font-sans);
+      font-size: var(--font-md);
+      line-height: 1.5;
+      background: var(--outer-desk);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+    .mono { font-family: var(--font-mono); }
+
+    /* =========================================================================
+     * Top Prototype Scenario Bar (cleanly separated from desktop window)
+     * ========================================================================= */
+    .proto-layout {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    .proto-bar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 14px;
+      background: var(--proto-bar-bg);
+      color: var(--proto-bar-text);
+      border-bottom: 1px solid var(--proto-bar-border);
+      font-size: 12px;
+      flex-wrap: wrap;
+      user-select: none;
+    }
+
+    .proto-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .proto-label {
+      color: var(--proto-bar-muted);
+      font-size: 11.5px;
+      margin-right: 2px;
+    }
+
+    .proto-sep {
+      width: 1px;
+      height: 16px;
+      background: rgba(255, 255, 255, 0.14);
+      margin: 0 4px;
+    }
+
+    .proto-btn {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: var(--radius-xs);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: var(--proto-chip-bg);
+      color: var(--proto-bar-text);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+
+    .proto-btn:hover { background: var(--proto-chip-hover); }
+
+    .proto-btn.active {
+      background: var(--proto-chip-active);
+      border-color: #5b7df0;
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .proto-btn--accent {
+      background: rgba(108, 203, 95, 0.18);
+      border-color: rgba(108, 203, 95, 0.45);
+      color: #a9eb9f;
+      font-weight: 600;
+    }
+    .proto-btn--accent:hover { background: rgba(108, 203, 95, 0.28); }
+
+    /* =========================================================================
+     * Realistic Desktop App Window Frame
+     * ========================================================================= */
+    .desk-stage {
+      flex: 1;
+      min-height: 0;
+      padding: 12px;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+    }
+
+    .app-window {
+      width: 100%;
+      max-width: 1460px;
+      height: 100%;
+      background: var(--bg);
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-dialog);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+      transition: background-color 200ms ease, color 200ms ease;
+    }
+
+    /* Titlebar */
+    .titlebar {
+      height: var(--titlebar-h);
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: minmax(180px, 1fr) minmax(240px, 380px) minmax(200px, 1fr);
+      align-items: center;
+      padding-left: 8px;
+      user-select: none;
+      z-index: 30;
+    }
+
+    .tb-left, .tb-right {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      height: 100%;
+      min-width: 0;
+    }
+    .tb-right { justify-content: flex-end; }
+
+    .icon-btn {
+      width: 34px;
+      height: 30px;
+      border-radius: var(--radius-xs);
+      border: none;
+      background: transparent;
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 110ms ease, opacity 110ms ease;
+    }
+    .icon-btn:hover:not(:disabled) { background: var(--surface-hover); }
+    .icon-btn:active:not(:disabled) { background: var(--surface-pressed); }
+    .icon-btn:disabled { opacity: 0.3; cursor: default; }
+
+    .tb-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 6px;
+      min-width: 0;
+    }
+
+    .app-mark { width: 20px; height: 20px; display: grid; place-items: center; flex-shrink: 0; }
+    .tb-title { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; }
+
+    .tb-search {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      border-bottom-color: var(--stroke-bottom);
+      background: var(--surface);
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font: inherit;
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .tb-search:hover { background: var(--surface-solid); border-color: var(--border-strong); color: var(--text-soft); }
+    .tb-search span { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .kbd {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      flex: none !important;
+    }
+
+    /* Non-pill titlebar task indicator & toast */
+    .tb-activity {
+      height: 26px;
+      padding: 0 9px;
+      margin-right: 4px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text-soft);
+      font: inherit;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .tb-activity:hover { background: var(--surface-solid); color: var(--text); }
+
+    .tb-toast {
+      height: 28px;
+      padding: 0 10px;
+      margin-right: 4px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border);
+      background: var(--surface-solid);
+      color: var(--text);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      max-width: 340px;
+      animation: toast-in 180ms var(--ease-in-out);
+    }
+    .tb-toast.tone-info { border-left: 3px solid var(--primary); }
+    .tb-toast.tone-success { border-left: 3px solid var(--green); }
+    .tb-toast.tone-warning { border-left: 3px solid var(--amber); }
+
+    .tb-toast__text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .tb-toast__act {
+      border: none;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: var(--radius-xs);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .tb-toast__act:hover { background: var(--primary); color: var(--primary-on); }
+
+    .tb-toast__close {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 13px;
+      line-height: 1;
+    }
+
+    @keyframes toast-in {
+      from { opacity: 0; transform: translateY(-4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .spin-ring {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      border: 1.8px solid var(--primary);
+      border-right-color: transparent;
+      animation: spin 800ms linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .captions { display: flex; height: 100%; margin-left: 4px; }
+    .cap-btn {
+      width: 44px;
+      height: 100%;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 90ms ease, color 90ms ease;
+    }
+    .cap-btn:hover { background: var(--surface-hover); }
+    .cap-btn.close:hover { background: #c42b1c; color: #ffffff; }
+
+    /* =========================================================================
+     * NavigationView (Mica) + Layer-1 Workspace Canvas
+     * ========================================================================= */
+    .body-split {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+    }
+
+    .nav {
+      width: var(--sidebar-w);
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 4px 8px 10px;
+      transition: width 220ms var(--ease-in-out);
+      overflow: hidden;
+      position: relative;
+      user-select: none;
+    }
+    .nav.compact { width: 52px; }
+
+    .nav-indicator {
+      position: absolute;
+      left: 8px;
+      top: 0;
+      width: 3px;
+      height: 16px;
+      border-radius: 2px;
+      background: var(--primary);
+      pointer-events: none;
+      transition: transform 220ms var(--ease-in-out), opacity 140ms ease;
+      z-index: 5;
+    }
+
+    .nav-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-sep { height: 1px; background: var(--border); margin: 8px 10px; flex-shrink: 0; }
+
+    .nav-item {
+      height: 36px;
+      padding: 0 10px 0 11px;
+      border-radius: var(--radius-xs);
+      border: none;
+      background: transparent;
+      color: var(--text-soft);
+      font: inherit;
+      font-size: 13.5px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 110ms ease, color 110ms ease;
+    }
+    .nav-item:hover { background: var(--surface-hover); color: var(--text); }
+    .nav-item.active { background: var(--surface-hover); color: var(--text); font-weight: 600; }
+    .nav-ico { width: 16px; height: 16px; flex-shrink: 0; display: grid; place-items: center; }
+    .nav-item.active .nav-ico { color: var(--primary); }
+    .nav-lbl { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+    .nav.compact .nav-lbl, .nav.compact .nav-count { display: none; }
+
+    .nav-count {
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      padding: 0 5px;
+      height: 18px;
+      border-radius: var(--radius-xs);
+      background: var(--primary-soft);
+      color: var(--primary);
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .nav-footer {
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .canvas {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      background: var(--canvas-bg);
+      border-top-left-radius: 8px;
+      border-top: 1px solid var(--stroke-hairline);
+      border-left: 1px solid var(--stroke-hairline);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .plugin-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* =========================================================================
+     * Shared Fluent 2 Controls (Buttons, Inputs, Selects, Tabs, Non-Pill Tags)
+     * ========================================================================= */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: var(--control-h-sm);
+      padding: 0 11px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-strong);
+      border-bottom-color: var(--stroke-bottom);
+      background: var(--surface-solid);
+      color: var(--text);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+    }
+    .btn:hover:not(:disabled) { background: var(--surface-hover); }
+    .btn:active:not(:disabled) { background: var(--surface-pressed); }
+    .btn:disabled { opacity: 0.48; cursor: not-allowed; }
+
+    .btn--primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-on);
+      font-weight: 600;
+    }
+    .btn--primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+
+    .btn--ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-soft);
+    }
+    .btn--ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+
+    .btn--md { height: 34px; padding: 0 14px; font-size: 13px; }
+
+    .select, .input {
+      height: var(--control-h-sm);
+      padding: 0 10px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-strong);
+      border-bottom-color: var(--stroke-bottom);
+      background: var(--surface-solid);
+      color: var(--text);
+      font: inherit;
+      font-size: 12.5px;
+      outline: none;
+    }
+    .select:focus, .input:focus {
+      border-bottom: 2px solid var(--primary);
+    }
+    .select:disabled, .input:disabled { opacity: 0.5; cursor: not-allowed; }
+    .input::placeholder { color: var(--text-muted); }
+
+    /* Non-pill Tag System (dot for classroom, line for processing) */
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.3;
+      white-space: nowrap;
+      --tag-fg: var(--text-soft);
+      color: var(--tag-fg);
+    }
+    .tag--primary { --tag-fg: var(--primary); }
+    .tag--success { --tag-fg: var(--green); }
+    .tag--warning { --tag-fg: var(--amber); }
+    .tag--danger { --tag-fg: var(--red); }
+    .tag--neutral { --tag-fg: var(--text-muted); }
+
+    /* classroom: dot tag */
+    [data-fc-tag="dot"] .tag::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--tag-fg);
+      flex-shrink: 0;
+    }
+    [data-fc-tag="dot"] .tag--pulse::before {
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+    [data-fc-tag="dot"] .tag--plain::before { display: none; }
+
+    /* processing: line tag */
+    [data-fc-tag="line"] .tag {
+      padding: 0 1px 2px;
+      border-bottom: 1.5px solid color-mix(in srgb, var(--tag-fg) 58%, transparent);
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.82); }
+    }
+
+    /* Underline Tabs */
+    .tabs {
+      display: flex;
+      gap: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 12px;
+      border: none;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+      background: transparent;
+      color: var(--text-soft);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 120ms ease, background 120ms ease;
+    }
+    .tab-btn:hover { color: var(--text); background: var(--surface-hover); border-radius: var(--radius-xs) var(--radius-xs) 0 0; }
+    .tab-btn.active { color: var(--primary); font-weight: 600; border-bottom-color: var(--primary); }
+    .tab-count { font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; font-weight: 400; }
+    .tab-btn.active .tab-count { color: var(--text-soft); }
+
+    /* Single-line Calm Offline Cache Notice */
+    .cache-notice {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--amber);
+      font-size: 13px;
+      color: var(--text);
+    }
+    .cache-notice--restoring {
+      border-left-color: var(--primary);
+    }
+    .cache-notice__left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    .cache-notice__dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--amber);
+      flex-shrink: 0;
+    }
+    .cache-notice__text {
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    /* Clean Empty State */
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 52px 24px;
+      gap: 10px;
+    }
+    .empty-state__title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .empty-state__desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--text-muted);
+      max-width: 380px;
+    }
+    .empty-state__actions {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* =========================================================================
+     * Classroom Plugin (2col top strip + dot tags + group container)
+     * ========================================================================= */
+    .cr-header {
+      position: sticky;
+      top: 0;
+      z-index: 15;
+      background: var(--acrylic);
+      backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 28px 0;
+    }
+    .cr-header__top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .cr-header__brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .cr-header__title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+    .cr-header__controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .cr-header__tabs { margin-top: 12px; }
+    .cr-header__tabs .tabs { border-bottom: none; }
+
+    .cr-main {
+      width: 100%;
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 20px 28px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* 2col Top Strip + Group Container (NO nested card-in-card) */
+    .cr-top-strip {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 14px;
+    }
+    .cr-top-strip--2col {
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+    }
+
+    .cr-live-group {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--green);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .cr-group-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .cr-sec-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .cr-live-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .cr-live-item__title {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .cr-live-item__meta {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    /* Grouped KPI Strip — flat hairline dividers inside one group container */
+    .cr-stats-group {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .cr-stats-cells {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+    }
+    .cr-top-strip--2col .cr-stats-cells {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      row-gap: 12px;
+    }
+    .cr-stat-cell {
+      padding: 2px 12px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .cr-stat-cell:first-child { padding-left: 0; }
+    .cr-stat-cell:last-child { border-right: none; }
+    .cr-top-strip--2col .cr-stat-cell:nth-child(2n) { border-right: none; }
+    .cr-top-strip--2col .cr-stat-cell:nth-child(odd) { padding-left: 0; }
+    .cr-stat-cell--click { cursor: pointer; }
+    .cr-stat-cell--click:hover .cr-stat-val { color: var(--primary); }
+    .cr-stat-lbl { font-size: 12px; color: var(--text-muted); }
+    .cr-stat-val { font-size: 22px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+    .cr-stat-val--primary { color: var(--primary); }
+    .cr-stat-val--green { color: var(--green); }
+    .cr-stat-sub { font-size: 11.5px; color: var(--text-soft); }
+
+    /* Course Catalog Section (flat header + single-layer tiles, ZERO card-in-card) */
+    .cr-section {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .cr-section__bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .cr-section__left {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .cr-section__count {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .cr-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .cr-search { width: 230px; }
+
+    .toggle-btn {
+      height: var(--control-h-sm);
+      padding: 0 10px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-strong);
+      background: var(--surface-solid);
+      color: var(--text-soft);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .toggle-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+    .toggle-btn.active {
+      background: var(--primary-soft);
+      border-color: var(--primary);
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .toggle-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .toggle-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
+    .toggle-btn.active .toggle-dot { background: var(--green); }
+
+    .cr-course-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 12px;
+    }
+
+    .cr-course-tile {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 15px 16px;
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: border-color 120ms ease, background 120ms ease, transform 130ms var(--ease-in-out);
+    }
+    .cr-course-tile:hover {
+      background: var(--surface-solid);
+      border-color: var(--primary);
+      transform: translateY(-1px);
+    }
+    .cr-course-tile__top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .cr-course-tile__tags {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .cr-course-tile__title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .cr-course-tile__meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--text-soft);
+      flex-wrap: wrap;
+    }
+    .cr-course-tile__foot {
+      margin-top: auto;
+      padding-top: 9px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+    .cr-course-tile__cta { color: var(--primary); font-weight: 600; }
+
+    /* Course Detail Split View */
+    .cr-detail-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      flex-wrap: wrap;
+    }
+    .cr-detail-bar__left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .cr-detail-bar__title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .cr-detail-bar__meta {
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .cr-detail-split {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    .cr-lesson-sidebar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .cr-lesson-sidebar__head {
+      padding: 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .cr-filter-row { display: flex; gap: 6px; }
+    .cr-filter-row .toggle-btn { height: 26px; padding: 0 8px; font-size: 11.5px; }
+
+    .cr-lesson-list {
+      display: flex;
+      flex-direction: column;
+      max-height: 520px;
+      overflow-y: auto;
+    }
+    .cr-lesson-row {
+      width: 100%;
+      text-align: left;
+      padding: 11px 12px;
+      border: none;
+      border-bottom: 1px solid var(--border);
+      border-left: 3px solid transparent;
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: background 100ms ease;
+    }
+    .cr-lesson-row:last-child { border-bottom: none; }
+    .cr-lesson-row:hover { background: var(--surface-hover); }
+    .cr-lesson-row.active {
+      background: var(--primary-soft);
+      border-left-color: var(--primary);
+    }
+    .cr-lesson-row__top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+    .cr-lesson-row__title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      line-height: 1.35;
+    }
+    .cr-lesson-row__tags {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Right Workspace: Player + PPT + Resources */
+    .cr-lesson-workspace {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .cr-surface-group {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .cr-lesson-title-bar {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .cr-lesson-title-bar h3 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .cr-lesson-meta-line {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* Replay Grid: Video + Offline PPT side by side */
+    .replay-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(260px, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+    .replay-grid--single {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .media-stage {
+      background: #10151e;
+      color: #eef3fb;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .media-screen {
+      aspect-ratio: 16 / 9;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      background: radial-gradient(circle at 30% 25%, #1d2a40 0%, #10151e 72%);
+      text-align: center;
+      gap: 10px;
+    }
+    .media-screen__badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: var(--radius-xs);
+      background: rgba(0, 0, 0, 0.52);
+      color: #dbe7ff;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .media-screen__live {
+      background: rgba(196, 43, 28, 0.85);
+      color: #ffffff;
+      border-color: transparent;
+    }
+    .media-play-big {
+      width: 48px;
+      height: 48px;
+      border-radius: var(--radius-sm);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 120ms ease, transform 120ms ease;
+    }
+    .media-play-big:hover { background: rgba(255, 255, 255, 0.22); transform: scale(1.03); }
+
+    .media-controls {
+      padding: 8px 12px;
+      background: rgba(0, 0, 0, 0.45);
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .media-scrubber {
+      flex: 1;
+      accent-color: #60cdff;
+      cursor: pointer;
+    }
+    .media-ctrl-btn {
+      border: none;
+      background: transparent;
+      color: #e6eefc;
+      font: inherit;
+      font-size: 12px;
+      padding: 3px 6px;
+      border-radius: var(--radius-xs);
+      cursor: pointer;
+    }
+    .media-ctrl-btn:hover { background: rgba(255, 255, 255, 0.12); }
+
+    /* Offline PPT Slide Viewer */
+    .ppt-pane {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-left: 14px;
+      border-left: 1px solid var(--border);
+    }
+    .ppt-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .ppt-slide-canvas {
+      aspect-ratio: 16 / 10;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-strong);
+      background: #ffffff;
+      color: #182030;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+    }
+    html[data-theme="dark"] .ppt-slide-canvas {
+      background: #1c222d;
+      color: #edf2fa;
+    }
+    .ppt-slide__kicker {
+      font-size: 10.5px;
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .ppt-slide__title {
+      margin: 4px 0 6px;
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.3;
+    }
+    .ppt-slide__list {
+      margin: 0;
+      padding-left: 16px;
+      font-size: 11.5px;
+      line-height: 1.55;
+      color: inherit;
+      opacity: 0.86;
+    }
+    .ppt-slide__foot {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      opacity: 0.55;
+      border-top: 1px solid rgba(128, 128, 128, 0.22);
+      padding-top: 5px;
+      margin-top: 6px;
+    }
+    .ppt-nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ppt-thumbs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .ppt-thumb {
+      padding: 5px 7px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text-soft);
+      font: inherit;
+      font-size: 11px;
+      text-align: left;
+      cursor: pointer;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .ppt-thumb.active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 600;
+    }
+
+    /* Hairline Resource Rows inside detail */
+    .res-list {
+      display: flex;
+      flex-direction: column;
+      border-top: 1px solid var(--border);
+    }
+    .res-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 2px;
+      border-bottom: 1px solid var(--border);
+    }
+    .res-row:last-child { border-bottom: none; }
+    .res-row__main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .res-row__title { font-size: 13.5px; font-weight: 500; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .res-row__sub { font-size: 12px; color: var(--text-muted); }
+
+    /* =========================================================================
+     * Processing Plugin (1col + line tags + flat hairline container)
+     * ========================================================================= */
+    .proc-page {
+      width: 100%;
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 24px 32px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .proc-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .proc-title {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .proc-filters {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .proc-filters__course { flex: 1 1 220px; max-width: 320px; }
+    .proc-filters__search { flex: 1 1 160px; max-width: 220px; }
+
+    /* Flat hairline container */
+    .flat-surface {
+      background: transparent;
+      border: none;
+      border-top: 1px solid var(--border);
+    }
+    .flat-cmdbar {
+      min-height: 44px;
+      padding: 8px 2px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--border);
+    }
+    .flat-cmdbar__grp {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .flat-divider { width: 1px; height: 15px; background: var(--border); }
+
+    .check-box {
+      width: 17px;
+      height: 17px;
+      border-radius: 4px;
+      border: 1.5px solid var(--border-strong);
+      background: var(--surface-solid);
+      color: var(--primary-on);
+      display: inline-grid;
+      place-items: center;
+      padding: 0;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .check-box.checked { background: var(--primary); border-color: var(--primary); }
+    .check-box.done { background: var(--surface-hover); border-color: var(--border); color: var(--text-muted); cursor: default; }
+    .check-box:disabled:not(.done) { opacity: 0.4; cursor: not-allowed; }
+
+    .flat-row {
+      position: relative;
+      min-height: 54px;
+      padding: 10px 8px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      border-bottom: 1px solid var(--stroke-hairline);
+      cursor: pointer;
+      transition: background 110ms ease;
+    }
+    .flat-row:hover { background: var(--surface-hover); }
+    .flat-row.selected { background: var(--primary-soft); }
+    .flat-row.done { cursor: default; }
+    .flat-row.done:hover { background: transparent; }
+    .flat-row__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .flat-row__top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .flat-row__title { font-size: 14px; font-weight: 500; color: var(--text); }
+    .flat-row.done .flat-row__title { color: var(--text-soft); }
+    .flat-row__meta { font-size: 12px; color: var(--text-muted); }
+    .flat-row__actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+    .flat-progress-bar {
+      height: 3px;
+      width: 100%;
+      background: var(--border);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .flat-progress-bar > i {
+      display: block;
+      height: 100%;
+      background: var(--primary);
+      transition: width 240ms var(--ease-in-out);
+    }
+
+    /* Inline Switch (non-pill 4px rounded track) */
+    .switch-lbl {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      color: var(--text-soft);
+      cursor: pointer;
+      user-select: none;
+    }
+    .switch-track {
+      width: 32px;
+      height: 18px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-hover);
+      padding: 2px;
+      display: inline-flex;
+      align-items: center;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .switch-track.on { background: var(--primary); border-color: var(--primary); }
+    .switch-thumb {
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: var(--text-muted);
+      transition: transform 140ms ease, background 140ms ease;
+    }
+    .switch-track.on .switch-thumb { transform: translateX(14px); background: var(--primary-on); }
+
+    /* Reader View (Processing) */
+    .reader-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .reader-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+    .reader-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 0 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+      flex-wrap: wrap;
+    }
+    .reader-body {
+      border-top: 1px solid var(--border);
+      padding: 16px 2px;
+      font-size: 14px;
+      line-height: 1.75;
+    }
+    .reader-body h3 { margin: 0 0 10px; font-size: 16px; }
+    .reader-body h4 { margin: 16px 0 6px; font-size: 14px; color: var(--primary); }
+    .reader-body p { margin: 0 0 10px; }
+    .reader-body ul { margin: 0 0 10px; padding-left: 20px; }
+    .reader-body blockquote {
+      margin: 10px 0;
+      padding: 8px 12px;
+      border-left: 3px solid var(--primary);
+      background: var(--surface-subtle);
+      color: var(--text-soft);
+    }
+    .reader-raw {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.65;
+      white-space: pre-wrap;
+      color: var(--text);
+    }
+
+    /* =========================================================================
+     * AI Summary Slide-Over Drawer (spatial continuity from right edge)
+     * ========================================================================= */
+    .drawer-backdrop {
+      position: absolute;
+      inset: var(--titlebar-h) 0 0 0;
+      background: var(--backdrop);
+      z-index: 40;
+      display: flex;
+      justify-content: flex-end;
+      animation: fade-in 150ms ease;
+    }
+    .drawer-panel {
+      width: min(460px, 92%);
+      height: 100%;
+      background: var(--surface-solid);
+      border-left: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-dialog);
+      display: flex;
+      flex-direction: column;
+      animation: slide-left 210ms var(--ease-in-out);
+    }
+    .drawer-head {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .drawer-head h3 { margin: 0; font-size: 15.5px; font-weight: 700; }
+    .drawer-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 20px 28px;
+      font-size: 13.5px;
+      line-height: 1.7;
+    }
+    .drawer-body h4 { margin: 14px 0 6px; font-size: 13.5px; color: var(--primary); }
+    .drawer-body h4:first-child { margin-top: 0; }
+    .drawer-body ul { margin: 0 0 10px; padding-left: 18px; }
+    .drawer-body li { margin: 4px 0; }
+
+    @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes slide-left { from { transform: translateX(28px); opacity: 0.4; } to { transform: translateX(0); opacity: 1; } }
+
+    /* Responsive adjustments */
+    @media (max-width: 1040px) {
+      .cr-detail-split { grid-template-columns: 1fr; }
+      .replay-grid { grid-template-columns: 1fr; }
+      .ppt-pane { padding-left: 0; padding-top: 12px; border-left: none; border-top: 1px solid var(--border); }
+      .cr-top-strip--2col { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 780px) {
+      .desk-stage { padding: 0; }
+      .app-window { border-radius: 0; border: none; }
+      .nav { width: 52px; }
+      .nav .nav-lbl, .nav .nav-count { display: none; }
+      .titlebar { grid-template-columns: auto 1fr auto; }
+      .cr-stats-cells { grid-template-columns: repeat(2, 1fr); row-gap: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="proto-layout">
+    <!-- Top Prototype Scenario Bar -->
+    <div class="proto-bar" role="region" aria-label="原型场景控制栏">
+      <div class="proto-group">
+        <span class="proto-label">页面</span>
+        <button type="button" class="proto-btn" data-proto-page="classroom">课程录播</button>
+        <button type="button" class="proto-btn" data-proto-page="processing">课次文字提取</button>
+        <span class="proto-sep"></span>
+        <span class="proto-label">登录与缓存状态</span>
+        <button type="button" class="proto-btn" data-proto-state="offline_cached">未登录 · 有本地缓存</button>
+        <button type="button" class="proto-btn" data-proto-state="restoring">自动登录中 · 先看缓存</button>
+        <button type="button" class="proto-btn" data-proto-state="logged_in">已登录 · 实时已同步</button>
+        <button type="button" class="proto-btn" data-proto-state="offline_empty">未登录 · 无本地缓存</button>
+        <button type="button" class="proto-btn proto-btn--accent" id="proto-finish-sync" style="display:none;">模拟完成登录同步</button>
+      </div>
+      <div class="proto-group">
+        <button type="button" class="proto-btn" id="proto-theme-btn">深色主题</button>
+      </div>
+    </div>
+
+    <!-- Realistic Desktop App Window -->
+    <div class="desk-stage">
+      <div class="app-window" id="app-window">
+        <!-- Titlebar -->
+        <header class="titlebar">
+          <div class="tb-left">
+            <button type="button" class="icon-btn" id="btn-back" title="返回" disabled>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="btn-nav-toggle" title="折叠导航栏">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
+            </button>
+            <div class="tb-brand">
+              <div class="app-mark" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 128 128" fill="none" shape-rendering="geometricPrecision">
+                  <rect x="4" y="4" width="120" height="120" rx="24" fill="#375BD2" />
+                  <rect x="33" y="33" width="63" height="10" fill="#FFFFFF" />
+                  <rect x="33" y="60" width="52" height="10" fill="#FFFFFF" />
+                  <rect x="33" y="87" width="39" height="10" fill="#FFFFFF" />
+                </svg>
+              </div>
+              <span class="tb-title">FuckClassroom</span>
+            </div>
+          </div>
+
+          <button type="button" class="tb-search" id="btn-search-jump">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.8"/><path d="M10.8 10.8L14 14" stroke-linecap="round"/></svg>
+            <span>搜索课程、课次或转写文本</span>
+            <span class="kbd">Ctrl K</span>
+          </button>
+
+          <div class="tb-right">
+            <div id="tb-toast-slot"></div>
+            <button type="button" class="tb-activity" id="tb-activity-btn" style="display:none;">
+              <span class="spin-ring"></span>
+              <span id="tb-activity-label">1 个任务</span>
+            </button>
+            <button type="button" class="icon-btn" id="btn-theme-toggle" title="切换主题" aria-label="切换主题"></button>
+            <div class="captions">
+              <button type="button" class="cap-btn" data-cap="min" title="最小化">
+                <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.1"/></svg>
+              </button>
+              <button type="button" class="cap-btn" data-cap="max" title="最大化">
+                <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+              </button>
+              <button type="button" class="cap-btn close" data-cap="close" title="关闭">
+                <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.8 1.8l6.4 6.4M8.2 1.8l-6.4 6.4" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <!-- Body Split: Mica Sidebar + Layer-1 Canvas -->
+        <div class="body-split">
+          <aside class="nav" id="sidebar">
+            <div class="nav-indicator" id="nav-indicator"></div>
+            <nav class="nav-scroll">
+              <button type="button" class="nav-item" data-nav="overview">
+                <span class="nav-ico">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.5 7.2L8 2.5l5.5 4.7V13.5h-3.8V9.8H6.3v3.7H2.5V7.2Z"/></svg>
+                </span>
+                <span class="nav-lbl">主页</span>
+              </button>
+              <button type="button" class="nav-item" data-nav="tasks">
+                <span class="nav-ico">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4.5h10M3 8h10M3 11.5h6.5"/></svg>
+                </span>
+                <span class="nav-lbl">任务</span>
+                <span class="nav-count" id="nav-task-count" style="display:none;">1</span>
+              </button>
+              <div class="nav-sep"></div>
+              <button type="button" class="nav-item active" data-nav="classroom">
+                <span class="nav-ico">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="3" width="12" height="8.5" rx="1.5"/><path d="M6.5 5.8l3.5 1.9-3.5 1.9V5.8Z" fill="currentColor" stroke="none"/><path d="M5.5 13.5h5" stroke-linecap="round"/></svg>
+                </span>
+                <span class="nav-lbl">课程录播</span>
+              </button>
+              <button type="button" class="nav-item" data-nav="processing">
+                <span class="nav-ico">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 2.5h6l3 3v8h-9v-11Z"/><path d="M9.5 2.5v3h3M5.8 8h4.4M5.8 10.6h3"/></svg>
+                </span>
+                <span class="nav-lbl">课次文字提取</span>
+              </button>
+              <button type="button" class="nav-item" data-nav="downloads">
+                <span class="nav-ico">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.2h4l1.4 1.5h5.6v7.3h-11V4.2Z"/></svg>
+                </span>
+                <span class="nav-lbl">本地文件</span>
+              </button>
+            </nav>
+            <div class="nav-footer">
+              <button type="button" class="nav-item" data-nav="settings">
+                <span class="nav-ico">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1" stroke-linecap="round"/></svg>
+                </span>
+                <span class="nav-lbl">设置</span>
+              </button>
+            </div>
+          </aside>
+
+          <!-- Layer-1 Workspace Canvas -->
+          <main class="canvas">
+            <div class="plugin-scroll" id="plugin-root"></div>
+          </main>
+        </div>
+
+        <!-- Slide-over AI Summary Drawer -->
+        <div id="drawer-slot"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // =======================================================================
+      // Mock Dataset (Realistic GUET Academic Courses, Cached & Synced States)
+      // =======================================================================
+      const TERMS = [
+        { id: '2026-1', name: '2026-2027 第 1 学期', current: true },
+        { id: '2025-2', name: '2025-2026 第 2 学期', current: false },
+      ];
+
+      const OS_SLIDES = [
+        {
+          index: 1,
+          short: 'P1 虚拟内存',
+          kicker: '操作系统 · 第 8 讲',
+          title: '虚拟内存与按需分页（Demand Paging）',
+          points: [
+            '进程逻辑地址空间可大于物理内存，仅将活跃页载入主存',
+            '页表项（PTE）包含有效位 V、修改位 M、访问位 R 与物理帧号',
+            '访问 V = 0 的页面时，MMU 触发缺页异常（Page Fault）',
+          ],
+          foot: 'GUET 计算机与信息安全学院 · 离线缓存课件',
+        },
+        {
+          index: 2,
+          short: 'P2 多级页表',
+          kicker: '操作系统 · 第 8 讲',
+          title: '多级页表结构与 TLB 快表加速',
+          points: [
+            '二级页表按需分配内层页表，避免为稀疏地址空间浪费连续内存',
+            'TLB（Translation Lookaside Buffer）缓存热点页表映射',
+            '有效访问时间 EAT = α(t_TLB + t_mem) + (1 - α)(t_TLB + 2·t_mem)',
+          ],
+          foot: 'GUET 计算机与信息安全学院 · 离线缓存课件',
+        },
+        {
+          index: 3,
+          short: 'P3 缺页中断',
+          kicker: '操作系统 · 第 8 讲',
+          title: '缺页中断处理流程（6 步）',
+          points: [
+            '1. 硬件陷入内核并保存现场 → 2. 检查虚拟地址合法性',
+            '3. 寻找空闲物理帧（无空闲则触发页置换）→ 4. 从磁盘换入目标页',
+            '5. 更新页表项并置有效位 V = 1 → 6. 恢复现场，重新执行触发指令',
+          ],
+          foot: 'GUET 计算机与信息安全学院 · 离线缓存课件',
+        },
+      ];
+
+      const NET_SLIDES = [
+        {
+          index: 1,
+          short: 'P1 可靠传输',
+          kicker: '计算机网络 · 第 8 讲',
+          title: 'TCP 滑动窗口与累计确认机制',
+          points: [
+            '发送窗口受接收窗口 rwnd 与拥塞窗口 cwnd 共同约束',
+            '超时重传 RTO 依据 RTT 指数加权移动平均动态估计',
+            '三次重复 ACK 触发快速重传，避免等待完整 RTO 超时',
+          ],
+          foot: 'GUET 计算机与信息安全学院 · 离线缓存课件',
+        },
+        {
+          index: 2,
+          short: 'P2 流量控制',
+          kicker: '计算机网络 · 第 8 讲',
+          title: '端到端流量控制与零窗口探测',
+          points: [
+            '接收方在 TCP 首部通告剩余缓存空间 rwnd',
+            '当 rwnd = 0 时发送方启动持续计时器发送探测报文',
+            '避免接收方窗口更新报文丢失造成双向死锁',
+          ],
+          foot: 'GUET 计算机与信息安全学院 · 离线缓存课件',
+        },
+        {
+          index: 3,
+          short: 'P3 糊涂窗口',
+          kicker: '计算机网络 · 第 8 讲',
+          title: 'Nagle 算法与糊涂窗口综合征预防',
+          points: [
+            '发送端：积累数据至 MSS 或收到前序确认再发小包',
+            '接收端：Clark 方案等待缓存达到 MSS 或一半空间再通告',
+            '交互式低延迟场景可通过 TCP_NODELAY 关闭 Nagle',
+          ],
+          foot: 'GUET 计算机与信息安全学院 · 离线缓存课件',
+        },
+      ];
+
+      const COMPILER_SLIDES = [
+        {
+          index: 1,
+          short: 'P1 LR(0)自动机',
+          kicker: '编译原理 · 第 6 讲',
+          title: 'LR(0) 项目集规范族与移进-归约分析',
+          points: [
+            '项目（Item）通过圆点标记产生式右部已识别前缀',
+            'CLOSURE 闭包与 GOTO 转移函数构造识别活前缀的 DFA',
+            '移进-归约冲突与归约-归约冲突决定文法是否为 LR(0)',
+          ],
+          foot: 'GUET 计算机与信息安全学院 · 离线缓存课件',
+        },
+        {
+          index: 2,
+          short: 'P2 SLR(1)',
+          kicker: '编译原理 · 第 6 讲',
+          title: 'SLR(1) 分析表构造与 FOLLOW 集消歧',
+          points: [
+            '仅在下一输入符号属于 FOLLOW(A) 时才对 A → α· 执行归约',
+            '能够消解大多数简单移进-归约冲突，分析表规模与 LR(0) 相同',
+          ],
+          foot: 'GUET 计算机与信息安全学院 · 离线缓存课件',
+        },
+        {
+          index: 3,
+          short: 'P3 LR(1)展望',
+          kicker: '编译原理 · 第 6 讲',
+          title: '规范 LR(1) 与 LALR(1) 同心项目合并',
+          points: [
+            '每个项目携带精确向前看符号（Lookahead），区分不同归约上下文',
+            'LALR(1) 合并同心项目集，兼顾表达能力与状态表紧凑性',
+          ],
+          foot: 'GUET 计算机与信息安全学院 · 离线缓存课件',
+        },
+      ];
+
+      const COURSES_DATA = [
+        {
+          id: 'cs-os',
+          termId: '2026-1',
+          title: '操作系统',
+          teacher: '张伟',
+          type: '必修课',
+          cachedDetail: true,
+          cachedLessonCount: 8,
+          lessons: [
+            {
+              id: 'os-9',
+              onlineOnlyNew: true,
+              title: '第 9 讲 页面置换算法与工作集模型',
+              startAt: '2026-12-26 08:20',
+              durationSec: 2700,
+              lecturer: '张伟',
+              room: '花江 16 教 204',
+              hasLocalVideo: false,
+              localVideoFile: null,
+              hasLocalPpt: false,
+              slides: OS_SLIDES,
+              hasTranscript: false,
+              hasOcr: false,
+              hasSummary: false,
+              hasOnlineVideo: true,
+              resources: [
+                { id: 'os-9-v', kind: '录像', title: '第 9 讲 课堂主画面录播.mp4', size: '386 MB', local: false },
+                { id: 'os-9-p', kind: '课件', title: '第 9 讲 页面置换课件.pdf', size: '4.1 MB', local: false },
+              ],
+            },
+            {
+              id: 'os-8',
+              title: '第 8 讲 虚拟内存与分页机制',
+              startAt: '2026-12-23 08:20',
+              durationSec: 2720,
+              lecturer: '张伟',
+              room: '花江 16 教 204',
+              hasLocalVideo: true,
+              localVideoFile: { name: '录像_08_虚拟内存与分页机制.mp4', size: '412 MB', path: '操作系统/第8讲/录像_08.mp4' },
+              hasLocalPpt: true,
+              slides: OS_SLIDES,
+              hasTranscript: true,
+              hasOcr: true,
+              hasSummary: true,
+              hasOnlineVideo: true,
+              transcript: `# 第 8 讲 虚拟内存与分页机制（语音转写）\n\n[00:01:12] 张伟：上一讲我们讨论了连续内存分配的外部碎片问题，今天正式进入虚拟内存与按需分页。\n\n[00:08:45] 张伟：注意看页表项里的有效位（Valid Bit）。如果有效位为 0，说明该页面目前不在物理内存里，MMU 会立刻向 CPU 抛出缺页异常。\n\n[00:19:30] 张伟：为什么现代 64 位系统不用单级线性页表？因为页表本身会占用数 GB 连续空间。采用多级页表后，未映射的虚拟区域不需要分配内层页表。\n\n[00:31:08] 张伟：为了抵消多级页表带来的多次访存开销，硬件引入了 TLB 快表。考试常考有效访问时间 EAT 的计算，大家一定把命中率 α 对应的两次路径画清楚。`,
+              ocr: `# 课件识别（共 3 页）\n\n## 第 1 页：虚拟内存与按需分页\n- 逻辑地址空间 > 物理内存\n- PTE 字段：帧号 | V(有效) | M(修改) | R(访问)\n\n## 第 2 页：多级页表与 TLB\n- EAT = α(t_TLB + t_mem) + (1 - α)(t_TLB + 2·t_mem)\n\n## 第 3 页：缺页中断处理\n- 陷入内核 → 合法性检查 → 找空闲帧 → 磁盘换入 → 更新页表 → 重启指令`,
+              summary: {
+                overview: '本讲围绕虚拟内存的核心抽象展开，重点讲解按需分页、多级页表压缩机制、TLB 快表加速以及缺页中断的完整处理路径。',
+                points: [
+                  '按需分页仅将活跃页载入物理帧，利用 PTE 有效位触发缺页异常。',
+                  '多级页表按需分配内层表，解决大地址空间页表占用连续内存的问题。',
+                  'TLB 有效访问时间计算：EAT = α(t_TLB + t_mem) + (1 - α)(t_TLB + 2·t_mem)。',
+                  '缺页中断返回后需重新执行引发缺页的同一条指令，而非下一条指令。',
+                ],
+                exam: '高频考点：给出页大小、虚拟地址位数与页表项字节数，推导多级页表级数及单进程页表最小开销。',
+              },
+              resources: [
+                { id: 'os-8-v', kind: '录像', title: '录像_08_虚拟内存与分页机制.mp4', size: '412 MB', local: true },
+                { id: 'os-8-p', kind: '课件', title: '第 8 讲 虚拟内存课件（3 页）.pdf', size: '3.6 MB', local: true },
+                { id: 'os-8-t', kind: '文本', title: '语音转写与课件识别合集.md', size: '28 KB', local: true },
+              ],
+            },
+            {
+              id: 'os-7',
+              title: '第 7 讲 死锁检测与银行家算法',
+              startAt: '2026-12-19 08:20',
+              durationSec: 2640,
+              lecturer: '张伟',
+              room: '花江 16 教 204',
+              hasLocalVideo: false,
+              localVideoFile: null,
+              hasLocalPpt: true,
+              slides: OS_SLIDES.slice(0, 2),
+              hasTranscript: true,
+              hasOcr: false,
+              hasSummary: true,
+              hasOnlineVideo: true,
+              transcript: `# 第 7 讲 死锁检测与银行家算法（语音转写）\n\n[00:03:20] 张伟：死锁的四个必要条件必须同时成立：互斥、占有并等待、不可剥夺、循环等待。\n\n[00:16:40] 张伟：银行家算法的核心是安全性检查——试探分配资源后，是否存在至少一个安全序列让所有进程依次完成并释放资源。`,
+              ocr: `# 课件识别\n\n尚未对该课次执行课件 OCR。`,
+              summary: {
+                overview: '系统梳理死锁四个必要条件及预防、避免、检测与解除四种策略，结合例题演练银行家算法安全序列推导。',
+                points: [
+                  '破坏任一必要条件即可预防死锁，工程中常用资源有序分配破坏循环等待。',
+                  '银行家算法需维护 Available、Max、Allocation、Need 四个矩阵。',
+                  '安全状态一定不会发生死锁，不安全状态不一定立刻死锁。',
+                ],
+                exam: '大题必考：给定进程资源分配表，判断请求向量是否满足安全性检查并写出一条安全序列。',
+              },
+              resources: [
+                { id: 'os-7-v', kind: '录像', title: '第 7 讲 死锁检测录播.mp4', size: '398 MB', local: false },
+                { id: 'os-7-p', kind: '课件', title: '第 7 讲 死锁与银行家算法.pdf', size: '2.8 MB', local: true },
+              ],
+            },
+            {
+              id: 'os-6',
+              title: '第 6 讲 进程同步与信号量经典问题',
+              startAt: '2026-12-16 08:20',
+              durationSec: 2700,
+              lecturer: '张伟',
+              room: '花江 16 教 204',
+              hasLocalVideo: false,
+              localVideoFile: null,
+              hasLocalPpt: false,
+              slides: [],
+              hasTranscript: false,
+              hasOcr: false,
+              hasSummary: false,
+              hasOnlineVideo: true,
+              resources: [
+                { id: 'os-6-v', kind: '录像', title: '第 6 讲 进程同步录播.mp4', size: '405 MB', local: false },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'cs-net',
+          termId: '2026-1',
+          title: '计算机网络',
+          teacher: '李明',
+          type: '必修课',
+          cachedDetail: true,
+          cachedLessonCount: 8,
+          lessons: [
+            {
+              id: 'net-9',
+              onlineOnlyNew: true,
+              isLive: true,
+              title: '第 9 讲 传输层拥塞控制',
+              startAt: '2026-12-26 10:15',
+              durationSec: 2700,
+              lecturer: '李明',
+              room: '花江 11 教 308',
+              hasLocalVideo: false,
+              localVideoFile: null,
+              hasLocalPpt: false,
+              slides: NET_SLIDES,
+              hasTranscript: false,
+              hasOcr: false,
+              hasSummary: false,
+              hasOnlineVideo: true,
+              resources: [
+                { id: 'net-9-live', kind: '直播', title: '实时 HLS 课堂画面', size: '直播中', local: false },
+              ],
+            },
+            {
+              id: 'net-8',
+              title: '第 8 讲 TCP 可靠传输与流量控制',
+              startAt: '2026-12-22 10:15',
+              durationSec: 2680,
+              lecturer: '李明',
+              room: '花江 11 教 308',
+              hasLocalVideo: true,
+              localVideoFile: { name: '录像_08_TCP可靠传输与流量控制.mp4', size: '378 MB', path: '计算机网络/第8讲/录像_08.mp4' },
+              hasLocalPpt: true,
+              slides: NET_SLIDES,
+              hasTranscript: true,
+              hasOcr: true,
+              hasSummary: true,
+              hasOnlineVideo: true,
+              transcript: `# 第 8 讲 TCP 可靠传输与流量控制（语音转写）\n\n[00:02:18] 李明：TCP 的可靠传输建立在字节流编号、累计确认与超时重传三个机制上。\n\n[00:14:50] 李明：收到三个重复 ACK 时不要傻等超时计时器，直接触发快速重传。`,
+              ocr: `# 课件识别（共 3 页）\n\n## 第 1 页：滑动窗口与累计确认\n- 发送窗口 = min(rwnd, cwnd)\n\n## 第 2 页：零窗口探测\n- 持续计时器防止死锁`,
+              summary: {
+                overview: '深入解析 TCP 字节流编号、超时重传估算、快速重传与基于 rwnd 的端到端流量控制机制。',
+                points: [
+                  '累计确认 ACK 表示期望收到的下一个字节序号。',
+                  '超时重传间隔 RTO 结合平滑 RTT 与偏差动态调整。',
+                  '零窗口场景通过持续计时器发送 1 字节探测报文避免死锁。',
+                ],
+                exam: '常考根据抓包序列号画出 TCP 发送窗口移动轨迹及确认号变化。',
+              },
+              resources: [
+                { id: 'net-8-v', kind: '录像', title: '录像_08_TCP可靠传输与流量控制.mp4', size: '378 MB', local: true },
+                { id: 'net-8-p', kind: '课件', title: '第 8 讲 TCP 可靠传输课件.pdf', size: '3.2 MB', local: true },
+              ],
+            },
+            {
+              id: 'net-7',
+              title: '第 7 讲 路由选择协议 OSPF 与 BGP',
+              startAt: '2026-12-18 10:15',
+              durationSec: 2620,
+              lecturer: '李明',
+              room: '花江 11 教 308',
+              hasLocalVideo: false,
+              localVideoFile: null,
+              hasLocalPpt: false,
+              slides: [],
+              hasTranscript: false,
+              hasOcr: false,
+              hasSummary: false,
+              hasOnlineVideo: true,
+              resources: [
+                { id: 'net-7-v', kind: '录像', title: '第 7 讲 路由协议录播.mp4', size: '364 MB', local: false },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'cs-compiler',
+          termId: '2026-1',
+          title: '编译原理',
+          teacher: '陈静',
+          type: '专业课',
+          cachedDetail: true,
+          cachedLessonCount: 6,
+          lessons: [
+            {
+              id: 'cmp-6',
+              title: '第 6 讲 LR(0)、SLR(1) 与 LALR(1) 语法分析',
+              startAt: '2026-12-21 14:30',
+              durationSec: 2760,
+              lecturer: '陈静',
+              room: '花江 5 教 105',
+              hasLocalVideo: false,
+              localVideoFile: null,
+              hasLocalPpt: true,
+              slides: COMPILER_SLIDES,
+              hasTranscript: true,
+              hasOcr: true,
+              hasSummary: true,
+              hasOnlineVideo: true,
+              transcript: `# 第 6 讲 LR 语法分析（语音转写）\n\n[00:05:10] 陈静：自底向上分析的关键在于识别句型的句柄。LR(0) 自动机用来识别所有活前缀。\n\n[00:24:05] 陈静：如果状态里既有移进项目又有归约项目，先看看 SLR(1) 能不能用 FOLLOW 集解开冲突。`,
+              ocr: `# 课件识别（共 3 页）\n\n## 第 1 页：LR(0) 项目集规范族\n- CLOSURE 与 GOTO 构造 DFA\n\n## 第 2 页：SLR(1) 冲突消解\n- 结合 FOLLOW(A) 决定归约动作`,
+              summary: {
+                overview: '对比 LR(0)、SLR(1)、LR(1) 与 LALR(1) 四类自底向上分析器的项目构造方式与冲突消解能力。',
+                points: [
+                  'LR(0) 自动机用于识别活前缀，遇到移进-归约冲突时需引入向前看信息。',
+                  'SLR(1) 利用 FOLLOW 集缩小归约条件，状态数不增加。',
+                  'LALR(1) 合并同心项目集，是 Yacc/Bison 等工具的常用算法。',
+                ],
+                exam: '重点练习：根据给定文法构造 LR(0) 规范族并填写 ACTION / GOTO 分析表。',
+              },
+              resources: [
+                { id: 'cmp-6-v', kind: '录像', title: '第 6 讲 LR 语法分析录播.mp4', size: '352 MB', local: false },
+                { id: 'cmp-6-p', kind: '课件', title: '第 6 讲 LR 分析课件.pdf', size: '2.9 MB', local: true },
+              ],
+            },
+            {
+              id: 'cmp-5',
+              title: '第 5 讲 LL(1) 预测分析与 FIRST/FOLLOW 集',
+              startAt: '2026-12-14 14:30',
+              durationSec: 2580,
+              lecturer: '陈静',
+              room: '花江 5 教 105',
+              hasLocalVideo: false,
+              localVideoFile: null,
+              hasLocalPpt: false,
+              slides: [],
+              hasTranscript: false,
+              hasOcr: false,
+              hasSummary: false,
+              hasOnlineVideo: true,
+              resources: [
+                { id: 'cmp-5-v', kind: '录像', title: '第 5 讲 LL(1) 预测分析录播.mp4', size: '340 MB', local: false },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'cs-se',
+          termId: '2026-1',
+          title: '软件工程',
+          teacher: '王浩',
+          type: '专业课',
+          cachedDetail: false, // Only list cached, detail NOT cached offline!
+          cachedLessonCount: 5,
+          lessons: [
+            {
+              id: 'se-5',
+              title: '第 5 讲 领域驱动设计与微服务边界划分',
+              startAt: '2026-12-24 16:25',
+              durationSec: 2600,
+              lecturer: '王浩',
+              room: '花江 1 教 402',
+              hasLocalVideo: false,
+              localVideoFile: null,
+              hasLocalPpt: false,
+              slides: [],
+              hasTranscript: false,
+              hasOcr: false,
+              hasSummary: false,
+              hasOnlineVideo: true,
+              resources: [
+                { id: 'se-5-v', kind: '录像', title: '第 5 讲 DDD 与边界划分.mp4', size: '318 MB', local: false },
+              ],
+            },
+            {
+              id: 'se-4',
+              title: '第 4 讲 自动化测试金字塔与持续集成',
+              startAt: '2026-12-17 16:25',
+              durationSec: 2550,
+              lecturer: '王浩',
+              room: '花江 1 教 402',
+              hasLocalVideo: false,
+              localVideoFile: null,
+              hasLocalPpt: false,
+              slides: [],
+              hasTranscript: false,
+              hasOcr: false,
+              hasSummary: false,
+              hasOnlineVideo: true,
+              resources: [
+                { id: 'se-4-v', kind: '录像', title: '第 4 讲 持续集成实践.mp4', size: '304 MB', local: false },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'cs-ds',
+          termId: '2025-2',
+          title: '数据结构与算法',
+          teacher: '周敏',
+          type: '必修课',
+          cachedDetail: true,
+          cachedLessonCount: 12,
+          lessons: [
+            {
+              id: 'ds-12',
+              title: '第 12 讲 最短路径 Dijkstra 与 Floyd 算法',
+              startAt: '2026-06-12 08:20',
+              durationSec: 2700,
+              lecturer: '周敏',
+              room: '花江 16 教 108',
+              hasLocalVideo: true,
+              localVideoFile: { name: '录像_12_最短路径算法.mp4', size: '390 MB', path: '数据结构与算法/第12讲/录像_12.mp4' },
+              hasLocalPpt: true,
+              slides: OS_SLIDES.slice(0, 2).map((s, i) => ({
+                ...s,
+                short: i === 0 ? 'P1 Dijkstra' : 'P2 Floyd',
+                kicker: '数据结构与算法 · 第 12 讲',
+                title: i === 0 ? 'Dijkstra 单源最短路径与堆优化' : 'Floyd-Warshall 多源最短路径动态规划',
+                points: i === 0
+                  ? ['贪心策略每次从未确定集合中选取距离最小顶点', '优先队列优化后时间复杂度为 O((V + E) log V)', '要求图中不存在负权边']
+                  : ['状态转移：dist[i][j] = min(dist[i][j], dist[i][k] + dist[k][j])', '三重循环枚举中转点 k 必须在最外层'],
+              })),
+              hasTranscript: true,
+              hasOcr: true,
+              hasSummary: true,
+              hasOnlineVideo: true,
+              transcript: `# 第 12 讲 最短路径算法（语音转写）\n\n[00:04:15] 周敏：Dijkstra 为什么不能处理负权边？因为一旦节点加入已确定集合，就默认后续路径不可能更短。`,
+              ocr: `# 课件识别\n\n- Dijkstra 堆优化：O((V+E) log V)\n- Floyd：O(V^3)`,
+              summary: {
+                overview: '复习图论经典最短路径算法，对比 Dijkstra 与 Floyd 的适用场景和复杂度。',
+                points: [
+                  'Dijkstra 适用于非负权图的单源最短路问题。',
+                  'Floyd 算法支持负权边（不含负权环），实现简洁。',
+                ],
+                exam: '掌握 Dijkstra 手工填表过程及优先队列实现细节。',
+              },
+              resources: [
+                { id: 'ds-12-v', kind: '录像', title: '录像_12_最短路径算法.mp4', size: '390 MB', local: true },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'cs-coa',
+          termId: '2025-2',
+          title: '计算机组成原理',
+          teacher: '刘强',
+          type: '必修课',
+          cachedDetail: true,
+          cachedLessonCount: 10,
+          lessons: [
+            {
+              id: 'coa-10',
+              title: '第 10 讲 流水线数据冒险与旁路转发',
+              startAt: '2026-06-08 10:15',
+              durationSec: 2650,
+              lecturer: '刘强',
+              room: '花江 11 教 202',
+              hasLocalVideo: false,
+              localVideoFile: null,
+              hasLocalPpt: false,
+              slides: [],
+              hasTranscript: true,
+              hasOcr: false,
+              hasSummary: true,
+              hasOnlineVideo: true,
+              transcript: `# 第 10 讲 流水线冒险（语音转写）\n\n[00:06:10] 刘强：五级流水线中 RAW 数据冒险可以通过 EX/MEM 到 EX 的旁路转发消除大部分停顿，但 Load-Use 仍需插入一个气泡。`,
+              ocr: '# 课件识别\n\n暂无课件 OCR。',
+              summary: {
+                overview: '讲解五级 RISC 流水线的结构、数据与控制冒险及旁路转发机制。',
+                points: [
+                  '旁路转发可直接将 ALU 结果送回下一条指令的输入端。',
+                  'Load-Use 冒险无法单靠转发消除，需要 1 周期气泡或指令重排。',
+                ],
+                exam: '常考给出指令序列画出带转发的流水线时空图并计算 CPI。',
+              },
+              resources: [
+                { id: 'coa-10-v', kind: '录像', title: '第 10 讲 流水线冒险录播.mp4', size: '372 MB', local: false },
+              ],
+            },
+          ],
+        },
+      ];
+
+      // =======================================================================
+      // Application State
+      // =======================================================================
+      const state = {
+        theme: 'light',
+        navCompact: false,
+        page: 'classroom', // 'classroom' | 'processing'
+        scenario: 'offline_cached', // 'offline_cached' | 'restoring' | 'logged_in' | 'offline_empty'
+        authState: 'logged_out', // 'logged_out' | 'restoring' | 'logged_in'
+        hasCache: true,
+        lastSyncText: '昨天 21:40',
+
+        // Classroom state
+        classroomTab: 'courses', // 'courses' | 'detail' | 'downloads'
+        termId: '2026-1',
+        courseSearch: '',
+        liveOnly: false,
+        selectedCourseId: null,
+        selectedLessonId: null,
+        lessonSearch: '',
+        lessonFilter: 'all', // 'all' | 'local' | 'live'
+        pptIndex: 0,
+        videoPlaying: false,
+        videoTime: 420,
+        videoRate: 1,
+        liveQuality: 'hd',
+
+        // Processing state
+        procTab: 'batch', // 'batch' | 'reader'
+        procTermId: '2026-1',
+        procCourseId: 'cs-os',
+        procSearch: '',
+        procOnlyUnprocessed: false,
+        procSelected: new Set(),
+        procRunOcr: true,
+        procReaderCourseId: 'cs-os',
+        procReaderLessonId: 'os-8',
+        procReaderDoc: 'transcript.md',
+        procReaderRaw: false,
+        procCopied: false,
+        procBatchTask: null,
+
+        // Drawer & Toast
+        drawer: null, // { courseTitle, lessonTitle, summary }
+        toast: null, // { tone, text, actionLabel?, onAction? }
+        historyStack: [],
+      };
+
+      let loginTimer = null;
+      let videoTimer = null;
+      let toastTimer = null;
+      let batchTimer = null;
+
+      // =======================================================================
+      // Helpers & Derived Selectors
+      // =======================================================================
+      function isLoggedIn() {
+        return state.authState === 'logged_in';
+      }
+      function isRestoring() {
+        return state.authState === 'restoring';
+      }
+      function canViewCourses() {
+        return isLoggedIn() || state.hasCache;
+      }
+
+      function getVisibleTerms() {
+        return canViewCourses() ? TERMS : [];
+      }
+
+      function getCoursesForTerm(termId) {
+        if (!canViewCourses()) return [];
+        if (termId === '__all__') return COURSES_DATA;
+        return COURSES_DATA.filter((c) => c.termId === termId);
+      }
+
+      function getCourseById(id) {
+        return COURSES_DATA.find((c) => c.id === id) || null;
+      }
+
+      function getVisibleLessons(course) {
+        if (!course) return [];
+        if (!isLoggedIn() && !course.cachedDetail) return [];
+        return course.lessons.filter((l) => isLoggedIn() || !l.onlineOnlyNew);
+      }
+
+      function getLiveLessons(termId) {
+        if (!isLoggedIn()) return [];
+        const out = [];
+        for (const c of getCoursesForTerm(termId)) {
+          for (const l of c.lessons) {
+            if (l.isLive) out.push({ course: c, lesson: l });
+          }
+        }
+        return out;
+      }
+
+      function getAllDownloadedFiles() {
+        const list = [];
+        for (const c of COURSES_DATA) {
+          for (const l of c.lessons) {
+            if (l.hasLocalVideo && l.localVideoFile) {
+              list.push({
+                courseId: c.id,
+                courseTitle: c.title,
+                lessonId: l.id,
+                lessonTitle: l.title,
+                kind: '录像',
+                name: l.localVideoFile.name,
+                size: l.localVideoFile.size,
+                path: l.localVideoFile.path,
+              });
+            }
+            if (l.hasLocalPpt) {
+              list.push({
+                courseId: c.id,
+                courseTitle: c.title,
+                lessonId: l.id,
+                lessonTitle: l.title,
+                kind: '课件',
+                name: `${l.title.replace(/\s+/g, '_')}_课件.pdf`,
+                size: '3.4 MB',
+                path: `${c.title}/${l.id}/slides.pdf`,
+              });
+            }
+          }
+        }
+        return list;
+      }
+
+      function getRunningTaskCount() {
+        let n = 0;
+        if (isRestoring()) n += 1;
+        if (state.procBatchTask && state.procBatchTask.status === 'running') n += 1;
+        return n;
+      }
+
+      function fmtTime(sec) {
+        const m = Math.floor(sec / 60);
+        const s = Math.floor(sec % 60);
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+
+      function esc(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function showToast(tone, text, opts = {}) {
+        clearTimeout(toastTimer);
+        state.toast = { tone, text, actionLabel: opts.actionLabel || null, onAction: opts.onAction || null };
+        renderTitlebarStatus();
+        toastTimer = setTimeout(() => {
+          state.toast = null;
+          renderTitlebarStatus();
+        }, opts.duration || 4500);
+      }
+
+      function requireLoginPrompt(actionName) {
+        showToast('warning', `${actionName}需要登录课程录播`, {
+          actionLabel: '立即登录',
+          onAction: () => triggerLoginFlow(),
+          duration: 5500,
+        });
+      }
+
+      function stopVideoPlayback() {
+        state.videoPlaying = false;
+        clearInterval(videoTimer);
+        videoTimer = null;
+      }
+
+      function toggleVideoPlayback(maxSec) {
+        if (state.videoPlaying) {
+          stopVideoPlayback();
+          renderMain();
+          return;
+        }
+        state.videoPlaying = true;
+        clearInterval(videoTimer);
+        videoTimer = setInterval(() => {
+          state.videoTime = Math.min(maxSec, state.videoTime + state.videoRate);
+          if (state.videoTime >= maxSec) {
+            stopVideoPlayback();
+          }
+          const timeEl = document.getElementById('video-time-label');
+          const rangeEl = document.getElementById('video-scrubber');
+          if (timeEl) timeEl.textContent = `${fmtTime(state.videoTime)} / ${fmtTime(maxSec)}`;
+          if (rangeEl) rangeEl.value = String(Math.floor(state.videoTime));
+        }, 1000);
+        renderMain();
+      }
+
+      // =======================================================================
+      // State Transitions (Scenario Presets, Real Login & Logout)
+      // =======================================================================
+      function applyScenario(mode) {
+        clearTimeout(loginTimer);
+        loginTimer = null;
+        stopVideoPlayback();
+        state.scenario = mode;
+        state.liveOnly = false;
+
+        if (mode === 'offline_cached') {
+          state.authState = 'logged_out';
+          state.hasCache = true;
+          ensureValidSelectionAfterOffline();
+        } else if (mode === 'restoring') {
+          state.authState = 'restoring';
+          state.hasCache = true;
+          ensureValidSelectionAfterOffline();
+        } else if (mode === 'logged_in') {
+          state.authState = 'logged_in';
+          state.hasCache = true;
+          state.lastSyncText = '刚刚';
+          if (!state.procCourseId) state.procCourseId = 'cs-os';
+        } else if (mode === 'offline_empty') {
+          state.authState = 'logged_out';
+          state.hasCache = false;
+          state.selectedCourseId = null;
+          state.selectedLessonId = null;
+          state.classroomTab = 'courses';
+          state.procSelected.clear();
+        }
+        renderAll();
+      }
+
+      function ensureValidSelectionAfterOffline() {
+        if (state.selectedCourseId) {
+          const course = getCourseById(state.selectedCourseId);
+          const visible = getVisibleLessons(course);
+          if (course && course.cachedDetail && visible.length > 0) {
+            if (!visible.some((l) => l.id === state.selectedLessonId)) {
+              state.selectedLessonId = visible[0].id;
+            }
+          }
+        }
+        if (!state.procCourseId) state.procCourseId = 'cs-os';
+      }
+
+      function triggerLoginFlow() {
+        if (isRestoring() || isLoggedIn()) return;
+        clearTimeout(loginTimer);
+        state.authState = 'restoring';
+        state.scenario = 'restoring';
+        showToast('info', '正在登录并同步课程数据…', { duration: 2200 });
+        renderAll();
+
+        loginTimer = setTimeout(() => {
+          finishLoginSync();
+        }, 1100);
+      }
+
+      function finishLoginSync() {
+        clearTimeout(loginTimer);
+        loginTimer = null;
+        state.authState = 'logged_in';
+        state.hasCache = true;
+        state.scenario = 'logged_in';
+        state.lastSyncText = '刚刚';
+
+        // If user was waiting on uncached Software Engineering detail, auto-select its first lesson!
+        if (state.selectedCourseId) {
+          const course = getCourseById(state.selectedCourseId);
+          const visible = getVisibleLessons(course);
+          if (visible.length > 0 && (!state.selectedLessonId || !visible.some((l) => l.id === state.selectedLessonId))) {
+            state.selectedLessonId = visible[0].id;
+          }
+        }
+        if (!state.procCourseId) state.procCourseId = 'cs-os';
+
+        showToast('success', '已登录并同步最新课程数据');
+        renderAll();
+      }
+
+      function triggerLogoutFlow() {
+        clearTimeout(loginTimer);
+        loginTimer = null;
+        stopVideoPlayback();
+        state.authState = 'logged_out';
+        state.hasCache = true;
+        state.scenario = 'offline_cached';
+        state.liveOnly = false;
+        ensureValidSelectionAfterOffline();
+        showToast('info', '已退出登录，当前继续展示本地缓存');
+        renderAll();
+      }
+
+      function triggerVerifyFlow() {
+        if (isRestoring()) return;
+        if (isLoggedIn()) {
+          showToast('success', '登录状态有效，数据保持实时同步');
+        } else {
+          showToast('warning', '未检测到有效会话，当前继续展示本地缓存', {
+            actionLabel: '立即登录',
+            onAction: () => triggerLoginFlow(),
+            duration: 5000,
+          });
+        }
+      }
+
+      function openCourseDetail(courseId, lessonId = null) {
+        stopVideoPlayback();
+        state.historyStack.push({ page: state.page, classroomTab: state.classroomTab });
+        state.page = 'classroom';
+        state.classroomTab = 'detail';
+        state.selectedCourseId = courseId;
+        state.lessonSearch = '';
+        state.lessonFilter = 'all';
+        state.pptIndex = 0;
+
+        const course = getCourseById(courseId);
+        const visible = getVisibleLessons(course);
+        if (lessonId && visible.some((l) => l.id === lessonId)) {
+          state.selectedLessonId = lessonId;
+        } else {
+          state.selectedLessonId = visible[0] ? visible[0].id : null;
+        }
+        renderAll();
+      }
+
+      function openProcessingReader(courseId, lessonId) {
+        state.historyStack.push({ page: state.page, classroomTab: state.classroomTab });
+        state.page = 'processing';
+        state.procTab = 'reader';
+        state.procCourseId = courseId;
+        state.procReaderCourseId = courseId;
+        state.procReaderLessonId = lessonId;
+        state.procReaderDoc = 'transcript.md';
+        state.procReaderRaw = false;
+        renderAll();
+      }
+
+      function openAiSummaryDrawer(course, lesson) {
+        if (!lesson.summary) {
+          if (!isLoggedIn()) {
+            requireLoginPrompt('生成新课次 AI 总结');
+          } else {
+            showToast('info', `已提交「${lesson.title}」的 AI 总结任务`);
+          }
+          return;
+        }
+        state.drawer = {
+          courseTitle: course.title,
+          lessonTitle: lesson.title,
+          summary: lesson.summary,
+          offlineCached: !isLoggedIn(),
+        };
+        renderDrawer();
+      }
+
+      function startBatchExtractSimulation() {
+        if (!isLoggedIn()) {
+          requireLoginPrompt('发起批量文字提取');
+          return;
+        }
+        const ids = Array.from(state.procSelected);
+        if (ids.length === 0) return;
+
+        clearInterval(batchTimer);
+        state.procBatchTask = {
+          status: 'running',
+          progress: 12,
+          total: ids.length,
+          completed: 0,
+          keys: ids,
+        };
+        state.procSelected.clear();
+        showToast('info', `已启动批量提取（${ids.length} 节）`);
+        renderAll();
+
+        batchTimer = setInterval(() => {
+          if (!state.procBatchTask) {
+            clearInterval(batchTimer);
+            return;
+          }
+          state.procBatchTask.progress = Math.min(100, state.procBatchTask.progress + 22);
+          state.procBatchTask.completed = Math.min(
+            state.procBatchTask.total,
+            Math.floor((state.procBatchTask.progress / 100) * state.procBatchTask.total),
+          );
+          if (state.procBatchTask.progress >= 100) {
+            clearInterval(batchTimer);
+            state.procBatchTask.status = 'succeeded';
+            // Mark extracted in mock dataset
+            for (const key of state.procBatchTask.keys) {
+              const [cid, lid] = key.split('::');
+              const c = getCourseById(cid);
+              const l = c && c.lessons.find((item) => item.id === lid);
+              if (l) {
+                l.hasTranscript = true;
+                if (state.procRunOcr) l.hasOcr = true;
+                if (!l.transcript) {
+                  l.transcript = `# ${l.title}（语音转写）\n\n[00:01:00] ${l.lecturer}：已完成该课次的自动语音转写，可继续阅读或生成 AI 总结。`;
+                }
+                if (!l.ocr && state.procRunOcr) {
+                  l.ocr = `# 课件识别\n\n已完成课件关键页文字识别。`;
+                }
+              }
+            }
+            showToast('success', `批量提取已完成（${state.procBatchTask.total} 节）`);
+          }
+          renderAll();
+        }, 650);
+      }
+
+      // =======================================================================
+      // Rendering: Top Scenario Bar, Shell Chrome, Nav Indicator
+      // =======================================================================
+      function renderProtoBar() {
+        document.querySelectorAll('[data-proto-page]').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.protoPage === state.page);
+        });
+        document.querySelectorAll('[data-proto-state]').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.protoState === state.scenario);
+        });
+        const finishBtn = document.getElementById('proto-finish-sync');
+        finishBtn.style.display = isRestoring() ? 'inline-flex' : 'none';
+        document.getElementById('proto-theme-btn').textContent = state.theme === 'dark' ? '浅色主题' : '深色主题';
+      }
+
+      function renderThemeIcons() {
+        document.documentElement.setAttribute('data-theme', state.theme);
+        const btn = document.getElementById('btn-theme-toggle');
+        if (state.theme === 'dark') {
+          btn.title = '切换为浅色主题';
+          btn.innerHTML = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06"/></svg>`;
+        } else {
+          btn.title = '切换为深色主题';
+          btn.innerHTML = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.6A5.2 5.2 0 1 1 6.4 2.8a4.2 4.2 0 0 0 6.8 6.8Z"/></svg>`;
+        }
+      }
+
+      function renderTitlebarStatus() {
+        const running = getRunningTaskCount();
+        const actBtn = document.getElementById('tb-activity-btn');
+        const actLbl = document.getElementById('tb-activity-label');
+        const navTaskCount = document.getElementById('nav-task-count');
+
+        if (running > 0) {
+          actBtn.style.display = 'inline-flex';
+          actLbl.textContent = `${running} 个任务`;
+          navTaskCount.style.display = 'inline-flex';
+          navTaskCount.textContent = String(running);
+        } else {
+          actBtn.style.display = 'none';
+          navTaskCount.style.display = 'none';
+        }
+
+        const backBtn = document.getElementById('btn-back');
+        backBtn.disabled = state.historyStack.length === 0;
+
+        const toastSlot = document.getElementById('tb-toast-slot');
+        if (!state.toast) {
+          toastSlot.innerHTML = '';
+        } else {
+          const { tone, text, actionLabel } = state.toast;
+          toastSlot.innerHTML = `
+            <div class="tb-toast tone-${tone}" role="status">
+              <span class="tb-toast__text">${esc(text)}</span>
+              ${actionLabel ? `<button type="button" class="tb-toast__act" id="toast-action-btn">${esc(actionLabel)}</button>` : ''}
+              <button type="button" class="tb-toast__close" id="toast-close-btn" aria-label="关闭">×</button>
+            </div>
+          `;
+          const actEl = document.getElementById('toast-action-btn');
+          if (actEl && state.toast.onAction) {
+            actEl.addEventListener('click', () => {
+              const fn = state.toast.onAction;
+              state.toast = null;
+              renderTitlebarStatus();
+              fn();
+            });
+          }
+          const closeEl = document.getElementById('toast-close-btn');
+          if (closeEl) {
+            closeEl.addEventListener('click', () => {
+              state.toast = null;
+              renderTitlebarStatus();
+            });
+          }
+        }
+      }
+
+      function renderSidebar() {
+        const sidebar = document.getElementById('sidebar');
+        sidebar.classList.toggle('compact', state.navCompact);
+
+        let activeKey = state.page;
+        if (state.page === 'classroom' && state.classroomTab === 'downloads') {
+          activeKey = 'downloads';
+        }
+
+        document.querySelectorAll('.nav-item[data-nav]').forEach((item) => {
+          item.classList.toggle('active', item.dataset.nav === activeKey);
+        });
+
+        requestAnimationFrame(() => {
+          const activeEl = sidebar.querySelector('.nav-item.active');
+          const indicator = document.getElementById('nav-indicator');
+          if (!activeEl || !indicator) return;
+          const y = activeEl.getBoundingClientRect().top - sidebar.getBoundingClientRect().top;
+          indicator.style.opacity = '1';
+          indicator.style.transform = `translateY(${y + 10}px)`;
+        });
+      }
+
+      // =======================================================================
+      // Rendering: Classroom Plugin (2col + dot + group)
+      // =======================================================================
+      function renderClassroomCacheNotice() {
+        if (isLoggedIn() || !state.hasCache) return '';
+        if (isRestoring()) {
+          return `
+            <div class="cache-notice cache-notice--restoring" role="status">
+              <div class="cache-notice__left">
+                <span class="spin-ring" aria-hidden="true"></span>
+                <span class="cache-notice__text">正在恢复登录状态，当前先展示本地缓存，完成后自动更新。</span>
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="cache-notice" role="status">
+            <div class="cache-notice__left">
+              <span class="cache-notice__dot" aria-hidden="true"></span>
+              <span class="cache-notice__text">当前未登录，正在浏览本地缓存（上次同步：${esc(state.lastSyncText)}），登录后自动更新。</span>
+            </div>
+            <button type="button" class="btn btn--primary" data-action="login">立即登录</button>
+          </div>
+        `;
+      }
+
+      function renderClassroom() {
+        const courses = getCoursesForTerm(state.termId);
+        const liveItems = getLiveLessons(state.termId);
+        const downloads = getAllDownloadedFiles();
+        const selectedCourse = state.selectedCourseId ? getCourseById(state.selectedCourseId) : null;
+
+        let statusTag = '';
+        if (isRestoring()) {
+          statusTag = `<span class="tag tag--primary tag--pulse">登录中…</span>`;
+        } else if (isLoggedIn()) {
+          statusTag = `<span class="tag tag--success">已登录</span>`;
+        } else if (state.hasCache) {
+          statusTag = `<span class="tag tag--warning">未登录 · 离线缓存</span>`;
+        } else {
+          statusTag = `<span class="tag tag--warning">未登录</span>`;
+        }
+
+        const liveTag = liveItems.length > 0
+          ? `<span class="tag tag--danger tag--pulse">${liveItems.length} 节直播中</span>`
+          : '';
+
+        const terms = getVisibleTerms();
+        const termOptionsHtml = terms.length > 0
+          ? `
+            <select class="select" id="cr-term-select" aria-label="选择学期">
+              ${terms.map((t) => `<option value="${t.id}" ${state.termId === t.id ? 'selected' : ''}>${esc(t.name)}${t.current ? '（当前）' : ''}</option>`).join('')}
+              <option value="__all__" ${state.termId === '__all__' ? 'selected' : ''}>全部学期</option>
+            </select>
+          `
+          : '';
+
+        const detailTabLabel = selectedCourse
+          ? `课次 · ${selectedCourse.title.length > 8 ? selectedCourse.title.slice(0, 8) + '…' : selectedCourse.title}`
+          : '课次与播放器';
+
+        let bodyHtml = '';
+        if (state.classroomTab === 'courses') {
+          bodyHtml = renderClassroomCoursesTab(courses, liveItems, downloads);
+        } else if (state.classroomTab === 'detail') {
+          bodyHtml = renderClassroomDetailTab(selectedCourse);
+        } else {
+          bodyHtml = renderClassroomDownloadsTab(downloads);
+        }
+
+        return `
+          <div data-fc-tag="dot">
+            <header class="cr-header">
+              <div class="cr-header__top">
+                <div class="cr-header__brand">
+                  <h1 class="cr-header__title">课程录播</h1>
+                  ${statusTag}
+                  ${liveTag}
+                </div>
+                <div class="cr-header__controls">
+                  ${termOptionsHtml}
+                  ${!isLoggedIn() ? `
+                    <button type="button" class="btn btn--primary" data-action="login" ${isRestoring() ? 'disabled' : ''}>
+                      ${isRestoring() ? '<span class="spin-ring" style="border-color:currentColor;border-right-color:transparent"></span> 登录中…' : '立即登录'}
+                    </button>
+                  ` : ''}
+                  <button type="button" class="btn" data-action="verify" ${isRestoring() ? 'disabled' : ''}>检查登录状态</button>
+                  ${isLoggedIn() ? `<button type="button" class="btn btn--ghost" data-action="logout">退出</button>` : ''}
+                  <button type="button" class="btn" data-action="refresh-classroom" ${isRestoring() ? 'disabled' : ''}>刷新</button>
+                </div>
+              </div>
+              <div class="cr-header__tabs">
+                <div class="tabs" role="tablist">
+                  <button type="button" class="tab-btn ${state.classroomTab === 'courses' ? 'active' : ''}" data-cr-tab="courses">
+                    课程与直播 ${courses.length ? `<span class="tab-count">${liveItems.length ? `${liveItems.length} 直播` : courses.length}</span>` : ''}
+                  </button>
+                  <button type="button" class="tab-btn ${state.classroomTab === 'detail' ? 'active' : ''}" data-cr-tab="detail">
+                    ${esc(detailTabLabel)}
+                  </button>
+                  <button type="button" class="tab-btn ${state.classroomTab === 'downloads' ? 'active' : ''}" data-cr-tab="downloads">
+                    文件管理 <span class="tab-count">${downloads.length}</span>
+                  </button>
+                </div>
+              </div>
+            </header>
+            <div class="cr-main">
+              ${bodyHtml}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderClassroomCoursesTab(courses, liveItems, downloads) {
+        if (!canViewCourses()) {
+          if (isRestoring()) {
+            return `
+              <div class="cr-surface-group">
+                <div class="empty-state">
+                  <span class="spin-ring" style="width:20px;height:20px;border-width:2.2px"></span>
+                  <h3 class="empty-state__title">正在恢复登录状态…</h3>
+                  <p class="empty-state__desc">完成后将自动拉取当前学期的课程目录与课次资源。</p>
+                </div>
+              </div>
+            `;
+          }
+          return `
+            <div class="cr-surface-group">
+              <div class="empty-state">
+                <h3 class="empty-state__title">尚未登录课程录播</h3>
+                <p class="empty-state__desc">暂无本地课程缓存。登录后将自动同步当前学期的课程目录、课堂直播与可下载录播。</p>
+                <div class="empty-state__actions">
+                  <button type="button" class="btn btn--primary btn--md" data-action="login">立即登录课程录播</button>
+                  <button type="button" class="btn btn--md" data-cr-tab="downloads">查看本地文件 (${downloads.length})</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        const q = state.courseSearch.trim().toLowerCase();
+        const filtered = courses.filter((c) => {
+          if (state.liveOnly && !liveItems.some((item) => item.course.id === c.id)) return false;
+          if (!q) return true;
+          return c.title.toLowerCase().includes(q) || c.teacher.toLowerCase().includes(q) || c.type.toLowerCase().includes(q);
+        });
+
+        const termLabel = state.termId === '__all__'
+          ? '全部学期'
+          : (TERMS.find((t) => t.id === state.termId)?.name || '');
+
+        const running = getRunningTaskCount();
+
+        return `
+          ${renderClassroomCacheNotice()}
+
+          <!-- 2col Top Strip when Live exists; grouped KPI surface -->
+          <div class="cr-top-strip ${liveItems.length > 0 ? 'cr-top-strip--2col' : ''}">
+            ${liveItems.length > 0 ? `
+              <section class="cr-live-group" aria-label="正在直播">
+                <div class="cr-group-head">
+                  <h2 class="cr-sec-title">正在直播</h2>
+                  <span class="tag tag--success tag--pulse">${liveItems.length} 场进行中</span>
+                </div>
+                ${liveItems.map(({ course, lesson }) => `
+                  <div class="cr-live-item">
+                    <div>
+                      <div class="cr-live-item__title">${esc(course.title)} · ${esc(lesson.title)}</div>
+                      <div class="cr-live-item__meta tabular">${esc(lesson.lecturer)} · ${esc(lesson.room)} · ${esc(lesson.startAt)}</div>
+                    </div>
+                    <button type="button" class="btn btn--primary" data-open-course="${course.id}" data-open-lesson="${lesson.id}">进入直播</button>
+                  </div>
+                `).join('')}
+              </section>
+            ` : ''}
+
+            <section class="cr-stats-group" aria-label="学期概览">
+              <div class="cr-group-head">
+                <h2 class="cr-sec-title">学期概览</h2>
+                <span class="cr-section__count">${esc(termLabel)}${!isLoggedIn() ? ' · 本地缓存' : ''}</span>
+              </div>
+              <div class="cr-stats-cells">
+                <div class="cr-stat-cell">
+                  <span class="cr-stat-lbl">${isLoggedIn() ? '当前学期课程' : '已缓存课程'}</span>
+                  <span class="cr-stat-val cr-stat-val--primary">${courses.length}</span>
+                  <span class="cr-stat-sub">${isLoggedIn() ? '已同步最新目录' : '可离线浏览课次'}</span>
+                </div>
+                <div class="cr-stat-cell">
+                  <span class="cr-stat-lbl">正在直播</span>
+                  <span class="cr-stat-val ${liveItems.length ? 'cr-stat-val--green' : ''}">${liveItems.length}</span>
+                  <span class="cr-stat-sub">${isLoggedIn() ? (liveItems.length ? '点击进入实时课堂' : '当前无直播课次') : '登录后实时检查'}</span>
+                </div>
+                <div class="cr-stat-cell cr-stat-cell--click" data-cr-tab="downloads">
+                  <span class="cr-stat-lbl">已下载文件</span>
+                  <span class="cr-stat-val">${downloads.length}</span>
+                  <span class="cr-stat-sub">支持离线播放与查看</span>
+                </div>
+                <div class="cr-stat-cell">
+                  <span class="cr-stat-lbl">后台任务</span>
+                  <span class="cr-stat-val">${running}</span>
+                  <span class="cr-stat-sub">${isRestoring() ? '正在恢复登录' : '空闲'}</span>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Course Directory (flat heading + single-layer tiles, zero card-in-card) -->
+          <section class="cr-section">
+            <div class="cr-section__bar">
+              <div class="cr-section__left">
+                <h2 class="cr-sec-title">课程目录</h2>
+                <span class="cr-section__count tabular">显示 ${filtered.length} / ${courses.length} 门</span>
+              </div>
+              <div class="cr-toolbar">
+                <input type="search" class="input cr-search" id="cr-course-search" value="${esc(state.courseSearch)}" placeholder="搜索课程名或教师…" aria-label="搜索课程" />
+                <button type="button" class="toggle-btn ${state.liveOnly ? 'active' : ''}" id="cr-live-only" ${liveItems.length === 0 && !state.liveOnly ? 'disabled' : ''}>
+                  <span class="toggle-dot"></span>仅看直播中
+                </button>
+              </div>
+            </div>
+
+            ${filtered.length === 0 ? `
+              <div class="cr-surface-group">
+                <div class="empty-state">
+                  <h3 class="empty-state__title">没有匹配的课程</h3>
+                  <div class="empty-state__actions">
+                    <button type="button" class="btn" id="cr-reset-filter">重置筛选</button>
+                  </div>
+                </div>
+              </div>
+            ` : `
+              <div class="cr-course-grid">
+                ${filtered.map((course) => {
+                  const courseLive = liveItems.find((i) => i.course.id === course.id);
+                  const visibleCount = isLoggedIn()
+                    ? course.lessons.length + (course.cachedLessonCount - course.lessons.filter((l) => !l.onlineOnlyNew).length)
+                    : course.cachedLessonCount;
+                  const localCount = course.lessons.filter((l) => l.hasLocalVideo || l.hasLocalPpt).length;
+                  const uncachedDetailOffline = !isLoggedIn() && !course.cachedDetail;
+
+                  return `
+                    <article class="cr-course-tile" tabindex="0" role="button" data-open-course="${course.id}">
+                      <div class="cr-course-tile__top">
+                        <div class="cr-course-tile__tags">
+                          ${courseLive ? `<span class="tag tag--success tag--pulse">直播中</span>` : ''}
+                          ${uncachedDetailOffline
+                            ? `<span class="tag tag--warning">详情未缓存</span>`
+                            : (!isLoggedIn() ? `<span class="tag tag--primary">已缓存详情</span>` : `<span class="tag tag--neutral">${esc(course.type)}</span>`)}
+                        </div>
+                        <span class="cr-section__count tabular">${visibleCount} 课次</span>
+                      </div>
+                      <h3 class="cr-course-tile__title">${esc(course.title)}</h3>
+                      <div class="cr-course-tile__meta">
+                        <span>${esc(course.teacher)}</span>
+                        <span>${esc(course.type)}</span>
+                        ${localCount > 0 ? `<span>${localCount} 节有本地文件</span>` : ''}
+                      </div>
+                      <div class="cr-course-tile__foot">
+                        <span class="cr-course-tile__cta">${uncachedDetailOffline ? '登录后拉取课次' : '查看课次与资源'}</span>
+                        ${courseLive
+                          ? `<button type="button" class="btn btn--primary" data-open-course="${course.id}" data-open-lesson="${courseLive.lesson.id}" data-stop-prop="1">进入直播</button>`
+                          : `<span class="cr-course-tile__cta">→</span>`}
+                      </div>
+                    </article>
+                  `;
+                }).join('')}
+              </div>
+            `}
+          </section>
+        `;
+      }
+
+      function renderClassroomDetailTab(course) {
+        if (!course) {
+          return `
+            <div class="cr-surface-group">
+              <div class="empty-state">
+                <h3 class="empty-state__title">尚未选择课程</h3>
+                <p class="empty-state__desc">从「课程与直播」点击任意课程，即可离线浏览已缓存的课次、本地录像与课件。</p>
+                <div class="empty-state__actions">
+                  <button type="button" class="btn btn--primary" data-cr-tab="courses">返回课程目录</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        // Case: Course list cached, but course detail NOT cached while offline!
+        if (!isLoggedIn() && !course.cachedDetail) {
+          return `
+            ${renderClassroomCacheNotice()}
+            <div class="cr-detail-bar">
+              <div class="cr-detail-bar__left">
+                <button type="button" class="btn btn--ghost" data-cr-tab="courses">← 返回课程</button>
+                <div>
+                  <h2 class="cr-detail-bar__title">${esc(course.title)}</h2>
+                  <div class="cr-detail-bar__meta">
+                    <span>教师：${esc(course.teacher)}</span>
+                    <span>${esc(course.type)}</span>
+                    <span class="tag tag--warning">仅列表已缓存</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="cr-surface-group">
+              <div class="empty-state">
+                <h3 class="empty-state__title">该课程尚未缓存课次详情，登录后自动拉取</h3>
+                <p class="empty-state__desc">上次同步时未打开过「${esc(course.title)}」，登录后将立即拉取全部课次与可下载资源。</p>
+                <div class="empty-state__actions">
+                  <button type="button" class="btn btn--primary btn--md" data-action="login" ${isRestoring() ? 'disabled' : ''}>
+                    ${isRestoring() ? '正在恢复登录…' : '立即登录'}
+                  </button>
+                  <button type="button" class="btn btn--md" data-cr-tab="courses">查看其他已缓存课程</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        const lessons = getVisibleLessons(course);
+        const q = state.lessonSearch.trim().toLowerCase();
+        const filteredLessons = lessons.filter((l) => {
+          if (state.lessonFilter === 'local' && !(l.hasLocalVideo || l.hasLocalPpt || l.hasTranscript)) return false;
+          if (state.lessonFilter === 'live' && !l.isLive) return false;
+          if (!q) return true;
+          return l.title.toLowerCase().includes(q) || l.startAt.toLowerCase().includes(q);
+        });
+
+        const currentLesson = lessons.find((l) => l.id === state.selectedLessonId) || lessons[0] || null;
+        const slides = (currentLesson && currentLesson.hasLocalPpt) || (currentLesson && currentLesson.isLive)
+          ? (currentLesson.slides || [])
+          : [];
+        const slideIdx = Math.min(state.pptIndex, Math.max(0, slides.length - 1));
+        const activeSlide = slides[slideIdx] || null;
+
+        return `
+          ${renderClassroomCacheNotice()}
+
+          <section class="cr-detail-bar">
+            <div class="cr-detail-bar__left">
+              <button type="button" class="btn btn--ghost" data-cr-tab="courses">← 返回课程</button>
+              <div>
+                <h2 class="cr-detail-bar__title">${esc(course.title)}</h2>
+                <div class="cr-detail-bar__meta">
+                  <span>教师：${esc(course.teacher)}</span>
+                  <span>${esc(course.type)}</span>
+                  <span class="tabular">已加载 ${lessons.length} 节${!isLoggedIn() ? '（本地缓存）' : ''}</span>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="btn" data-action="refresh-detail" ${isRestoring() ? 'disabled' : ''}>刷新课次</button>
+          </section>
+
+          <div class="cr-detail-split">
+            <!-- Left Sidebar: Cached / Synced Lessons -->
+            <aside class="cr-lesson-sidebar" aria-label="课次列表">
+              <div class="cr-lesson-sidebar__head">
+                <input type="search" class="input" id="cr-lesson-search" value="${esc(state.lessonSearch)}" placeholder="筛选课次名称或日期…" />
+                <div class="cr-filter-row">
+                  <button type="button" class="toggle-btn ${state.lessonFilter === 'all' ? 'active' : ''}" data-lesson-filter="all">全部 (${lessons.length})</button>
+                  <button type="button" class="toggle-btn ${state.lessonFilter === 'local' ? 'active' : ''}" data-lesson-filter="local">有本地缓存</button>
+                  ${lessons.some((l) => l.isLive) ? `<button type="button" class="toggle-btn ${state.lessonFilter === 'live' ? 'active' : ''}" data-lesson-filter="live">直播</button>` : ''}
+                </div>
+              </div>
+              <div class="cr-lesson-list" role="listbox">
+                ${filteredLessons.map((lesson) => `
+                  <button type="button" class="cr-lesson-row ${currentLesson && currentLesson.id === lesson.id ? 'active' : ''}" data-select-lesson="${lesson.id}">
+                    <div class="cr-lesson-row__top">
+                      <span class="tabular">${esc(lesson.startAt)}</span>
+                      ${lesson.isLive
+                        ? `<span class="tag tag--success tag--pulse">直播中</span>`
+                        : (lesson.onlineOnlyNew ? `<span class="tag tag--primary">新同步</span>` : '')}
+                    </div>
+                    <div class="cr-lesson-row__title">${esc(lesson.title)}</div>
+                    <div class="cr-lesson-row__tags">
+                      ${lesson.hasLocalVideo ? `<span class="tag tag--primary">已下载录像</span>` : ''}
+                      ${lesson.hasLocalPpt ? `<span class="tag tag--success">已下载课件</span>` : ''}
+                      ${lesson.hasTranscript ? `<span class="tag tag--neutral">已转写</span>` : ''}
+                      ${!lesson.hasLocalVideo && !lesson.hasLocalPpt && !lesson.hasTranscript && !lesson.isLive ? `<span class="tag tag--warning">仅在线资源</span>` : ''}
+                    </div>
+                  </button>
+                `).join('')}
+              </div>
+            </aside>
+
+            <!-- Right Workspace: Local Player + Offline PPT + Resources -->
+            <div class="cr-lesson-workspace">
+              ${currentLesson ? `
+                <section class="cr-surface-group">
+                  <div class="cr-lesson-title-bar">
+                    <div>
+                      <h3>${esc(currentLesson.title)}</h3>
+                      <div class="cr-lesson-meta-line">
+                        <span class="tabular">${esc(currentLesson.startAt)}</span>
+                        <span>主讲：${esc(currentLesson.lecturer)}</span>
+                        <span>教室：${esc(currentLesson.room)}</span>
+                        <span class="tabular">时长 ${Math.round(currentLesson.durationSec / 60)} 分钟</span>
+                      </div>
+                    </div>
+                    <div class="cr-toolbar">
+                      ${currentLesson.hasTranscript ? `<button type="button" class="btn" data-jump-reader="${course.id}::${currentLesson.id}">查看提取结果</button>` : ''}
+                      <button type="button" class="btn btn--primary" data-open-ai="${course.id}::${currentLesson.id}">AI 总结</button>
+                    </div>
+                  </div>
+
+                  <div class="replay-grid ${activeSlide ? '' : 'replay-grid--single'}">
+                    <!-- Video / Live Player Pane -->
+                    <div>
+                      ${renderLessonPlayer(currentLesson)}
+                    </div>
+
+                    <!-- Offline / Live PPT Pane -->
+                    ${activeSlide ? `
+                      <div class="ppt-pane">
+                        <div class="ppt-head">
+                          <span>${currentLesson.isLive ? '实时同步课件' : '离线缓存课件'}</span>
+                          <span class="cr-section__count tabular">${slideIdx + 1} / ${slides.length}</span>
+                        </div>
+                        <div class="ppt-slide-canvas">
+                          <div>
+                            <div class="ppt-slide__kicker">${esc(activeSlide.kicker)}</div>
+                            <h4 class="ppt-slide__title">${esc(activeSlide.title)}</h4>
+                            <ul class="ppt-slide__list">
+                              ${activeSlide.points.map((pt) => `<li>${esc(pt)}</li>`).join('')}
+                            </ul>
+                          </div>
+                          <div class="ppt-slide__foot">
+                            <span>${esc(activeSlide.foot)}</span>
+                            <span class="tabular">${activeSlide.index} / ${slides.length}</span>
+                          </div>
+                        </div>
+                        <div class="ppt-nav">
+                          <button type="button" class="btn" data-ppt-step="-1" ${slideIdx <= 0 ? 'disabled' : ''}>上一页</button>
+                          <span class="cr-section__count">支持离线翻页预览</span>
+                          <button type="button" class="btn" data-ppt-step="1" ${slideIdx >= slides.length - 1 ? 'disabled' : ''}>下一页</button>
+                        </div>
+                        <div class="ppt-thumbs">
+                          ${slides.map((s, idx) => `
+                            <button type="button" class="ppt-thumb ${idx === slideIdx ? 'active' : ''}" data-ppt-goto="${idx}">${esc(s.short)}</button>
+                          `).join('')}
+                        </div>
+                      </div>
+                    ` : ''}
+                  </div>
+                </section>
+
+                <!-- Lesson Resources List -->
+                <section class="cr-surface-group">
+                  <div class="cr-group-head">
+                    <h3 class="cr-sec-title">课次资源与下载</h3>
+                    <div class="cr-toolbar">
+                      <button type="button" class="btn" data-action="download-all">全部下载</button>
+                    </div>
+                  </div>
+                  <div class="res-list">
+                    ${currentLesson.resources.map((res) => `
+                      <div class="res-row">
+                        <div class="res-row__main">
+                          <div class="res-row__title">
+                            <span>${esc(res.title)}</span>
+                            <span class="tag ${res.local ? 'tag--success' : 'tag--neutral'}">${res.local ? '本地已缓存' : '在线资源'}</span>
+                          </div>
+                          <div class="res-row__sub tabular">${esc(res.kind)} · ${esc(res.size)}</div>
+                        </div>
+                        <div>
+                          ${res.local
+                            ? `<button type="button" class="btn btn--ghost" data-action="reveal-local" data-file-name="${esc(res.title)}">打开文件夹</button>`
+                            : `<button type="button" class="btn" data-action="download-online" data-file-name="${esc(res.title)}">在线下载</button>`}
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </section>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderLessonPlayer(lesson) {
+        if (lesson.isLive) {
+          return `
+            <div class="media-stage">
+              <div class="media-screen">
+                <span class="media-screen__badge media-screen__live">LIVE · HLS 实时流</span>
+                <div style="font-size:15px;font-weight:600;">${esc(lesson.title)}</div>
+                <div style="font-size:12px;opacity:0.75;">${esc(lesson.room)} · ${esc(lesson.lecturer)} 正在授课</div>
+                <div style="display:flex;gap:8px;margin-top:6px;">
+                  <button type="button" class="btn ${state.liveQuality === 'hd' ? 'btn--primary' : ''}" data-live-q="hd">高清 1080P</button>
+                  <button type="button" class="btn ${state.liveQuality === 'sd' ? 'btn--primary' : ''}" data-live-q="sd">标清 720P</button>
+                </div>
+              </div>
+              <div class="media-controls">
+                <span class="tag tag--success tag--pulse" style="color:#6ccb5f">直播连接正常</span>
+                <span style="flex:1"></span>
+                <span class="tabular" style="opacity:0.75">低延迟 · 2.4s</span>
+              </div>
+            </div>
+          `;
+        }
+
+        if (lesson.hasLocalVideo && lesson.localVideoFile) {
+          const maxSec = lesson.durationSec;
+          const curSec = Math.min(state.videoTime, maxSec);
+          return `
+            <div class="media-stage">
+              <div class="media-screen">
+                <span class="media-screen__badge">本地已下载 · 离线播放</span>
+                <button type="button" class="media-play-big" id="btn-video-toggle" aria-label="${state.videoPlaying ? '暂停' : '播放'}">
+                  ${state.videoPlaying
+                    ? `<svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="2.5" width="3" height="11" rx="0.8"/><rect x="9.5" y="2.5" width="3" height="11" rx="0.8"/></svg>`
+                    : `<svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.6l9.5 5.4L4 13.4V2.6Z"/></svg>`}
+                </button>
+                <div style="font-size:13px;font-weight:600;">${esc(lesson.localVideoFile.name)}</div>
+                <div style="font-size:11.5px;opacity:0.72;">${state.videoPlaying ? '正在离线播放本地录播' : '点击播放或拖动下方进度条预览'} · ${esc(lesson.localVideoFile.size)}</div>
+              </div>
+              <div class="media-controls">
+                <button type="button" class="media-ctrl-btn" id="btn-video-toggle-sm">${state.videoPlaying ? '暂停' : '播放'}</button>
+                <input type="range" class="media-scrubber" id="video-scrubber" min="0" max="${maxSec}" value="${Math.floor(curSec)}" aria-label="播放进度" />
+                <span class="tabular" id="video-time-label">${fmtTime(curSec)} / ${fmtTime(maxSec)}</span>
+                <button type="button" class="media-ctrl-btn tabular" id="btn-video-rate">${state.videoRate}x</button>
+              </div>
+            </div>
+          `;
+        }
+
+        // No local video downloaded
+        return `
+          <div class="media-stage">
+            <div class="media-screen">
+              <span class="media-screen__badge">${isLoggedIn() ? '在线录播可用' : '本地未下载录像'}</span>
+              <div style="font-size:14px;font-weight:600;">${isLoggedIn() ? '可直接在线播放或下载到本地' : '该课次录像尚未下载到本地'}</div>
+              <div style="font-size:12px;opacity:0.75;">${lesson.hasLocalPpt ? '右侧可继续离线浏览已缓存课件，或查看已转写文本。' : '登录后可在线播放或下载本节录像。'}</div>
+              <div style="display:flex;gap:8px;margin-top:6px;">
+                <button type="button" class="btn btn--primary" data-action="play-online-video">在线播放未下载录播</button>
+                <button type="button" class="btn" data-action="download-online" data-file-name="${esc(lesson.title)}录像.mp4">在线下载</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderClassroomDownloadsTab(downloads) {
+        return `
+          ${renderClassroomCacheNotice()}
+          <section class="cr-surface-group">
+            <div class="cr-group-head">
+              <h2 class="cr-sec-title">本地已下载文件（离线可用）</h2>
+              <span class="cr-section__count tabular">共 ${downloads.length} 个文件</span>
+            </div>
+            <div class="res-list">
+              ${downloads.map((f) => `
+                <div class="res-row">
+                  <div class="res-row__main">
+                    <div class="res-row__title">
+                      <span>${esc(f.name)}</span>
+                      <span class="tag ${f.kind === '录像' ? 'tag--primary' : 'tag--success'}">${esc(f.kind)}</span>
+                    </div>
+                    <div class="res-row__sub">${esc(f.courseTitle)} · ${esc(f.lessonTitle)} · ${esc(f.size)}</div>
+                  </div>
+                  <div class="cr-toolbar">
+                    <button type="button" class="btn btn--primary" data-open-course="${f.courseId}" data-open-lesson="${f.lessonId}">离线打开</button>
+                    <button type="button" class="btn btn--ghost" data-action="reveal-local" data-file-name="${esc(f.name)}">打开目录</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        `;
+      }
+
+      // =======================================================================
+      // Rendering: Processing Plugin (1col + line tags + flat container)
+      // =======================================================================
+      function renderProcessingCacheNotice() {
+        if (isLoggedIn() || !state.hasCache) return '';
+        if (isRestoring()) {
+          return `
+            <div class="cache-notice cache-notice--restoring" role="status">
+              <div class="cache-notice__left">
+                <span class="spin-ring" aria-hidden="true"></span>
+                <span class="cache-notice__text">正在恢复登录状态，当前先展示本地缓存课次，完成后自动更新。</span>
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="cache-notice" role="status">
+            <div class="cache-notice__left">
+              <span class="cache-notice__dot" aria-hidden="true"></span>
+              <span class="cache-notice__text">当前未登录，正在浏览本地缓存课次；可查看已有转写或跳转 AI 总结，发起新提取需先登录。</span>
+            </div>
+            <button type="button" class="btn btn--primary" data-action="login">立即登录</button>
+          </div>
+        `;
+      }
+
+      function renderProcessing() {
+        const selectedCount = state.procSelected.size;
+        return `
+          <div class="proc-page" data-fc-tag="line">
+            <header class="proc-head">
+              <h1 class="proc-title">课次文字提取</h1>
+              ${!isLoggedIn() && state.hasCache ? `<span class="tag ${isRestoring() ? 'tag--primary' : 'tag--warning'}">${isRestoring() ? '登录恢复中' : '离线缓存模式'}</span>` : ''}
+            </header>
+
+            ${renderProcessingCacheNotice()}
+
+            <div class="tabs" role="tablist">
+              <button type="button" class="tab-btn ${state.procTab === 'batch' ? 'active' : ''}" data-proc-tab="batch">
+                批量处理 ${selectedCount > 0 ? `<span class="tab-count">${selectedCount}</span>` : ''}
+              </button>
+              <button type="button" class="tab-btn ${state.procTab === 'reader' ? 'active' : ''}" data-proc-tab="reader">
+                单课阅读
+              </button>
+            </div>
+
+            ${state.procBatchTask ? renderProcessingTaskStrip() : ''}
+
+            ${state.procTab === 'batch' ? renderProcessingBatch() : renderProcessingReader()}
+          </div>
+        `;
+      }
+
+      function renderProcessingTaskStrip() {
+        const t = state.procBatchTask;
+        const label = t.status === 'running' ? '进行中' : '已完成';
+        return `
+          <section class="flat-surface" style="padding:12px 2px 4px;display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span class="tag ${t.status === 'running' ? 'tag--primary' : 'tag--success'}">${label}</span>
+                <strong style="font-size:13.5px;">批量文字提取</strong>
+                <span class="cr-section__count tabular">已完成 ${t.completed} / ${t.total} · ${t.progress}%</span>
+              </div>
+              ${t.status !== 'running' ? `<button type="button" class="btn btn--ghost" id="proc-dismiss-task">关闭</button>` : ''}
+            </div>
+            <div class="flat-progress-bar"><i style="width:${t.progress}%"></i></div>
+          </section>
+        `;
+      }
+
+      function renderProcessingBatch() {
+        if (!canViewCourses()) {
+          return `
+            <div class="flat-surface">
+              <div class="empty-state">
+                <h3 class="empty-state__title">请先登录课程录播</h3>
+                <p class="empty-state__desc">暂无本地缓存课次。登录后即可按课程批量选择并提取课次文字。</p>
+                <div class="empty-state__actions">
+                  <button type="button" class="btn btn--primary btn--md" data-action="login">立即登录</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        const courses = getCoursesForTerm(state.procTermId);
+        let activeCourse = courses.find((c) => c.id === state.procCourseId) || courses[0] || null;
+        if (activeCourse && activeCourse.id !== state.procCourseId) {
+          state.procCourseId = activeCourse.id;
+        }
+
+        const uncachedCourseOffline = activeCourse && !isLoggedIn() && !activeCourse.cachedDetail;
+        const lessons = activeCourse ? getVisibleLessons(activeCourse) : [];
+        const q = state.procSearch.trim().toLowerCase();
+        const visibleLessons = lessons.filter((l) => {
+          if (state.procOnlyUnprocessed && l.hasTranscript) return false;
+          if (!q) return true;
+          return l.title.toLowerCase().includes(q) || l.startAt.toLowerCase().includes(q);
+        });
+
+        const selectable = visibleLessons.filter((l) => !l.hasTranscript);
+        const visibleSelected = selectable.filter((l) => state.procSelected.has(`${activeCourse.id}::${l.id}`)).length;
+        const allSelected = selectable.length > 0 && visibleSelected === selectable.length;
+        const totalSelected = state.procSelected.size;
+
+        return `
+          <div class="proc-filters">
+            <select class="select" id="proc-term-select" aria-label="选择学期">
+              ${TERMS.map((t) => `<option value="${t.id}" ${state.procTermId === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+              <option value="__all__" ${state.procTermId === '__all__' ? 'selected' : ''}>全部学期</option>
+            </select>
+
+            <select class="select proc-filters__course" id="proc-course-select" aria-label="选择课程">
+              ${courses.map((c) => `<option value="${c.id}" ${activeCourse && activeCourse.id === c.id ? 'selected' : ''}>${esc(c.title)} · ${esc(c.teacher)}${!isLoggedIn() && !c.cachedDetail ? '（详情未缓存）' : ''}</option>`).join('')}
+            </select>
+
+            <input type="search" class="input proc-filters__search" id="proc-search" value="${esc(state.procSearch)}" placeholder="筛选课次" />
+
+            <button type="button" class="toggle-btn ${state.procOnlyUnprocessed ? 'active' : ''}" id="proc-only-unproc">仅看未提取</button>
+            <button type="button" class="btn btn--ghost" data-action="refresh-proc">刷新</button>
+          </div>
+
+          <div class="flat-surface">
+            ${uncachedCourseOffline ? `
+              <div class="empty-state">
+                <h3 class="empty-state__title">该课程尚未缓存课次详情，登录后自动拉取</h3>
+                <p class="empty-state__desc">你可以切换上方下拉框浏览其他已缓存课程的转写文本，或立即登录拉取本课程。</p>
+                <div class="empty-state__actions">
+                  <button type="button" class="btn btn--primary" data-action="login">立即登录</button>
+                </div>
+              </div>
+            ` : `
+              <div class="flat-cmdbar">
+                <div class="flat-cmdbar__grp">
+                  <button type="button" class="check-box ${allSelected ? 'checked' : ''}" id="proc-master-check" ${selectable.length === 0 ? 'disabled' : ''} aria-label="全选未提取课次">
+                    ${allSelected ? `<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2.2 6.2L4.8 8.8L9.8 3.2"/></svg>` : ''}
+                  </button>
+                  <button type="button" class="btn btn--ghost" id="proc-select-all" ${selectable.length === 0 || allSelected ? 'disabled' : ''}>全选</button>
+                  <button type="button" class="btn btn--ghost" id="proc-deselect-all" ${totalSelected === 0 ? 'disabled' : ''}>全不选</button>
+                  <span class="flat-divider"></span>
+                  <span class="cr-section__count tabular">
+                    ${selectable.length === 0 ? '当前课次均已转写' : `已选 ${visibleSelected} / ${selectable.length}`}
+                  </span>
+                </div>
+                <div class="flat-cmdbar__grp">
+                  <label class="switch-lbl" id="proc-ocr-toggle">
+                    <span class="switch-track ${state.procRunOcr ? 'on' : ''}"><span class="switch-thumb"></span></span>
+                    <span>识别课件文字</span>
+                  </label>
+                  <button type="button" class="btn btn--primary" id="proc-start-batch" ${totalSelected === 0 ? 'disabled' : ''}>
+                    ${totalSelected > 0 ? `开始批量提取 (${totalSelected})` : '开始批量提取'}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                ${visibleLessons.map((lesson) => {
+                  const key = `${activeCourse.id}::${lesson.id}`;
+                  const done = lesson.hasTranscript;
+                  const checked = !done && state.procSelected.has(key);
+                  return `
+                    <div class="flat-row ${done ? 'done' : ''} ${checked ? 'selected' : ''}" data-proc-row="${key}" data-done="${done ? '1' : '0'}">
+                      <button type="button" class="check-box ${done ? 'done' : (checked ? 'checked' : '')}" ${done ? 'disabled' : ''} aria-label="${esc(lesson.title)}">
+                        ${done || checked ? `<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2.2 6.2L4.8 8.8L9.8 3.2"/></svg>` : ''}
+                      </button>
+                      <div class="flat-row__main">
+                        <div class="flat-row__top">
+                          <span class="flat-row__title">${esc(lesson.title)}</span>
+                          ${lesson.hasTranscript ? `<span class="tag tag--success">已转写</span>` : `<span class="tag tag--warning">未提取</span>`}
+                          ${lesson.hasOcr ? `<span class="tag tag--primary">已 OCR</span>` : ''}
+                          ${lesson.hasSummary ? `<span class="tag tag--neutral">含总结</span>` : ''}
+                        </div>
+                        <span class="flat-row__meta tabular">${esc(lesson.startAt)} · ${Math.round(lesson.durationSec / 60)} 分钟 · ${esc(lesson.lecturer)}</span>
+                      </div>
+                      <div class="flat-row__actions" data-stop-prop="1">
+                        ${lesson.hasTranscript ? `
+                          <button type="button" class="btn btn--ghost" data-jump-reader="${activeCourse.id}::${lesson.id}">查看文本</button>
+                          <button type="button" class="btn" data-open-ai="${activeCourse.id}::${lesson.id}">AI 总结</button>
+                        ` : `
+                          <button type="button" class="btn btn--ghost" data-proc-single="${key}">单节提取</button>
+                        `}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `}
+          </div>
+        `;
+      }
+
+      function renderProcessingReader() {
+        const course = getCourseById(state.procReaderCourseId);
+        const lesson = course && course.lessons.find((l) => l.id === state.procReaderLessonId);
+        if (!course || !lesson || !lesson.hasTranscript) {
+          return `
+            <div class="flat-surface">
+              <div class="empty-state">
+                <h3 class="empty-state__title">未选择已转写课次</h3>
+                <p class="empty-state__desc">在「批量处理」中点击任意已转写课次的「查看文本」，离线也可直接阅读。</p>
+                <div class="empty-state__actions">
+                  <button type="button" class="btn btn--primary" data-proc-tab="batch">返回课次列表</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        const docs = [
+          { key: 'transcript.md', label: '语音转写', content: lesson.transcript || '' },
+          { key: 'ppt_ocr.md', label: '课件识别', content: lesson.ocr || '' },
+          { key: 'combined.md', label: '合并全文', content: `${lesson.transcript || ''}\n\n---\n\n${lesson.ocr || ''}` },
+        ];
+        const activeDoc = docs.find((d) => d.key === state.procReaderDoc) || docs[0];
+
+        return `
+          <div class="reader-head">
+            <h2>${esc(course.title)} · ${esc(lesson.title)}</h2>
+            <div class="cr-toolbar">
+              <button type="button" class="btn btn--ghost" data-open-course="${course.id}" data-open-lesson="${lesson.id}">回到课程录播</button>
+              <button type="button" class="btn btn--primary" data-open-ai="${course.id}::${lesson.id}">AI 总结</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="tabs">
+              ${docs.map((d) => `
+                <button type="button" class="tab-btn ${activeDoc.key === d.key ? 'active' : ''}" data-reader-doc="${d.key}">
+                  ${esc(d.label)} <span class="tab-count">${d.content.length} 字</span>
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="reader-toolbar">
+              <span class="tabular">本地缓存输出 · ${activeDoc.content.length} 字</span>
+              <div class="cr-toolbar">
+                <button type="button" class="btn btn--ghost" id="reader-toggle-raw">${state.procReaderRaw ? '阅读视图' : '源码视图'}</button>
+                <button type="button" class="btn" id="reader-copy-btn">${state.procCopied ? '已复制 ✓' : '复制全文'}</button>
+              </div>
+            </div>
+
+            <div class="reader-body">
+              ${state.procReaderRaw
+                ? `<pre class="reader-raw">${esc(activeDoc.content)}</pre>`
+                : renderSimpleMarkdown(activeDoc.content)}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderSimpleMarkdown(md) {
+        const lines = md.split('\n');
+        let html = '';
+        let inList = false;
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line) {
+            if (inList) { html += '</ul>'; inList = false; }
+            continue;
+          }
+          if (line.startsWith('# ')) {
+            if (inList) { html += '</ul>'; inList = false; }
+            html += `<h3>${esc(line.slice(2))}</h3>`;
+          } else if (line.startsWith('## ')) {
+            if (inList) { html += '</ul>'; inList = false; }
+            html += `<h4>${esc(line.slice(3))}</h4>`;
+          } else if (line.startsWith('- ')) {
+            if (!inList) { html += '<ul>'; inList = true; }
+            html += `<li>${esc(line.slice(2))}</li>`;
+          } else if (line === '---') {
+            if (inList) { html += '</ul>'; inList = false; }
+            html += `<hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />`;
+          } else {
+            if (inList) { html += '</ul>'; inList = false; }
+            html += `<p>${esc(line)}</p>`;
+          }
+        }
+        if (inList) html += '</ul>';
+        return html;
+      }
+
+      function renderDrawer() {
+        const slot = document.getElementById('drawer-slot');
+        if (!state.drawer) {
+          slot.innerHTML = '';
+          return;
+        }
+        const { courseTitle, lessonTitle, summary, offlineCached } = state.drawer;
+        slot.innerHTML = `
+          <div class="drawer-backdrop" id="drawer-backdrop">
+            <aside class="drawer-panel" role="dialog" aria-label="AI 总结预览">
+              <div class="drawer-head">
+                <div>
+                  <h3>AI 总结 · ${esc(courseTitle)}</h3>
+                  <div class="drawer-sub">${esc(lessonTitle)}${offlineCached ? ' · 离线缓存可读' : ''}</div>
+                </div>
+                <button type="button" class="icon-btn" id="drawer-close-btn" aria-label="关闭">×</button>
+              </div>
+              <div class="drawer-body">
+                <h4>课次概览</h4>
+                <p>${esc(summary.overview)}</p>
+                <h4>核心知识点</h4>
+                <ul>
+                  ${summary.points.map((p) => `<li>${esc(p)}</li>`).join('')}
+                </ul>
+                <h4>复习与考点提示</h4>
+                <p>${esc(summary.exam)}</p>
+              </div>
+            </aside>
+          </div>
+        `;
+        document.getElementById('drawer-close-btn').addEventListener('click', () => {
+          state.drawer = null;
+          renderDrawer();
+        });
+        document.getElementById('drawer-backdrop').addEventListener('click', (e) => {
+          if (e.target.id === 'drawer-backdrop') {
+            state.drawer = null;
+            renderDrawer();
+          }
+        });
+      }
+
+      // =======================================================================
+      // Main Render & Event Wiring
+      // =======================================================================
+      function renderMain() {
+        const root = document.getElementById('plugin-root');
+        const activeFocusId = document.activeElement && document.activeElement.id;
+        const selStart = document.activeElement && typeof document.activeElement.selectionStart === 'number'
+          ? document.activeElement.selectionStart
+          : null;
+
+        root.innerHTML = state.page === 'classroom' ? renderClassroom() : renderProcessing();
+        bindMainEvents(root);
+
+        if (activeFocusId && ['cr-course-search', 'cr-lesson-search', 'proc-search'].includes(activeFocusId)) {
+          const el = document.getElementById(activeFocusId);
+          if (el) {
+            el.focus();
+            if (selStart !== null) el.setSelectionRange(selStart, selStart);
+          }
+        }
+      }
+
+      function renderAll() {
+        renderProtoBar();
+        renderThemeIcons();
+        renderTitlebarStatus();
+        renderSidebar();
+        renderMain();
+        renderDrawer();
+      }
+
+      function bindMainEvents(root) {
+        // Generic data-action buttons
+        root.querySelectorAll('[data-action]').forEach((el) => {
+          el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const act = el.dataset.action;
+            if (act === 'login') triggerLoginFlow();
+            else if (act === 'logout') triggerLogoutFlow();
+            else if (act === 'verify') triggerVerifyFlow();
+            else if (act === 'refresh-classroom') {
+              if (!isLoggedIn()) requireLoginPrompt('刷新课程列表');
+              else showToast('success', '课程目录与直播状态已刷新');
+            } else if (act === 'refresh-detail') {
+              if (!isLoggedIn()) requireLoginPrompt('手动刷新课次');
+              else showToast('success', '课次列表已是最新');
+            } else if (act === 'refresh-proc') {
+              if (!isLoggedIn()) requireLoginPrompt('刷新课次列表');
+              else showToast('success', '提取状态已刷新');
+            } else if (act === 'play-online-video') {
+              if (!isLoggedIn()) requireLoginPrompt('在线播放未下载录播');
+              else showToast('success', '正在加载在线录播视频流…');
+            } else if (act === 'download-online') {
+              if (!isLoggedIn()) requireLoginPrompt('在线下载资源');
+              else showToast('success', `已加入下载队列：${el.dataset.fileName || '课次资源'}`);
+            } else if (act === 'download-all') {
+              if (!isLoggedIn()) requireLoginPrompt('下载在线课次资源');
+              else showToast('success', '已提交本节全部资源下载任务');
+            } else if (act === 'reveal-local') {
+              showToast('info', `已在文件资源管理器中定位：${el.dataset.fileName || '本地文件'}`);
+            }
+          });
+        });
+
+        // Classroom tabs
+        root.querySelectorAll('[data-cr-tab]').forEach((el) => {
+          el.addEventListener('click', () => {
+            stopVideoPlayback();
+            state.classroomTab = el.dataset.crTab;
+            renderAll();
+          });
+        });
+
+        // Open course card or live button
+        root.querySelectorAll('[data-open-course]').forEach((el) => {
+          const handler = (e) => {
+            if (el.dataset.stopProp === '1') e.stopPropagation();
+            if (e.target.closest('[data-stop-prop="1"]') && el.dataset.stopProp !== '1') return;
+            openCourseDetail(el.dataset.openCourse, el.dataset.openLesson || null);
+          };
+          el.addEventListener('click', handler);
+          el.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              handler(e);
+            }
+          });
+        });
+
+        // Term selector (Classroom)
+        const crTerm = root.querySelector('#cr-term-select');
+        if (crTerm) {
+          crTerm.addEventListener('change', () => {
+            state.termId = crTerm.value;
+            state.liveOnly = false;
+            renderMain();
+          });
+        }
+
+        // Course search & filters
+        const crSearch = root.querySelector('#cr-course-search');
+        if (crSearch) {
+          crSearch.addEventListener('input', () => {
+            state.courseSearch = crSearch.value;
+            renderMain();
+          });
+        }
+        const crLiveOnly = root.querySelector('#cr-live-only');
+        if (crLiveOnly) {
+          crLiveOnly.addEventListener('click', () => {
+            state.liveOnly = !state.liveOnly;
+            renderMain();
+          });
+        }
+        const crReset = root.querySelector('#cr-reset-filter');
+        if (crReset) {
+          crReset.addEventListener('click', () => {
+            state.courseSearch = '';
+            state.liveOnly = false;
+            renderMain();
+          });
+        }
+
+        // Lesson search & filter & selection
+        const lsSearch = root.querySelector('#cr-lesson-search');
+        if (lsSearch) {
+          lsSearch.addEventListener('input', () => {
+            state.lessonSearch = lsSearch.value;
+            renderMain();
+          });
+        }
+        root.querySelectorAll('[data-lesson-filter]').forEach((el) => {
+          el.addEventListener('click', () => {
+            state.lessonFilter = el.dataset.lessonFilter;
+            renderMain();
+          });
+        });
+        root.querySelectorAll('[data-select-lesson]').forEach((el) => {
+          el.addEventListener('click', () => {
+            stopVideoPlayback();
+            state.selectedLessonId = el.dataset.selectLesson;
+            state.pptIndex = 0;
+            state.videoTime = 420;
+            renderMain();
+          });
+        });
+
+        // Mock video player controls
+        const course = state.selectedCourseId ? getCourseById(state.selectedCourseId) : null;
+        const lesson = course && course.lessons.find((l) => l.id === state.selectedLessonId);
+        const togglePlay = () => {
+          if (lesson) toggleVideoPlayback(lesson.durationSec);
+        };
+        const btnPlayBig = root.querySelector('#btn-video-toggle');
+        const btnPlaySm = root.querySelector('#btn-video-toggle-sm');
+        if (btnPlayBig) btnPlayBig.addEventListener('click', togglePlay);
+        if (btnPlaySm) btnPlaySm.addEventListener('click', togglePlay);
+
+        const scrubber = root.querySelector('#video-scrubber');
+        if (scrubber && lesson) {
+          scrubber.addEventListener('input', () => {
+            state.videoTime = Number(scrubber.value);
+            const lbl = document.getElementById('video-time-label');
+            if (lbl) lbl.textContent = `${fmtTime(state.videoTime)} / ${fmtTime(lesson.durationSec)}`;
+          });
+        }
+        const rateBtn = root.querySelector('#btn-video-rate');
+        if (rateBtn) {
+          rateBtn.addEventListener('click', () => {
+            const rates = [1, 1.25, 1.5, 2];
+            state.videoRate = rates[(rates.indexOf(state.videoRate) + 1) % rates.length];
+            rateBtn.textContent = `${state.videoRate}x`;
+          });
+        }
+        root.querySelectorAll('[data-live-q]').forEach((el) => {
+          el.addEventListener('click', () => {
+            state.liveQuality = el.dataset.liveQ;
+            showToast('info', `已切换为${state.liveQuality === 'hd' ? '高清 1080P' : '标清 720P'}`);
+            renderMain();
+          });
+        });
+
+        // Offline PPT navigation
+        root.querySelectorAll('[data-ppt-step]').forEach((el) => {
+          el.addEventListener('click', () => {
+            state.pptIndex = Math.max(0, state.pptIndex + Number(el.dataset.pptStep));
+            renderMain();
+          });
+        });
+        root.querySelectorAll('[data-ppt-goto]').forEach((el) => {
+          el.addEventListener('click', () => {
+            state.pptIndex = Number(el.dataset.pptGoto);
+            renderMain();
+          });
+        });
+
+        // Jump to reader / AI summary
+        root.querySelectorAll('[data-jump-reader]').forEach((el) => {
+          el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const [cid, lid] = el.dataset.jumpReader.split('::');
+            openProcessingReader(cid, lid);
+          });
+        });
+        root.querySelectorAll('[data-open-ai]').forEach((el) => {
+          el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const [cid, lid] = el.dataset.openAi.split('::');
+            const c = getCourseById(cid);
+            const l = c && c.lessons.find((item) => item.id === lid);
+            if (c && l) openAiSummaryDrawer(c, l);
+          });
+        });
+
+        // Processing tabs & controls
+        root.querySelectorAll('[data-proc-tab]').forEach((el) => {
+          el.addEventListener('click', () => {
+            state.procTab = el.dataset.procTab;
+            renderMain();
+          });
+        });
+        const procTerm = root.querySelector('#proc-term-select');
+        if (procTerm) {
+          procTerm.addEventListener('change', () => {
+            state.procTermId = procTerm.value;
+            const list = getCoursesForTerm(state.procTermId);
+            state.procCourseId = list[0] ? list[0].id : '';
+            renderMain();
+          });
+        }
+        const procCourse = root.querySelector('#proc-course-select');
+        if (procCourse) {
+          procCourse.addEventListener('change', () => {
+            state.procCourseId = procCourse.value;
+            renderMain();
+          });
+        }
+        const procSearch = root.querySelector('#proc-search');
+        if (procSearch) {
+          procSearch.addEventListener('input', () => {
+            state.procSearch = procSearch.value;
+            renderMain();
+          });
+        }
+        const procOnlyUnproc = root.querySelector('#proc-only-unproc');
+        if (procOnlyUnproc) {
+          procOnlyUnproc.addEventListener('click', () => {
+            state.procOnlyUnprocessed = !state.procOnlyUnprocessed;
+            renderMain();
+          });
+        }
+        const procOcrToggle = root.querySelector('#proc-ocr-toggle');
+        if (procOcrToggle) {
+          procOcrToggle.addEventListener('click', () => {
+            state.procRunOcr = !state.procRunOcr;
+            renderMain();
+          });
+        }
+
+        const getCurrentSelectableKeys = () => {
+          const c = getCourseById(state.procCourseId);
+          if (!c) return [];
+          const q = state.procSearch.trim().toLowerCase();
+          return getVisibleLessons(c)
+            .filter((l) => !l.hasTranscript && (!q || l.title.toLowerCase().includes(q) || l.startAt.toLowerCase().includes(q)))
+            .map((l) => `${c.id}::${l.id}`);
+        };
+
+        const masterCheck = root.querySelector('#proc-master-check');
+        if (masterCheck) {
+          masterCheck.addEventListener('click', () => {
+            const keys = getCurrentSelectableKeys();
+            const allIn = keys.every((k) => state.procSelected.has(k));
+            if (allIn) keys.forEach((k) => state.procSelected.delete(k));
+            else keys.forEach((k) => state.procSelected.add(k));
+            renderMain();
+          });
+        }
+        const selectAllBtn = root.querySelector('#proc-select-all');
+        if (selectAllBtn) {
+          selectAllBtn.addEventListener('click', () => {
+            getCurrentSelectableKeys().forEach((k) => state.procSelected.add(k));
+            renderMain();
+          });
+        }
+        const deselectAllBtn = root.querySelector('#proc-deselect-all');
+        if (deselectAllBtn) {
+          deselectAllBtn.addEventListener('click', () => {
+            state.procSelected.clear();
+            renderMain();
+          });
+        }
+        root.querySelectorAll('[data-proc-row]').forEach((row) => {
+          row.addEventListener('click', (e) => {
+            if (e.target.closest('[data-stop-prop="1"]')) return;
+            if (row.dataset.done === '1') return;
+            const key = row.dataset.procRow;
+            if (state.procSelected.has(key)) state.procSelected.delete(key);
+            else state.procSelected.add(key);
+            renderMain();
+          });
+        });
+        root.querySelectorAll('[data-proc-single]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!isLoggedIn()) {
+              requireLoginPrompt('发起课次文字提取');
+              return;
+            }
+            state.procSelected.clear();
+            state.procSelected.add(btn.dataset.procSingle);
+            startBatchExtractSimulation();
+          });
+        });
+        const startBatchBtn = root.querySelector('#proc-start-batch');
+        if (startBatchBtn) {
+          startBatchBtn.addEventListener('click', () => startBatchExtractSimulation());
+        }
+        const dismissTaskBtn = root.querySelector('#proc-dismiss-task');
+        if (dismissTaskBtn) {
+          dismissTaskBtn.addEventListener('click', () => {
+            state.procBatchTask = null;
+            renderAll();
+          });
+        }
+
+        // Reader controls
+        root.querySelectorAll('[data-reader-doc]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.procReaderDoc = btn.dataset.readerDoc;
+            state.procCopied = false;
+            renderMain();
+          });
+        });
+        const rawToggle = root.querySelector('#reader-toggle-raw');
+        if (rawToggle) {
+          rawToggle.addEventListener('click', () => {
+            state.procReaderRaw = !state.procReaderRaw;
+            renderMain();
+          });
+        }
+        const copyBtn = root.querySelector('#reader-copy-btn');
+        if (copyBtn) {
+          copyBtn.addEventListener('click', () => {
+            state.procCopied = true;
+            showToast('success', '已复制当前文档全文');
+            renderMain();
+            setTimeout(() => {
+              state.procCopied = false;
+              renderMain();
+            }, 1800);
+          });
+        }
+      }
+
+      // =======================================================================
+      // Global Chrome & Scenario Bar Listeners
+      // =======================================================================
+      document.querySelectorAll('[data-proto-page]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          stopVideoPlayback();
+          state.page = btn.dataset.protoPage;
+          if (state.page === 'classroom' && state.classroomTab === 'downloads') {
+            state.classroomTab = 'courses';
+          }
+          renderAll();
+        });
+      });
+
+      document.querySelectorAll('[data-proto-state]').forEach((btn) => {
+        btn.addEventListener('click', () => applyScenario(btn.dataset.protoState));
+      });
+
+      document.getElementById('proto-finish-sync').addEventListener('click', () => finishLoginSync());
+
+      const toggleTheme = () => {
+        state.theme = state.theme === 'dark' ? 'light' : 'dark';
+        renderProtoBar();
+        renderThemeIcons();
+      };
+      document.getElementById('proto-theme-btn').addEventListener('click', toggleTheme);
+      document.getElementById('btn-theme-toggle').addEventListener('click', toggleTheme);
+
+      document.getElementById('btn-nav-toggle').addEventListener('click', () => {
+        state.navCompact = !state.navCompact;
+        renderSidebar();
+      });
+
+      document.getElementById('btn-back').addEventListener('click', () => {
+        const prev = state.historyStack.pop();
+        if (!prev) return;
+        stopVideoPlayback();
+        state.page = prev.page;
+        state.classroomTab = prev.classroomTab;
+        renderAll();
+      });
+
+      document.getElementById('btn-search-jump').addEventListener('click', () => {
+        const target = document.getElementById('cr-course-search') || document.getElementById('cr-lesson-search') || document.getElementById('proc-search');
+        if (target) {
+          target.focus();
+        } else {
+          state.page = 'classroom';
+          state.classroomTab = 'courses';
+          renderAll();
+          const el = document.getElementById('cr-course-search');
+          if (el) el.focus();
+        }
+      });
+
+      document.getElementById('tb-activity-btn').addEventListener('click', () => {
+        if (isRestoring()) {
+          showToast('info', '正在后台恢复课程录播登录会话，当前先展示本地缓存');
+        } else if (state.procBatchTask && state.procBatchTask.status === 'running') {
+          state.page = 'processing';
+          state.procTab = 'batch';
+          renderAll();
+        }
+      });
+
+      document.querySelectorAll('[data-cap]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          showToast('info', '此为交互原型窗口，可直接体验上方全部场景');
+        });
+      });
+
+      document.querySelectorAll('.nav-item[data-nav]').forEach((item) => {
+        item.addEventListener('click', () => {
+          const nav = item.dataset.nav;
+          stopVideoPlayback();
+          if (nav === 'classroom') {
+            state.page = 'classroom';
+            state.classroomTab = 'courses';
+            renderAll();
+          } else if (nav === 'processing') {
+            state.page = 'processing';
+            renderAll();
+          } else if (nav === 'downloads') {
+            state.page = 'classroom';
+            state.classroomTab = 'downloads';
+            renderAll();
+          } else if (nav === 'tasks') {
+            if (isRestoring()) showToast('info', '任务中心：1 项登录恢复任务运行中');
+            else showToast('info', '任务中心当前无运行中任务');
+          } else if (nav === 'overview') {
+            state.page = 'classroom';
+            state.classroomTab = 'courses';
+            renderAll();
+            showToast('info', '当前原型聚焦「课程录播」与「课次文字提取」离线缓存流程');
+          } else if (nav === 'settings') {
+            showToast('info', '可在右上角切换浅色 / 深色主题');
+          }
+        });
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.ctrlKey && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          document.getElementById('btn-search-jump').click();
+        } else if (e.key === 'Escape' && state.drawer) {
+          state.drawer = null;
+          renderDrawer();
+        }
+      });
+
+      window.addEventListener('resize', () => renderSidebar());
+
+      // Initial render (Default: offline_cached)
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

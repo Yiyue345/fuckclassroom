@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PluginApiError } from '@fuckclassroom/plugin-ui-sdk'
 import { FcBanner, FcButton, FcCard } from '@fuckclassroom/ui-kit'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ClassroomHeader from './components/ClassroomHeader.vue'
@@ -57,6 +58,8 @@ const completedTaskCount = ref(0)
 const fileSummary = ref<FileSummary>({ count: 0, size_bytes: 0 })
 const courseError = ref<string | null>(null)
 const liveError = ref<string | null>(null)
+const overviewFromCache = ref(false)
+const cacheUpdatedAt = ref<string | null>(null)
 const overviewLoading = ref(false)
 const authBusy = ref<'login' | 'verify' | 'logout' | null>(null)
 
@@ -158,6 +161,8 @@ async function loadOverview(options: { refresh?: boolean; termId?: string } = {}
     fileSummary.value = data.file_summary ?? { count: 0, size_bytes: 0 }
     courseError.value = data.course_error ?? null
     liveError.value = data.live_error ?? null
+    overviewFromCache.value = Boolean(data.from_cache)
+    cacheUpdatedAt.value = data.cache_updated_at ?? null
 
     // If logged in and terms list was stale/empty on refresh, sync terms explicitly
     if (options.refresh && data.session.is_logged_in && terms.value.length === 0) {
@@ -203,7 +208,13 @@ async function loadDownloads(): Promise<void> {
 const detailLoader = createCourseDetailLoader(
   (id, refresh) => fetchCourseDetail(client.value!, id, refresh),
   detail => { courseDetail.value = detail },
-  error => { detailError.value = extractErrorMessage(error, '无法读取课程课次详情') },
+  error => {
+    if (!session.value?.is_logged_in && error instanceof PluginApiError && error.status === 409) {
+      detailError.value = '该课程尚未缓存课次，请登录后查看'
+      return
+    }
+    detailError.value = extractErrorMessage(error, '无法读取课程课次详情')
+  },
   loading => { detailLoading.value = loading },
 )
 
@@ -233,8 +244,23 @@ async function handleTermChange(termId: string): Promise<void> {
   await loadOverview({ termId, refresh: false })
 }
 
+async function refreshAfterLogin(): Promise<void> {
+  const jobs: Promise<unknown>[] = [loadOverview({ refresh: true })]
+  if (activeTab.value === 'detail' && selectedCourseId.value) {
+    jobs.push(loadCourseDetail(selectedCourseId.value, true))
+  }
+  await Promise.all(jobs)
+}
+
 async function handleGlobalRefresh(): Promise<void> {
   if (!isConnected.value) return
+  if (!session.value?.is_logged_in) {
+    if (activeTab.value !== 'downloads') {
+      pushNotice({ tone: 'info', title: '请先登录课程录播' })
+    }
+    await Promise.all([loadOverview({ refresh: false }), loadDownloads()])
+    return
+  }
   const jobs: Promise<unknown>[] = [
     loadOverview({ refresh: true }),
     loadDownloads(),
@@ -243,6 +269,15 @@ async function handleGlobalRefresh(): Promise<void> {
     jobs.push(loadCourseDetail(selectedCourseId.value, true))
   }
   await Promise.all(jobs)
+}
+
+async function handleDetailRefresh(): Promise<void> {
+  if (!selectedCourseId.value) return
+  if (!session.value?.is_logged_in) {
+    pushNotice({ tone: 'info', title: '请先登录课程录播' })
+    return
+  }
+  await loadCourseDetail(selectedCourseId.value, true)
 }
 
 async function handleTabChange(tab: WorkspaceTabId): Promise<void> {
@@ -266,8 +301,7 @@ async function handleAuthLogin(): Promise<void> {
     handleTaskStarted(res.task)
     pushNotice({
       tone: 'info',
-      title: '已启动课程录播登录任务',
-      detail: '请在弹出的验证窗口或任务中心完成登录，完成后自动同步课程。',
+      title: '已启动登录任务',
     })
   } catch (error) {
     pushNotice({
@@ -311,15 +345,16 @@ async function handleAuthLogout(): Promise<void> {
     const res = await triggerAuthLogout(client.value)
     detailLoader.cancel()
     detailError.value = null
-    session.value = res.session
-    courses.value = []
     liveLessons.value = []
-    courseDetail.value = null
-    selectedCourseId.value = null
+    session.value = res.session
+    const jobs: Promise<unknown>[] = [loadOverview({ refresh: false })]
+    if (activeTab.value === 'detail' && selectedCourseId.value) {
+      jobs.push(loadCourseDetail(selectedCourseId.value, false))
+    }
+    await Promise.all(jobs)
     pushNotice({
       tone: 'success',
-      title: '已退出课程录播会话',
-      detail: '本地已下载的文件仍保留在「文件管理」中，可继续离线播放。',
+      title: '已退出登录',
     })
   } catch (error) {
     pushNotice({
@@ -366,12 +401,15 @@ watch(
       try {
         const status = await fetchTaskStatus(client.value)
         failed = false
+        const wasLoggedIn = Boolean(session.value?.is_logged_in)
         const loginFinished = session.value?.is_logging_in && !status.session.is_logging_in
         session.value = status.session
         recentTasks.value = status.recent_tasks
         runningTaskCount.value = status.running_task_count
         completedTaskCount.value = status.completed_task_count
-        if (loginFinished && status.session.is_logged_in) await loadOverview()
+        if ((loginFinished || !wasLoggedIn) && status.session.is_logged_in) {
+          await refreshAfterLogin()
+        }
         if (!runningTaskCount.value && !session.value?.is_logging_in) await loadDownloads()
       } catch (error) {
         if (failed) return
@@ -383,8 +421,48 @@ watch(
     }, 2000)
   },
 )
+let checkingSessionOnFocus = false
+async function checkSessionOnWindowReturn(): Promise<void> {
+  if (
+    checkingSessionOnFocus
+    || overviewLoading.value
+    || !isConnected.value
+    || !client.value
+    || session.value?.is_logged_in
+  ) {
+    return
+  }
+  checkingSessionOnFocus = true
+  try {
+    const status = await fetchTaskStatus(client.value)
+    session.value = status.session
+    recentTasks.value = status.recent_tasks
+    runningTaskCount.value = status.running_task_count
+    completedTaskCount.value = status.completed_task_count
+    if (status.session.is_logged_in) {
+      await refreshAfterLogin()
+    }
+  } catch {
+    // Silent background check
+  } finally {
+    checkingSessionOnFocus = false
+  }
+}
+
+function handleWindowFocus(): void {
+  void checkSessionOnWindowReturn()
+}
+
+function handleVisibilityChange(): void {
+  if (document.visibilityState === 'visible') {
+    void checkSessionOnWindowReturn()
+  }
+}
+
 onUnmounted(() => {
   window.clearInterval(taskTimer)
+  window.removeEventListener('focus', handleWindowFocus)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
   for (const timer of noticeTimers.values()) {
     window.clearTimeout(timer)
   }
@@ -392,6 +470,8 @@ onUnmounted(() => {
 })
 
 onMounted(() => {
+  window.addEventListener('focus', handleWindowFocus)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
   void bootstrap()
 })
 </script>
@@ -479,6 +559,7 @@ onMounted(() => {
           :selected-term="selectedTerm"
           :course-error="courseError"
           :live-error="liveError"
+          :from-cache="overviewFromCache"
           :loading="overviewLoading"
           :connected="isConnected"
           :auth-busy="authBusy"
@@ -486,20 +567,22 @@ onMounted(() => {
           @enter-live="enterLiveLesson"
           @open-downloads="handleTabChange('downloads')"
           @auth-login="handleAuthLogin"
-          @refresh="loadOverview({ refresh: true })"
+          @refresh="handleGlobalRefresh"
         />
 
         <CourseDetailView
           v-else-if="activeTab === 'detail'"
           :client="client"
+          :session="session"
           :detail="courseDetail"
           :initial-lesson-id="pendingLessonId"
           :downloaded-files="downloadedFiles"
           :loading="detailLoading"
           :error="detailError"
           @back="activeTab = 'courses'"
-          @refresh="selectedCourseId && loadCourseDetail(selectedCourseId, true)"
+          @refresh="handleDetailRefresh"
           @open-downloads="handleTabChange('downloads')"
+          @auth-login="handleAuthLogin"
           @task-started="handleTaskStarted"
           @notify="pushNotice"
         />

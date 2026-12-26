@@ -38,6 +38,7 @@ const props = defineProps<{
   selectedTerm: TermItem | null
   courseError: string | null
   liveError: string | null
+  fromCache?: boolean
   loading: boolean
   connected: boolean
   authBusy: 'login' | 'verify' | 'logout' | null
@@ -93,6 +94,24 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
 
 <template>
   <div class="cr-stack">
+    <!-- Offline Cache Banner -->
+    <FcBanner
+      v-if="connected && !session?.is_logged_in && (fromCache || courses.length > 0)"
+      tone="info"
+      :title="isLoggingIn ? '正在登录，当前显示本地缓存' : '当前显示本地缓存'"
+    >
+      <template v-if="!isLoggingIn" #action>
+        <FcButton
+          variant="primary"
+          size="sm"
+          :loading="authBusy === 'login'"
+          @click="emit('auth-login')"
+        >
+          立即登录
+        </FcButton>
+      </template>
+    </FcBanner>
+
     <!-- Error Notices -->
     <FcBanner v-if="courseError" tone="warning" title="课程列表同步异常">
       {{ courseError }}
@@ -213,7 +232,7 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
 
       <!-- Restoring / Logging-in State -->
       <div
-        v-if="connected && isLoggingIn && !session?.is_logged_in"
+        v-if="connected && isLoggingIn && !session?.is_logged_in && courses.length === 0"
         class="cr-auth-loading"
         role="status"
         aria-live="polite"
@@ -224,9 +243,8 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
 
       <!-- Unauthenticated Empty State -->
       <FcEmptyState
-        v-else-if="connected && session && !session.is_logged_in"
+        v-else-if="connected && session && !session.is_logged_in && courses.length === 0 && !fromCache"
         title="尚未登录课程录播账号"
-        description="登录后将自动同步当前学期的课程目录、正在进行的课堂直播以及可下载的录播与课件资源。"
       >
         <template #action>
           <FcButton
@@ -234,7 +252,7 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
             :loading="authBusy === 'login'"
             @click="emit('auth-login')"
           >
-            立即登录课程录播
+            立即登录
           </FcButton>
         </template>
       </FcEmptyState>
@@ -247,20 +265,18 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
       <!-- Empty Search or Empty Term -->
       <FcEmptyState
         v-else-if="filteredCourses.length === 0"
-        :title="courses.length === 0 ? '当前学期暂无课程数据' : '没有匹配的课程'"
-        :description="
-          courses.length === 0
-            ? '可以尝试在右上角切换其他学期，或点击刷新重新拉取课程列表。'
-            : '请调整关键词或关闭筛选条件后重试。'
-        "
+        :title="courses.length === 0 ? '当前学期暂无课程' : '没有匹配的课程'"
         compact
       >
         <template #action>
           <FcButton v-if="searchQuery || liveOnly" variant="secondary" size="sm" @click="searchQuery = ''; liveOnly = false">
             重置筛选
           </FcButton>
-          <FcButton v-else variant="secondary" size="sm" @click="emit('refresh')">
+          <FcButton v-else-if="session?.is_logged_in" variant="secondary" size="sm" @click="emit('refresh')">
             重新拉取
+          </FcButton>
+          <FcButton v-else variant="primary" size="sm" @click="emit('auth-login')">
+            立即登录
           </FcButton>
         </template>
       </FcEmptyState>
@@ -344,7 +360,6 @@ function courseLiveItems(courseId: string): LiveLessonItem[] {
     <FcCard
       v-if="recentTasks.length > 0"
       title="近期后台任务"
-      subtitle="登录验证与课次资源下载任务将由桌面端后台持续执行"
     >
       <div class="cr-task-list">
         <div v-for="task in recentTasks" :key="task.id" class="cr-task-item">

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Barrier, Event, Lock
 from unittest.mock import Mock, patch
@@ -15,6 +17,7 @@ from urllib.error import HTTPError
 from fastapi.testclient import TestClient
 
 from fuckclassroom.classroom import ClassroomClientError, Course, CourseDetail, Lesson, LessonResource, Term
+from fuckclassroom.core.cache import JsonCache
 from fuckclassroom.core.tasks import TaskCancelledError
 from fuckclassroom.plugins.processing.extraction import ExtractionError
 from fuckclassroom.core.config import AppConfig
@@ -75,6 +78,11 @@ class PipelineDesktopApiTests(unittest.TestCase):
         self.extraction = self.services.get("extraction_service")
         self.tasks = self.services.get("task_manager")
         self.transcription = self.services.get("transcription_service")
+        self.auth_status = self.enterContext(patch.object(
+            self.services.get("auth_service"),
+            "get_session_status",
+            return_value=Mock(is_logged_in=True),
+        ))
         self.detail = CourseDetail(
             Course("course-1", "Course", "Teacher", "", "", "", ""),
             [Lesson("lesson-1", "Lesson", "", "", "", 120, "Teacher", [
@@ -973,6 +981,118 @@ class PipelineDesktopApiTests(unittest.TestCase):
             snap2 = self.api("GET", "processing", f"/tasks/{task_id2}")["batch"]
             self.assertEqual(snap2["items"][0]["status"], "cancelled")
             self.assertEqual(snap2["items"][0]["ocr_status"], "cancelled")
+
+    def test_processing_offline_empty_cache_and_cached_browsing(self):
+        auth = self.services.get("auth_service")
+
+        # 1) Signed out with empty cache
+        with patch.object(auth, "get_session_status", return_value=Mock(is_logged_in=False)):
+            empty = self.api("GET", "processing", "/courses")
+            self.assertFalse(empty["logged_in"])
+            self.assertFalse(empty["from_cache"])
+            self.assertEqual(empty["terms"], [])
+            self.assertEqual(empty["courses"], [])
+            self.api("GET", "processing", "/courses?refresh=true", 409)
+            self.api("GET", "processing", "/courses/course-1/lessons", 409)
+            self.api("POST", "processing", LESSON + "/extract", 409)
+            self.api("POST", "processing", "/batch/extract", 409, json={"items": [self.lesson_params()]})
+
+        # 2) Signed out with cached semesters, course list, course detail, and local transcript
+        semesters_path = self.services.get("semester_sync").cache_path
+        semesters_path.parent.mkdir(parents=True, exist_ok=True)
+        semesters_path.write_text(json.dumps({
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "current_term_id": "term-1",
+            "terms": [{
+                "id": "term-1",
+                "name": "2026-20271",
+                "year": "2026-2027",
+                "season": "1",
+                "begin_date": "2026-09-01",
+                "end_date": "2027-01-20",
+                "current": True,
+                "raw": {},
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+
+        course_start = int(datetime(2026, 9, 5, 8, 0, tzinfo=timezone.utc).timestamp())
+        course_end = int(datetime(2027, 1, 10, 18, 0, tzinfo=timezone.utc).timestamp())
+        classroom_cache = JsonCache(self.config.cache_dir / "classroom")
+        classroom_cache.set("courses_page_1_size_100", {
+            "params": {
+                "result": {
+                    "data": [{
+                        "Id": "course-1",
+                        "Title": "Course",
+                        "Teacher": "Teacher",
+                        "StartAt": course_start,
+                        "EndAt": course_end,
+                    }],
+                },
+            },
+        })
+        classroom_cache.set("course_detail_course-1", {
+            "params": {
+                "result": {
+                    "Id": "course-1",
+                    "Title": "Course",
+                    "Teacher": "Teacher",
+                    "StartAt": course_start,
+                    "EndAt": course_end,
+                    "subject": [{
+                        "id": "lesson-1",
+                        "title": "Lesson",
+                        "status_label": "直播中",
+                        "start_at": "2026-09-10 08:00:00",
+                        "end_at": "2026-09-10 09:40:00",
+                        "duration": 120,
+                        "lecturer_name": "Teacher",
+                        "content": {
+                            "file_list": [
+                                {"file_name": "https://example.invalid/lesson.mp4", "file_type": "mp4"},
+                            ],
+                            "api_pass": {"ppt_status": "running"},
+                        },
+                    }],
+                },
+            },
+        })
+        self.output("transcript.md", "# 本地语音转写\n\n离线可读转写正文\n")
+
+        with (
+            patch.object(auth, "get_session_status", return_value=Mock(is_logged_in=False)),
+            patch.object(self.services.get("classroom_client"), "list_courses", side_effect=AssertionError("offline must not call list_courses")),
+            patch.object(self.services.get("classroom_client"), "get_course_detail", side_effect=AssertionError("offline must not call get_course_detail")),
+        ):
+            cached_courses = self.api("GET", "processing", "/courses")
+            self.assertFalse(cached_courses["logged_in"])
+            self.assertTrue(cached_courses["from_cache"])
+            self.assertEqual(cached_courses["selected_term_id"], "term-1")
+            self.assertEqual(cached_courses["terms"][0]["name"], "2026-2027 第 1 学期")
+            self.assertEqual(len(cached_courses["courses"]), 1)
+            self.assertEqual(cached_courses["courses"][0]["id"], "course-1")
+
+            self.api("GET", "processing", "/courses?term_id=missing-term", 404)
+            self.api("GET", "processing", "/courses?refresh=true", 409)
+
+            cached_lessons = self.api("GET", "processing", "/courses/course-1/lessons")
+            self.assertFalse(cached_lessons["logged_in"])
+            self.assertTrue(cached_lessons["from_cache"])
+            self.assertEqual(cached_lessons["course_title"], "Course")
+            self.assertEqual(len(cached_lessons["lessons"]), 1)
+            self.assertFalse(cached_lessons["lessons"][0]["is_live"])
+            self.assertTrue(cached_lessons["lessons"][0]["has_transcript"])
+            self.assertTrue(cached_lessons["lessons"][0]["has_outputs"])
+            self.api("GET", "processing", "/courses/course-1/lessons?refresh=true", 409)
+            self.api("GET", "processing", "/courses/missing-course/lessons", 409)
+
+            cached_outputs = self.api("GET", "processing", OUTPUT_URL)
+            self.assertEqual(cached_outputs["course_title"], "Course")
+            self.assertEqual(cached_outputs["lesson_id"], "lesson-1")
+            self.assertIn("离线可读转写正文", cached_outputs["outputs"]["transcript.md"]["markdown"])
+
+            self.api("POST", "processing", LESSON + "/extract", 409)
+            self.api("POST", "processing", "/batch/extract", 409, json={"items": [self.lesson_params()]})
 
     def test_settings_and_config_bound_prefetch_and_ocr_concurrency(self):
         from fuckclassroom.core.settings import AppSettings, SettingsStore

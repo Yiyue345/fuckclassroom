@@ -15,6 +15,11 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from ...classroom import ClassroomClientError
+from ...classroom.cache_reader import (
+    find_cached_ppt_path,
+    load_cached_course_detail,
+    load_cached_courses,
+)
 from ...classroom.client import (
     _is_allowed_classroom_asset, _safe_filename, format_term_name,
     is_allowed_live_media_url, is_allowed_live_ppt_image_url,
@@ -283,6 +288,13 @@ class ClassroomDesktopService:
             raise ClassroomRequestError(404, "未找到指定学期")
         return term
 
+    def _select_term_from_cached(self, snapshot, term_id):
+        if snapshot is not None:
+            return self._select_term(snapshot, term_id)
+        if term_id and term_id != "__all__":
+            raise ClassroomRequestError(404, "未找到指定学期")
+        return None
+
     def overview(self, *, term_id=None, refresh=False):
         session = self.queries.auth.get_session_status()
         term_data = {"terms": [], "default_term_id": self.config.default_term_id or None}
@@ -291,41 +303,106 @@ class ClassroomDesktopService:
             snapshot = self.queries.terms(refresh=refresh)
             term_data = self._terms_payload(snapshot)
             term = self._select_term(snapshot, term_id)
-        data = self.queries.overview(term=term, refresh=refresh, session=session, allow_partial=False)
+            data = self.queries.overview(term=term, refresh=refresh, session=session, allow_partial=False)
+            files = data.pop("files")
+            return {
+                **data, **term_data,
+                "from_cache": False,
+                "cache_updated_at": None,
+                "session": self._session_payload(session),
+                "selected_term_id": term.id if term else None,
+                "courses": [_public_fields(course, "raw") for course in data["courses"]],
+                "live_lessons": [asdict(lesson) for lesson in data["live_lessons"]],
+                "recent_tasks": [_task_summary(task) for task in data["recent_tasks"]],
+                "file_summary": {"count": len(files), "size_bytes": sum(file.size_bytes for file in files)},
+            }
+
+        if refresh:
+            self.require_session()
+        snapshot = self.queries.semesters.load_cached()
+        if snapshot is not None:
+            term_data = self._terms_payload(snapshot)
+        term = self._select_term_from_cached(snapshot, term_id)
+        cached_courses, has_cache, cache_updated_at = load_cached_courses(
+            self.config, page=1, page_size=100, term=term,
+        )
+        data = self.queries.overview(term=term, refresh=False, session=session, allow_partial=False)
         files = data.pop("files")
         return {
             **data, **term_data,
+            "from_cache": bool(has_cache or snapshot is not None),
+            "cache_updated_at": cache_updated_at or (snapshot.updated_at.isoformat() if snapshot is not None else None),
             "session": self._session_payload(session),
             "selected_term_id": term.id if term else None,
-            "courses": [_public_fields(course, "raw") for course in data["courses"]],
-            "live_lessons": [asdict(lesson) for lesson in data["live_lessons"]],
+            "courses": [_public_fields(course, "raw") for course in cached_courses],
+            "live_lessons": [],
             "recent_tasks": [_task_summary(task) for task in data["recent_tasks"]],
             "file_summary": {"count": len(files), "size_bytes": sum(file.size_bytes for file in files)},
         }
 
     def terms(self, refresh):
-        self.require_session()
-        return self._terms_payload(self.queries.terms(refresh=refresh))
+        if self.queries.auth.get_session_status().is_logged_in:
+            return self._terms_payload(self.queries.terms(refresh=refresh))
+        if refresh:
+            self.require_session()
+        snapshot = self.queries.semesters.load_cached()
+        if snapshot is None:
+            self.require_session()
+        return self._terms_payload(snapshot)
 
     def courses(self, term_id, page, page_size, refresh):
-        self.require_session()
-        snapshot = self.queries.terms(refresh=refresh)
-        term = self._select_term(snapshot, term_id)
-        items = self.queries.courses(term=term, page=page, page_size=page_size, refresh=refresh)
+        if self.queries.auth.get_session_status().is_logged_in:
+            snapshot = self.queries.terms(refresh=refresh)
+            term = self._select_term(snapshot, term_id)
+            items = self.queries.courses(term=term, page=page, page_size=page_size, refresh=refresh)
+            return {
+                "courses": [_public_fields(course, "raw") for course in items],
+                "term_id": term.id if term else None, "page": page, "page_size": page_size,
+                "from_cache": False,
+            }
+        if refresh:
+            self.require_session()
+        snapshot = self.queries.semesters.load_cached()
+        term = self._select_term_from_cached(snapshot, term_id)
+        items, has_cache, cache_updated_at = load_cached_courses(
+            self.config, page=page, page_size=page_size, term=term,
+        )
+        if not has_cache:
+            self.require_session()
         return {
             "courses": [_public_fields(course, "raw") for course in items],
-            "term_id": term.id if term else None, "page": page, "page_size": page_size,
+            "term_id": term.id if term else None,
+            "page": page,
+            "page_size": page_size,
+            "from_cache": True,
+            "cache_updated_at": cache_updated_at,
         }
 
     def _course_detail(self, course_id, *, refresh=False, reconcile=False):
-        self.require_session()
-        detail = self.queries.course_detail(course_id, refresh=refresh, reconcile=reconcile)
-        if detail.course.id != course_id:
-            raise ClassroomRequestError(404, "未找到指定课程")
+        if self.queries.auth.get_session_status().is_logged_in:
+            detail = self.queries.course_detail(course_id, refresh=refresh, reconcile=reconcile)
+            if detail.course.id != course_id:
+                raise ClassroomRequestError(404, "未找到指定课程")
+            return detail
+        if refresh:
+            self.require_session()
+        detail, _ = load_cached_course_detail(self.config, course_id)
+        if detail is None:
+            self.require_session()
         return detail
 
     def course(self, course_id, refresh):
-        detail = self._course_detail(course_id, refresh=refresh, reconcile=True)
+        from_cache = False
+        cache_updated_at = None
+        if self.queries.auth.get_session_status().is_logged_in:
+            detail = self._course_detail(course_id, refresh=refresh, reconcile=True)
+        else:
+            if refresh:
+                self.require_session()
+            detail, cache_updated_at = load_cached_course_detail(self.config, course_id)
+            if detail is None:
+                self.require_session()
+            from_cache = True
         lessons = []
         for lesson in detail.lessons:
             resources = [
@@ -355,7 +432,9 @@ class ClassroomDesktopService:
             lessons.append({**_public_fields(lesson, "raw", "resources"), "resources": resources,
                             "actions": actions, "transcribed": transcribed})
         return {"course": _public_fields(detail.course, "raw"), "lessons": lessons,
-                "needs_refresh": detail.needs_refresh and not refresh,
+                "needs_refresh": False if from_cache else (detail.needs_refresh and not refresh),
+                "from_cache": from_cache,
+                "cache_updated_at": cache_updated_at,
                 "ai_summary_enabled": self.registry.is_enabled("ai_summary")}
 
     def live(self, course_id, lesson_id, after_id):
@@ -376,6 +455,7 @@ class ClassroomDesktopService:
         if options.download_all and (kind is not None or resource_id is not None):
             raise ClassroomRequestError(400, "下载全部时不能指定单个资源")
 
+        self.require_session()
         detail = self._course_detail(course_id)
         lesson = next((lesson for lesson in detail.lessons if lesson.id == lesson_id), None)
         if lesson is None:
@@ -556,7 +636,19 @@ def build_desktop_router(context):
 
     @router.get(LESSON + "/ppt")
     def ppt(course_id: Identifier, lesson_id: Identifier):
-        service.require_session()
+        if not service.queries.auth.get_session_status().is_logged_in:
+            cached_ppt = find_cached_ppt_path(service.config, course_id, lesson_id)
+            if cached_ppt is None:
+                service.require_session()
+            try:
+                content = cached_ppt.read_bytes()
+            except OSError as exc:
+                raise ClassroomRequestError(409, "本地课件不可用") from exc
+            return Response(
+                content,
+                media_type="application/octet-stream",
+                headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+            )
         exported = client.download_lesson_export(course_id, lesson_id, "ppt")
         return Response(exported.content, media_type="application/octet-stream",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})

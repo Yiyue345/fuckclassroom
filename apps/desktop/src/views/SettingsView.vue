@@ -1,16 +1,15 @@
 <script setup lang="ts">
-import { FcExpander } from '../../../../packages/ui-kit/src/components/FcExpander'
-
-import { diagnostics } from '../preferences'
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type { PluginSettingsSection, SettingFieldSchema, SettingsSectionSchema } from '../bridge'
 import MigrationCard from '../components/MigrationCard.vue'
+import { diagnostics } from '../preferences'
 import { usePluginHostStore } from '../stores/pluginHost'
 import { useRuntimeStore } from '../stores/runtime'
 import { useSettingsStore } from '../stores/settings'
+import AboutView from './AboutView.vue'
 
-
+const route = useRoute()
 const router = useRouter()
 const runtime = useRuntimeStore()
 const settingsStore = useSettingsStore()
@@ -23,30 +22,58 @@ async function clearCache() {
   if (clearing.value || !window.confirm('确认清除课程与资源缓存？')) return
   clearing.value = true
   try {
-    await runtime.request('/api/v1/settings/cache/clear', {method:'POST'})
-    runtime.pushToast('缓存已清除','success')
+    await runtime.request('/api/v1/settings/cache/clear', { method: 'POST' })
+    runtime.pushToast('缓存已清除', 'success')
     await settingsStore.fetchSettings()
-  } catch (error) { runtime.pushToast(String(error),'error') }
-  finally { clearing.value = false }
+  } catch (error) {
+    runtime.pushToast(String(error), 'error')
+  } finally {
+    clearing.value = false
+  }
 }
 
-type ModelInfo = {models:{model:string;installed:boolean}[];compute_types:{cpu:string[];cuda:string[]};auto_device:string;cuda_available:boolean}
+type ModelInfo = {
+  models: { model: string; installed: boolean }[]
+  compute_types: { cpu: string[]; cuda: string[] }
+  auto_device: string
+  cuda_available: boolean
+}
 const modelInfo = ref<ModelInfo>()
-const terms = ref<{id:string;year:string;season:string}[]>([])
+const terms = ref<{ id: string; year: string; season: string }[]>([])
 const precisions = computed(() => {
   const info = modelInfo.value
   const device = settingsStore.draftValues.asr_device
   const cuda = device === 'cuda' || (device === 'auto' && info?.auto_device === 'cuda')
   return info?.compute_types[cuda ? 'cuda' : 'cpu'] ?? []
 })
-watch(() => [runtime.ready, settingsStore.schema] as const, ([ready,schema]) => {
-  if (!ready) return
-  const fields = schema.flatMap(s => s.fields.map(f => f.name))
-  if (fields.includes('asr_model')) void runtime.request<ModelInfo>('/api/v1/plugins/transcription/status', {signal:AbortSignal.timeout(30000)})
-    .then(data => { modelInfo.value = data }).catch(() => { modelInfo.value = undefined })
-  if (fields.includes('default_term_id')) void runtime.request<{terms:typeof terms.value}>('/api/v1/plugins/classroom/overview')
-    .then(data => { terms.value = data.terms }).catch(() => { terms.value = [] })
-}, {immediate:true})
+watch(
+  () => [runtime.ready, settingsStore.schema] as const,
+  ([ready, schema]) => {
+    if (!ready) return
+    const fields = schema.flatMap((s) => s.fields.map((f) => f.name))
+    if (fields.includes('asr_model')) {
+      void runtime
+        .request<ModelInfo>('/api/v1/plugins/transcription/status', { signal: AbortSignal.timeout(30000) })
+        .then((data) => {
+          modelInfo.value = data
+        })
+        .catch(() => {
+          modelInfo.value = undefined
+        })
+    }
+    if (fields.includes('default_term_id')) {
+      void runtime
+        .request<{ terms: typeof terms.value }>('/api/v1/plugins/classroom/overview')
+        .then((data) => {
+          terms.value = data.terms
+        })
+        .catch(() => {
+          terms.value = []
+        })
+    }
+  },
+  { immediate: true },
+)
 
 const CUSTOM_SECTION_IDS = new Set(['appearance', 'storage'])
 
@@ -55,6 +82,10 @@ const sections = computed<SettingsSectionSchema[]>(() =>
     (section) => section.fields.length > 0 || CUSTOM_SECTION_IDS.has(section.id),
   ),
 )
+
+function sectionTitle(section: SettingsSectionSchema): string {
+  return section.id === 'storage' ? '存储与高级' : section.title
+}
 
 function asrModelOptionLabel(model: { model: string; installed: boolean }): string {
   const status = model.installed ? '已安装' : '未安装'
@@ -90,6 +121,96 @@ const extraPluginSections = computed<ExtraPluginSettingsSection[]>(() => {
       navKey: `plugin-ext-${section.plugin_id}-${section.id}`,
     }))
 })
+
+const activeCategory = ref<string>(sections.value[0]?.id ?? '')
+const pendingSection = ref<string>('')
+
+function normalizeRequestedSection(): string {
+  const querySection = route.query.section
+  if (typeof querySection === 'string' && querySection.trim()) {
+    return querySection.trim()
+  }
+  const hash = route.hash.replace(/^#/, '').trim()
+  if (hash) {
+    return hash.replace(/^setting-section-/, '')
+  }
+  return ''
+}
+
+function resolveCategoryId(target: string): string | null {
+  if (!target) return null
+  if (target === 'about' || target === 'migration') return target
+  const matchedSection = sections.value.find((s) => s.id === target)
+  if (matchedSection) return matchedSection.id
+  const matchedExtra = extraPluginSections.value.find(
+    (e) => e.navKey === target || e.id === target,
+  )
+  if (matchedExtra) return matchedExtra.navKey
+  return null
+}
+
+function syncFallbackCategory() {
+  if (pendingSection.value) {
+    const resolved = resolveCategoryId(pendingSection.value)
+    if (resolved) {
+      activeCategory.value = resolved
+      pendingSection.value = ''
+      return
+    }
+  }
+  if (activeCategory.value === 'about' || activeCategory.value === 'migration') return
+  if (activeCategory.value && resolveCategoryId(activeCategory.value)) return
+  if (sections.value.length > 0) {
+    activeCategory.value = sections.value[0].id
+  } else if (extraPluginSections.value.length > 0) {
+    activeCategory.value = extraPluginSections.value[0].navKey
+  } else if (!settingsStore.loading) {
+    activeCategory.value = 'about'
+  }
+}
+
+watch(
+  () => [route.query.section, route.hash] as const,
+  () => {
+    const requested = normalizeRequestedSection()
+    if (!requested) {
+      syncFallbackCategory()
+      return
+    }
+    const resolved = resolveCategoryId(requested)
+    if (resolved) {
+      activeCategory.value = resolved
+      pendingSection.value = ''
+    } else {
+      pendingSection.value = requested
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  [sections, extraPluginSections, () => settingsStore.loading],
+  () => {
+    syncFallbackCategory()
+  },
+  { immediate: true },
+)
+
+function selectCategory(id: string) {
+  activeCategory.value = id
+  pendingSection.value = ''
+  if (route.path === '/settings' && (route.query.section !== undefined || route.hash)) {
+    void router.replace({ path: '/settings', query: { ...route.query, section: id } })
+  }
+}
+
+const activeSection = computed<SettingsSectionSchema | undefined>(() =>
+  sections.value.find((s) => s.id === activeCategory.value),
+)
+
+const activeExtraSection = computed<ExtraPluginSettingsSection | undefined>(() =>
+  extraPluginSections.value.find((e) => e.navKey === activeCategory.value),
+)
 
 function formatExtraFieldValue(field: Record<string, unknown>): string {
   const name = typeof field.name === 'string' ? field.name : ''
@@ -140,7 +261,7 @@ function formatReadOnlyValue(field: SettingFieldSchema): { primary: string; seco
     const num = Number(raw ?? 0)
     return {
       primary: `${Number.isFinite(num) ? num.toLocaleString() : 0} 个`,
-      secondary: '位于本地受管缓存目录',
+      secondary: '',
     }
   }
   return {
@@ -212,71 +333,226 @@ async function changeTray(event: Event) {
     </div>
 
     <div class="settings-layout">
-      <div class="settings-content">
-        <div
-          v-if="settingsStore.loading && !sections.length && !extraPluginSections.length"
-          class="card empty-state"
-        >
-          <h3>正在加载设置清单…</h3>
-
-        </div>
-
-        <div
-          v-else-if="!sections.length && !extraPluginSections.length"
-          class="card empty-state"
-        >
-          <h3>暂无可配置的设置项</h3>
-
-          <button type="button" class="btn-subtle" :disabled="!runtime.ready" @click="settingsStore.fetchSettings()">
-            重新加载
-          </button>
-        </div>
-        <FcExpander
+      <nav class="settings-nav" aria-label="设置分类">
+        <button
           v-for="section in sections"
-          :title="section.id === 'storage' ? '存储与高级' : section.title"
-          :open="section.id === 'appearance'"
-          :id="`setting-section-${section.id}`"
           :key="section.id"
-          class="settings-section-card"
+          type="button"
+          class="settings-nav-item"
+          :class="{ active: activeCategory === section.id }"
+          :aria-current="activeCategory === section.id ? 'page' : undefined"
+          @click="selectCategory(section.id)"
         >
-          <div v-if="section.id === 'appearance' || section.id === 'storage'" class="card-head">
-            <template v-if="section.id === 'appearance'">
-              <div class="segmented">
-                <button class="segmented-item" :class="{active:runtime.followSystem}" @click="runtime.useSystemTheme()">跟随系统</button>
-                <button class="segmented-item" :class="{active:!runtime.followSystem && runtime.theme === 'light'}" @click="runtime.setTheme('light')">浅色</button>
-                <button class="segmented-item" :class="{active:!runtime.followSystem && runtime.theme === 'dark'}" @click="runtime.setTheme('dark')">深色</button>
-              </div>
-              <button class="btn-subtle" @click="router.push('/about')">关于</button>
-            </template>
-            <button
-              v-if="section.id === 'storage'"
-              type="button"
-              class="btn-subtle btn-compact"
-              @click="runtime.openManagedDir('data')"
-            >
-              打开数据目录
-            </button>
+          <span class="settings-nav-label">{{ sectionTitle(section) }}</span>
+          <span
+            v-if="(settingsStore.dirtyBySection[section.id] ?? 0) > 0"
+            class="settings-nav-dirty-dot"
+            aria-label="有未保存更改"
+          />
+        </button>
+
+        <template v-if="extraPluginSections.length > 0">
+          <div class="settings-nav-divider" role="separator" />
+          <button
+            v-for="extra in extraPluginSections"
+            :key="extra.navKey"
+            type="button"
+            class="settings-nav-item"
+            :class="{ active: activeCategory === extra.navKey }"
+            :aria-current="activeCategory === extra.navKey ? 'page' : undefined"
+            @click="selectCategory(extra.navKey)"
+          >
+            <span class="settings-nav-label">{{ extra.label }}</span>
+          </button>
+        </template>
+
+        <div
+          v-if="sections.length > 0 || extraPluginSections.length > 0"
+          class="settings-nav-divider"
+          role="separator"
+        />
+
+        <button
+          type="button"
+          class="settings-nav-item"
+          :class="{ active: activeCategory === 'migration' }"
+          :aria-current="activeCategory === 'migration' ? 'page' : undefined"
+          @click="selectCategory('migration')"
+        >
+          <span class="settings-nav-label">导入旧版数据</span>
+        </button>
+
+        <button
+          type="button"
+          class="settings-nav-item"
+          :class="{ active: activeCategory === 'about' }"
+          :aria-current="activeCategory === 'about' ? 'page' : undefined"
+          @click="selectCategory('about')"
+        >
+          <span class="settings-nav-label">关于</span>
+        </button>
+      </nav>
+
+      <div class="settings-content">
+        <!-- About Panel -->
+        <section v-if="activeCategory === 'about'" class="settings-panel">
+          <AboutView />
+        </section>
+
+        <!-- Migration Panel -->
+        <section v-else-if="activeCategory === 'migration'" class="settings-panel">
+          <MigrationCard />
+        </section>
+
+        <!-- Loading State -->
+        <section
+          v-else-if="settingsStore.loading && !activeSection && !activeExtraSection"
+          class="settings-panel settings-state-panel"
+        >
+          <p class="settings-empty-note">正在加载设置…</p>
+        </section>
+
+        <!-- Active Settings Section -->
+        <section
+          v-else-if="activeSection"
+          :id="`setting-section-${activeSection.id}`"
+          class="settings-panel"
+        >
+          <div class="settings-panel-head">
+            <h2 class="settings-panel-title">{{ sectionTitle(activeSection) }}</h2>
           </div>
 
-          <button v-if="section.fields.some(f => f.name === 'cache_file_count')" class="btn-danger-outline"
-            :disabled="clearing || settingsStore.saving || settingsStore.isDirty"
-            @click="clearCache">清除缓存</button>
+          <!-- Appearance Built-in Controls -->
+          <div v-if="activeSection.id === 'appearance'" class="settings-fields">
+            <div class="setting-row is-boolean">
+              <div class="setting-label-col">
+                <span class="field-label">主题</span>
+              </div>
+              <div class="setting-control-col setting-control-end">
+                <div class="segmented" role="group" aria-label="主题">
+                  <button
+                    type="button"
+                    class="segmented-item"
+                    :class="{ active: runtime.followSystem }"
+                    @click="runtime.useSystemTheme()"
+                  >
+                    跟随系统
+                  </button>
+                  <button
+                    type="button"
+                    class="segmented-item"
+                    :class="{ active: !runtime.followSystem && runtime.theme === 'light' }"
+                    @click="runtime.setTheme('light')"
+                  >
+                    浅色
+                  </button>
+                  <button
+                    type="button"
+                    class="segmented-item"
+                    :class="{ active: !runtime.followSystem && runtime.theme === 'dark' }"
+                    @click="runtime.setTheme('dark')"
+                  >
+                    深色
+                  </button>
+                </div>
+              </div>
+            </div>
 
-          <label v-if="section.id === 'appearance'" class="setting-row">
-            关闭窗口时留在后台
-            <span class="switch">
-              <input type="checkbox" role="switch" :checked="runtime.trayBehavior.minimizeToTrayOnClose"
-                :disabled="traySaving" @change="changeTray">
-              <span class="switch-track" />
-            </span>
-          </label>
-          <label v-if="section.id === 'storage'" class="setting-row">
-            开发者诊断入口
-            <span class="switch"><input v-model="diagnostics" type="checkbox" role="switch"><span class="switch-track" /></span>
-          </label>
-          <!-- Read-only Metrics Grid (e.g. Storage Cache) -->
-          <div v-if="isReadOnlySection(section)" class="readonly-metrics-grid">
-            <div v-for="field in section.fields" :key="field.name" class="readonly-metric-box">
+            <div class="setting-row is-boolean">
+              <div class="setting-label-col">
+                <label for="setting-minimize-to-tray" class="field-label">关闭窗口时留在后台</label>
+              </div>
+              <div class="setting-control-col setting-control-end">
+                <label class="switch">
+                  <input
+                    id="setting-minimize-to-tray"
+                    type="checkbox"
+                    role="switch"
+                    :checked="runtime.trayBehavior.minimizeToTrayOnClose"
+                    :disabled="traySaving"
+                    @change="changeTray"
+                  >
+                  <span class="switch-track" aria-hidden="true" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Storage Built-in Controls -->
+          <template v-if="activeSection.id === 'storage'">
+            <div v-if="isReadOnlySection(activeSection)" class="settings-metrics-strip">
+              <div
+                v-for="field in activeSection.fields"
+                :key="field.name"
+                class="settings-metric-item"
+              >
+                <span class="metric-label">{{ field.label }}</span>
+                <strong class="readonly-metric-value">{{ formatReadOnlyValue(field).primary }}</strong>
+                <span v-if="formatReadOnlyValue(field).secondary" class="readonly-metric-sub">
+                  {{ formatReadOnlyValue(field).secondary }}
+                </span>
+              </div>
+            </div>
+
+            <div class="settings-fields">
+              <div class="setting-row is-boolean">
+                <div class="setting-label-col">
+                  <span class="field-label">数据目录</span>
+                </div>
+                <div class="setting-control-col setting-control-end">
+                  <button
+                    type="button"
+                    class="btn-subtle btn-compact"
+                    @click="runtime.openManagedDir('data')"
+                  >
+                    打开数据目录
+                  </button>
+                </div>
+              </div>
+
+              <div
+                v-if="activeSection.fields.some((f) => f.name === 'cache_file_count')"
+                class="setting-row is-boolean"
+              >
+                <div class="setting-label-col">
+                  <span class="field-label">课程与资源缓存</span>
+                </div>
+                <div class="setting-control-col setting-control-end">
+                  <button
+                    type="button"
+                    class="btn-danger-outline btn-compact"
+                    :disabled="clearing || settingsStore.saving || settingsStore.isDirty"
+                    @click="clearCache"
+                  >
+                    {{ clearing ? '清除中…' : '清除缓存' }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="setting-row is-boolean">
+                <div class="setting-label-col">
+                  <label for="setting-diagnostics" class="field-label">开发者诊断入口</label>
+                </div>
+                <div class="setting-control-col setting-control-end">
+                  <label class="switch">
+                    <input id="setting-diagnostics" v-model="diagnostics" type="checkbox" role="switch">
+                    <span class="switch-track" aria-hidden="true" />
+                  </label>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- Read-only Metrics Strip for non-storage read-only sections -->
+          <div
+            v-if="activeSection.id !== 'storage' && isReadOnlySection(activeSection)"
+            class="settings-metrics-strip"
+          >
+            <div
+              v-for="field in activeSection.fields"
+              :key="field.name"
+              class="settings-metric-item"
+            >
               <span class="metric-label">{{ field.label }}</span>
               <strong class="readonly-metric-value">{{ formatReadOnlyValue(field).primary }}</strong>
               <span v-if="formatReadOnlyValue(field).secondary" class="readonly-metric-sub">
@@ -286,9 +562,12 @@ async function changeTray(event: Event) {
           </div>
 
           <!-- Declarative Field List -->
-          <div v-else-if="section.fields.length" class="settings-fields">
+          <div
+            v-else-if="!isReadOnlySection(activeSection) && activeSection.fields.length"
+            class="settings-fields"
+          >
             <div
-              v-for="field in section.fields"
+              v-for="field in activeSection.fields"
               :key="field.name"
               class="setting-row"
               :class="{
@@ -327,6 +606,7 @@ async function changeTray(event: Event) {
                     <input
                       :id="`setting-${field.name}`"
                       type="checkbox"
+                      role="switch"
                       :checked="Boolean(settingsStore.draftValues[field.name])"
                       :disabled="settingsStore.saving"
                       @change="settingsStore.setFieldValue(field.name, ($event.target as HTMLInputElement).checked)"
@@ -344,13 +624,12 @@ async function changeTray(event: Event) {
                       {{ field.label }}
                       <span v-if="settingsStore.isFieldDirty(field)" class="dirty-dot" title="将更新密钥" />
                     </label>
-                    <span class="status-pill" :class="field.has_value ? 'tone-green' : 'tone-neutral'">
-                      {{ field.has_value ? '已配置密钥' : '未配置' }}
+                    <span class="setting-inline-status" :class="{ 'is-configured': field.has_value }">
+                      <span class="setting-status-dot" aria-hidden="true" />
+                      {{ field.has_value ? '已配置' : '未配置' }}
                     </span>
                   </div>
-                  <p class="field-hint">
-                    {{ field.description || '留空以保留当前已保存的密钥；仅在输入新内容时覆盖保存。' }}
-                  </p>
+                  <p v-if="field.description" class="field-hint">{{ field.description }}</p>
                 </div>
                 <div class="setting-control-col">
                   <div class="input-with-action">
@@ -378,31 +657,93 @@ async function changeTray(event: Event) {
                 </div>
               </template>
 
-              <!-- Select Field -->
+              <!-- Default Term Select -->
               <template v-else-if="field.name === 'default_term_id'">
-                <label for="term-select" class="field-label">默认学期</label>
-                <select id="term-select" class="select-input" :value="settingsStore.draftValues[field.name]"
-                  @change="settingsStore.setFieldValue(field.name, ($event.target as HTMLSelectElement).value)">
-                  <option value="">当前学期</option><option value="__all__">全部学期</option>
-                  <option v-if="settingsStore.draftValues[field.name] && settingsStore.draftValues[field.name] !== '__all__' &&
-                    !terms.some(term => term.id === settingsStore.draftValues[field.name])"
-                    :value="settingsStore.draftValues[field.name]">{{ settingsStore.draftValues[field.name] }}</option>
-                  <option v-for="term in terms" :key="term.id" :value="term.id">{{ formatTermLabel(term) }}</option>
-                </select>
-              </template>
-              <template v-else-if="modelInfo && (field.name === 'asr_model' || field.name === 'asr_compute_type')">
-                <label class="field-label" :for="field.name">{{ field.label }}</label>
+                <div class="setting-label-col">
+                  <label for="term-select" class="field-label">
+                    默认学期
+                    <span v-if="settingsStore.isFieldDirty(field)" class="dirty-dot" title="已修改" />
+                  </label>
+                  <p v-if="field.description" class="field-hint">{{ field.description }}</p>
+                </div>
                 <div class="setting-control-col">
-                  <input :id="field.name" class="text-input" :list="field.name + '-options'" :value="String(settingsStore.draftValues[field.name] ?? '')"
-                    @input="settingsStore.setFieldValue(field.name, ($event.target as HTMLInputElement).value)" />
-                  <datalist v-if="field.name === 'asr_model'" :id="field.name + '-options'">
-                    <option v-for="m in modelInfo.models" :key="m.model" :value="m.model">{{ asrModelOptionLabel(m) }}</option>
-                  </datalist>
-                  <datalist v-else :id="field.name + '-options'"><option v-for="value in precisions" :key="value" :value="value" /></datalist>
-                  <button v-if="field.name === 'asr_model'" class="btn-micro" @click="router.push('/plugin/transcription')">管理模型</button>
-                  <p v-else-if="!precisions.length" class="field-hint">当前设备不可用，已保留原设置</p>
+                  <select
+                    id="term-select"
+                    class="select-input"
+                    :value="settingsStore.draftValues[field.name]"
+                    :disabled="settingsStore.saving"
+                    @change="settingsStore.setFieldValue(field.name, ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="">当前学期</option>
+                    <option value="__all__">全部学期</option>
+                    <option
+                      v-if="
+                        settingsStore.draftValues[field.name] &&
+                        settingsStore.draftValues[field.name] !== '__all__' &&
+                        !terms.some((term) => term.id === settingsStore.draftValues[field.name])
+                      "
+                      :value="settingsStore.draftValues[field.name]"
+                    >
+                      {{ settingsStore.draftValues[field.name] }}
+                    </option>
+                    <option v-for="term in terms" :key="term.id" :value="term.id">
+                      {{ formatTermLabel(term) }}
+                    </option>
+                  </select>
                 </div>
               </template>
+
+              <!-- ASR Model & Compute Type -->
+              <template v-else-if="modelInfo && (field.name === 'asr_model' || field.name === 'asr_compute_type')">
+                <div class="setting-label-col">
+                  <label class="field-label" :for="field.name">
+                    {{ field.label }}
+                    <span v-if="settingsStore.isFieldDirty(field)" class="dirty-dot" title="已修改" />
+                  </label>
+                  <p v-if="field.description" class="field-hint">{{ field.description }}</p>
+                </div>
+                <div class="setting-control-col">
+                  <div v-if="field.name === 'asr_model'" class="input-with-action">
+                    <input
+                      :id="field.name"
+                      class="text-input"
+                      :list="`${field.name}-options`"
+                      :value="String(settingsStore.draftValues[field.name] ?? '')"
+                      :disabled="settingsStore.saving"
+                      @input="settingsStore.setFieldValue(field.name, ($event.target as HTMLInputElement).value)"
+                    >
+                    <button
+                      type="button"
+                      class="btn-subtle btn-compact"
+                      @click="router.push('/plugin/transcription')"
+                    >
+                      管理模型
+                    </button>
+                  </div>
+                  <input
+                    v-else
+                    :id="field.name"
+                    class="text-input"
+                    :list="`${field.name}-options`"
+                    :value="String(settingsStore.draftValues[field.name] ?? '')"
+                    :disabled="settingsStore.saving"
+                    @input="settingsStore.setFieldValue(field.name, ($event.target as HTMLInputElement).value)"
+                  >
+                  <datalist v-if="field.name === 'asr_model'" :id="`${field.name}-options`">
+                    <option v-for="m in modelInfo.models" :key="m.model" :value="m.model">
+                      {{ asrModelOptionLabel(m) }}
+                    </option>
+                  </datalist>
+                  <datalist v-else :id="`${field.name}-options`">
+                    <option v-for="value in precisions" :key="value" :value="value" />
+                  </datalist>
+                  <p v-if="field.name === 'asr_compute_type' && !precisions.length" class="field-hint">
+                    当前设备不可用，已保留原设置
+                  </p>
+                </div>
+              </template>
+
+              <!-- Select Field -->
               <template v-else-if="field.type === 'select'">
                 <div class="setting-label-col">
                   <label :for="`setting-${field.name}`" class="field-label">
@@ -437,7 +778,7 @@ async function changeTray(event: Event) {
                       {{ field.label }}
                       <span v-if="settingsStore.isFieldDirty(field)" class="dirty-dot" title="已修改" />
                     </label>
-                    <span v-if="numberRangeHint(field)" class="field-range-badge">
+                    <span v-if="numberRangeHint(field)" class="field-meta-text">
                       {{ numberRangeHint(field) }}
                     </span>
                   </div>
@@ -469,7 +810,7 @@ async function changeTray(event: Event) {
                       {{ field.label }}
                       <span v-if="settingsStore.isFieldDirty(field)" class="dirty-dot" title="已修改" />
                     </label>
-                    <span class="field-range-badge">当前 {{ lineCount(field.name) }} 项</span>
+                    <span class="field-meta-text">当前 {{ lineCount(field.name) }} 项</span>
                   </div>
                   <p v-if="field.description" class="field-hint">{{ field.description }}</p>
                 </div>
@@ -514,50 +855,44 @@ async function changeTray(event: Event) {
               </template>
             </div>
           </div>
-        </FcExpander>
+        </section>
 
-        <!-- Extra Declarative Plugin Settings Sections from /api/v1/host/ui-extensions -->
-        <FcExpander
-          :title="extra.label"
-          v-for="extra in extraPluginSections"
-          :id="`setting-section-${extra.navKey}`"
-          :key="extra.navKey"
-          class="settings-section-card"
+        <!-- Extra Declarative Plugin Settings Section -->
+        <section
+          v-else-if="activeExtraSection"
+          :id="`setting-section-${activeExtraSection.navKey}`"
+          class="settings-panel"
         >
-          <div v-if="diagnostics || pluginHost.hasPage(extra.plugin_id)" class="card-head">
-            <div>
-              <div class="plugin-title-line">
-
-                <code v-if="diagnostics" class="plugin-id">{{ extra.plugin_id }}</code>
-
-              </div>
-
+          <div class="settings-panel-head">
+            <div class="settings-panel-title-wrap">
+              <h2 class="settings-panel-title">{{ activeExtraSection.label }}</h2>
+              <code v-if="diagnostics" class="plugin-id">{{ activeExtraSection.plugin_id }}</code>
             </div>
             <button
-              v-if="pluginHost.hasPage(extra.plugin_id)"
+              v-if="pluginHost.hasPage(activeExtraSection.plugin_id)"
               type="button"
               class="btn-subtle btn-compact"
-              @click="router.push(`/plugin/${extra.plugin_id}`)"
+              @click="router.push(`/plugin/${activeExtraSection.plugin_id}`)"
             >
               打开插件界面
             </button>
           </div>
 
-          <p v-if="!extra.fields || !extra.fields.length" class="settings-empty-note">
+          <p v-if="!activeExtraSection.fields || !activeExtraSection.fields.length" class="settings-empty-note">
             请在插件中设置。
           </p>
 
           <div v-else class="settings-fields">
             <div
-              v-for="(field, idx) in extra.fields"
-              :key="`${extra.navKey}-${String(field.name ?? idx)}`"
+              v-for="(field, idx) in activeExtraSection.fields"
+              :key="`${activeExtraSection.navKey}-${String(field.name ?? idx)}`"
               class="setting-row"
             >
               <div class="setting-label-col">
                 <div class="field-label-row">
                   <span class="field-label">{{ String(field.label || field.name || `字段 ${idx + 1}`) }}</span>
                   <code v-if="diagnostics && typeof field.name === 'string'" class="dep-req">{{ field.name }}</code>
-                  <span v-if="diagnostics && typeof field.type === 'string'" class="status-pill tone-neutral">{{ field.type }}</span>
+                  <code v-if="diagnostics && typeof field.type === 'string'" class="dep-req">{{ field.type }}</code>
                 </div>
                 <p v-if="typeof field.description === 'string' && field.description" class="field-hint">
                   {{ field.description }}
@@ -570,11 +905,7 @@ async function changeTray(event: Event) {
               </div>
             </div>
           </div>
-        </FcExpander>
-
-        <FcExpander title="导入旧版数据">
-          <MigrationCard />
-        </FcExpander>
+        </section>
 
         <!-- Sticky Unsaved Changes Bar -->
         <div

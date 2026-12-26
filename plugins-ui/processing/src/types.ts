@@ -94,6 +94,7 @@ export interface CourseSummary {
 
 export interface ProcessingCoursesResponse {
   logged_in: boolean
+  from_cache?: boolean
   terms: TermSummary[]
   selected_term_id: string | null
   default_term_id: string | null
@@ -119,6 +120,8 @@ export interface LessonSummary {
 }
 
 export interface ProcessingLessonsResponse {
+  logged_in?: boolean
+  from_cache?: boolean
   course_id: string
   course_title: string
   teacher: string

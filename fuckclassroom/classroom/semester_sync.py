@@ -43,6 +43,14 @@ class SemesterSyncService:
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._lock = threading.Lock()
 
+    def load_cached(self) -> SemesterSnapshot | None:
+        """Read cached semester snapshot from disk without making network requests."""
+        with self._lock:
+            cached = self._load_cache()
+            if cached is None:
+                return None
+            return replace(cached, from_cache=True, stale=self._is_expired(cached))
+
     def sync(self, *, force: bool = False) -> SemesterSnapshot:
         with self._lock:
             cached = self._load_cache()

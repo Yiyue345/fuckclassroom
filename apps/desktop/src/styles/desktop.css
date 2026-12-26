@@ -2016,9 +2016,90 @@ html[data-theme="dark"] .modal-backdrop {
   min-width: 0;
 }
 
-/* Declarative Settings View */
+/* Declarative Settings View (Plan A: Left Sticky Category Column + Right Flat Panel) */
 .settings-page {
   max-width: 1180px;
+}
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.settings-nav {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-nav-item {
+  position: relative;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px 0 12px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  font-weight: 400;
+  justify-content: space-between;
+  text-align: left;
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.settings-nav-item:hover:enabled {
+  background: var(--surface-hover);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.settings-nav-item:active:enabled {
+  background: var(--surface-pressed);
+  transform: none;
+}
+
+.settings-nav-item.active {
+  background: var(--surface-hover);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.settings-nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--primary);
+}
+
+.settings-nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.settings-nav-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+.settings-nav-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 6px 8px;
 }
 
 .settings-content {
@@ -2029,12 +2110,43 @@ html[data-theme="dark"] .modal-backdrop {
   padding-bottom: 24px;
 }
 
-.settings-section-card {
-  scroll-margin-top: 16px;
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+}
+
+.settings-panel-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-panel-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.settings-state-panel {
+  padding: 20px 0;
 }
 
 .settings-empty-note {
   margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
   font-size: 13px;
   color: var(--text-muted);
 }
@@ -2080,6 +2192,33 @@ html[data-theme="dark"] .modal-backdrop {
   align-items: flex-end;
 }
 
+.setting-inline-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.setting-inline-status.is-configured {
+  color: var(--green);
+}
+
+.setting-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.field-meta-text {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .dirty-dot {
   width: 6px;
   height: 6px;
@@ -2088,20 +2227,19 @@ html[data-theme="dark"] .modal-backdrop {
   display: inline-block;
 }
 
-.readonly-metrics-grid {
+.settings-metrics-strip {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 16px 24px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
 }
 
-.readonly-metric-box {
-  padding: 14px 16px;
-  border-radius: 10px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
+.settings-metric-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
+  min-width: 0;
 }
 
 .readonly-metric-value {
@@ -2129,6 +2267,147 @@ html[data-theme="dark"] .modal-backdrop {
 .readonly-inline-value span {
   font-size: 12px;
   color: var(--text-muted);
+}
+
+/* Integrated About Panel */
+.about-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.about-brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+}
+
+.about-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.about-brand-icon {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.about-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.about-brand-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.about-brand-version {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.about-brand-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.about-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.about-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 50px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.about-row-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.about-row-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.about-row-value {
+  font-size: 13px;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+
+@media (max-width: 780px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .settings-nav {
+    position: static;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+    scrollbar-width: none;
+  }
+
+  .settings-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .settings-nav-item {
+    width: auto;
+    flex-shrink: 0;
+    padding: 0 11px;
+  }
+
+  .settings-nav-item.active::before {
+    left: 8px;
+    right: 8px;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    height: 2px;
+  }
+
+  .settings-nav-divider {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    flex-shrink: 0;
+  }
 }
 
 .settings-save-bar {
@@ -2629,21 +2908,6 @@ html[data-theme="dark"] .settings-save-bar {
   line-height: 1.55;
 }
 
-/* Extra Plugin Settings Navigation */
-.settings-nav-divider {
-  height: 1px;
-  background: var(--border);
-  margin: 8px 4px 6px;
-}
-
-.settings-nav-subhead {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  padding: 2px 10px 4px;
-}
-
 /* ============================================================
    Phase 6: 0.2.0 -> 0.3.0 Lossless Data Migration Card
    ============================================================ */
@@ -3077,7 +3341,7 @@ html.mica, html.mica body { background:transparent; }
 }
 .desktop-shell:has(.plugin-frame) .toast-chip { position:static; max-width:120px; padding:4px; box-shadow:none; }
 .tb-search .kbd { flex:none; }
-.settings-content .migration-card { background:transparent; padding:0; border:0; }
+.settings-content .migration-card { background:transparent; padding:0; border:0; border-radius:0; }
 .setting-row > .switch { justify-self:end; }
 .titlebar .tb-search { justify-content:flex-start; }
 :where(.canvas) button { min-height:32px; }
@@ -3105,10 +3369,6 @@ button.list-row + button { border-top:1px solid var(--border); }
 .task-list .task-item { cursor:pointer; }
 .task-list .task-item:hover, .plugin-list .plugin-card:hover { background:var(--surface-hover); }
 :is(.task-list,.plugin-list,.market-grid) > * + * { border-top:1px solid var(--border) !important; }
-.settings-content .fc-expander { padding:0; }
-.fc-expander .card-head:empty { display:none; }
-.fc-expander .card-head { padding-top:10px; }
-.fc-expander .readonly-metric-box { background:transparent; border:none; }
 .modal-dialog { background:var(--acrylic); backdrop-filter:blur(32px); box-shadow:var(--shadow-dialog); }
 
 .welcome-leave-active { transition:opacity 180ms var(--ease-exit), transform 180ms var(--ease-exit); }
